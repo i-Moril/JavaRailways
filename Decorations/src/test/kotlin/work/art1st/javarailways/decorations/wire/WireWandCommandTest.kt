@@ -41,8 +41,13 @@ import work.art1st.javarailways.decorations.display.DisplayDistanceSettings
 import work.art1st.javarailways.decorations.display.DisplayStyleCommand
 import java.lang.reflect.Proxy
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.function.Consumer
+import java.util.logging.Level
+import java.util.logging.LogRecord
+import java.util.logging.Logger
 import kotlin.math.sqrt
 
 class WireWandCommandTest {
@@ -104,7 +109,7 @@ class WireWandCommandTest {
         assertTrue(f.messages.last().contains("先左键"))
     }
 
-    @Test fun `failed creation keeps the first point and late success never clears a newer first point`() = withPaper {
+    @Test fun `failed creation keeps the first point and a late failure cannot clear a newer first point`() = withPaper {
         val f = Fixture().apply { grant() }
         val a = WirePoint(0.2, 65.2, 0.0)
         val b = WirePoint(0.8, 65.8, 0.0)
@@ -114,18 +119,72 @@ class WireWandCommandTest {
         assertTrue(f.requests.isEmpty())
         assertTrue(f.messages.last().contains("必须不同"))
         f.click(Action.RIGHT_CLICK_BLOCK, b)
-        f.requests[0].future.completeExceptionally(IllegalStateException("disk failure"))
+        val failure = IllegalStateException("disk failure\nat internal.Trace(source.kt:1)")
+        f.requests[0].future.completeExceptionally(failure)
         f.drain()
-        assertTrue(f.messages.last().contains("disk failure"))
+        assertEquals("接触网创建失败，请重新右键选择终点重试。", f.messages.last())
+        assertTrue(f.messages.none { it.contains("disk failure") || it.contains("internal.Trace") || it.contains('\n') })
+        val record = f.logs.single()
+        assertEquals(Level.WARNING, record.level)
+        assertSame(failure, record.thrown)
+        assertTrue(record.message.contains(f.worldId.toString()))
+        assertTrue(record.message.contains(a.toString()))
+        assertTrue(record.message.contains(b.toString()))
         f.click(Action.RIGHT_CLICK_BLOCK, c)
         assertEquals(a, f.requests[1].start)
         f.click(Action.LEFT_CLICK_BLOCK, b)
         val messages = f.messages.size
-        f.requests[1].future.complete(WireSpanDefinition("old", "default", a, c))
+        val staleFailure = IllegalStateException("stale generation failed\nprivate details")
+        f.requests[1].future.completeExceptionally(staleFailure)
         f.drain()
         assertEquals(messages, f.messages.size)
+        assertEquals(2, f.logs.size)
+        assertSame(staleFailure, f.logs.last().thrown)
         f.click(Action.RIGHT_CLICK_BLOCK, c)
         assertEquals(b, f.requests[2].start)
+    }
+
+    @Test fun `retired operations still log original failures while unload cancellation is quiet`() = withPaper {
+        val a = WirePoint(0.2, 65.2, 0.0)
+        val b = WirePoint(0.8, 65.8, 0.0)
+        val retirements: List<(Fixture) -> Unit> = listOf(
+            { f -> f.onOwner { f.wand.onQuit(PlayerQuitEvent(f.player, null as Component?, PlayerQuitEvent.QuitReason.DISCONNECTED)) } },
+            { f -> f.wand.close() },
+        )
+        for (retire in retirements) {
+            val f = Fixture().apply { grant() }
+            f.click(Action.LEFT_CLICK_BLOCK, a)
+            f.click(Action.RIGHT_CLICK_BLOCK, b)
+            retire(f)
+            val messages = f.messages.size
+            val failure = CompletionException(IllegalStateException("guest failed\ninternal trace"))
+            f.requests.single().future.completeExceptionally(failure)
+            assertSame(failure, f.logs.single().thrown)
+            f.drain()
+            assertEquals(messages, f.messages.size)
+        }
+        val f = Fixture().apply { grant() }
+        f.click(Action.LEFT_CLICK_BLOCK, a)
+        f.click(Action.RIGHT_CLICK_BLOCK, b)
+        f.wand.close()
+        f.requests.single().future.completeExceptionally(CompletionException(CancellationException("Wire world was retired")))
+        f.drain()
+        assertTrue(f.logs.isEmpty())
+    }
+
+    @Test fun `synchronous creation failure logs once and preserves the start for retry`() = withPaper {
+        val f = Fixture().apply { grant() }
+        val a = WirePoint(0.2, 65.2, 0.0)
+        val b = WirePoint(0.8, 65.8, 0.0)
+        f.click(Action.LEFT_CLICK_BLOCK, a)
+        val failure = IllegalStateException("immediate failure\ninternal details")
+        f.immediateFailure = failure
+        f.click(Action.RIGHT_CLICK_BLOCK, b)
+        assertSame(failure, f.logs.single().thrown)
+        assertEquals("接触网创建失败，请重新右键选择终点重试。", f.messages.last())
+        f.immediateFailure = null
+        f.click(Action.RIGHT_CLICK_BLOCK, b)
+        assertEquals(a, f.requests.single().start)
     }
 
     @Test fun `unmarked offhand and permission denied interactions cannot create and tool prevents block breaking`() = withPaper {
@@ -195,6 +254,11 @@ class WireWandCommandTest {
         var world: World = worldProxy()
         val messages = mutableListOf<String>()
         val requests = mutableListOf<Request>()
+        val logs = mutableListOf<LogRecord>()
+        var immediateFailure: Throwable? = null
+        private val logger = object : Logger("wire-wand-test", null) {
+            override fun log(record: LogRecord) { logs.add(record) }
+        }
         var inventoryWrites = 0
         var rayCalls = 0
         private val tasks = ArrayDeque<Consumer<Any?>>()
@@ -202,6 +266,7 @@ class WireWandCommandTest {
             "isEnabled" -> true
             "getName" -> "Decorations"
             "namespace" -> "decorations"
+            "getLogger" -> logger
             else -> null
         } }
         private val scheduler = proxy<EntityScheduler> { name, args ->
@@ -250,6 +315,7 @@ class WireWandCommandTest {
         }
         val wand = WireWandCommand(plugin) { worldId: UUID, identity: Any, start: WirePoint, end: WirePoint ->
             assertTrue(owner)
+            immediateFailure?.let { throw it }
             CompletableFuture<WireSpanDefinition>().also { requests.add(Request(worldId, identity, start, end, it)) }
         }
 

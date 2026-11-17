@@ -11,6 +11,9 @@ CURRENT：Decorations hard-depend JavaRailways，soft-depend SimpleDisplays。�
 id/model/position/yawDegrees，不保存展示实体、生成几何、轨道或柱体挂点引用。每个坐标为世界格数；
 yaw 为绕世界 +Y 的角度。字段严格完整，未知版本/字段、非有限坐标、同类重复 ID 拒绝；不存在文档表示空，
 损坏或不可读文档报错并保留。save 用同目录临时文件和原子替换，先确认原文档可读，不写入损坏源。
+Codec 复用公开 `Json.Default`；字段由手工 JSON tree 与严格 decoder 管理，不调用跨插件 Kotlin
+`Function1` 的 Json builder。SimpleDisplays 的 Kotlin library 与宿主 serialization 可来自不同 classloader，
+即便字节相同也不能把该 callback 传给宿主。独立 classloader fixture 必须覆盖真实 codec/store。
 临时两点 wand 通过此 store 保存新增跨段；没有完整编辑 GUI、修改/删除或撤销。
 
 启用时独立 worker 安装缺失的 `wires/scripts/default.js`、`wires/poles/default.yml`，捕获目录中的
@@ -41,6 +44,8 @@ owned worker 最后调用并异步观察 closeOwner，不能在 region/event 线
 不得改用方块中心或用当前视角覆盖右键的原始点击位置。取消 wand 的方块/物品动作及破坏事件，保证选点不破坏挂点。
 选点为每玩家内存状态，quit/world change/disable 清除；异步完成必须回 entity scheduler，
 并核对 exact selection/world，不能清除新选点。重复右键在途仅提交一次，失败保留起点供重试。
+创建失败的原始异常连同 world UUID/start/end 只记录到服务端日志；玩家只收到固定简短重试提示。
+退休回调仍保留真实失败诊断，世界退休的正常 CancellationException 不记警告。
 
 `WireWorldRuntime.createSpan` 在既有 worker 上与初始 load 和其他追加串行化，复用 default JS、
 prepareModels 和公开模型句柄，只生成新跨段。成功保留全部旧 spans/poles/handles，并用既有 schema 1 保存；

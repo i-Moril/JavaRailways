@@ -23,9 +23,11 @@ import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.IllegalPluginAccessException
 import org.bukkit.plugin.Plugin
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.CompletionStage
+import java.util.logging.Level
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -131,11 +133,13 @@ class WireWandCommand internal constructor(
         val creation = try {
             createSpan(selection.worldId, selection.worldIdentity, selection.start, point)
         } catch (failure: Throwable) {
+            logCreationFailure(selection, point, failure)
             complete(player, id, selection, null, failure)
             return
         }
         player.sendMessage("正在创建接触网……")
         creation.whenComplete { span, failure ->
+            if (failure != null) logCreationFailure(selection, point, failure)
             if (isClosed()) return@whenComplete
             try {
                 scheduler.run(plugin, { _ ->
@@ -181,10 +185,16 @@ class WireWandCommand internal constructor(
         if (failure == null) {
             player.sendMessage("接触网已创建并保存：${checkNotNull(span).id}")
         } else {
-            var cause = failure
-            while (cause is CompletionException && cause.cause != null) cause = cause.cause!!
-            player.sendMessage("接触网创建失败：${cause.message ?: cause.javaClass.simpleName}；可重新右键选择终点重试。")
+            player.sendMessage("接触网创建失败，请重新右键选择终点重试。")
         }
+    }
+
+    private fun logCreationFailure(selection: Selection, end: WirePoint, failure: Throwable) {
+        var cause = failure
+        while (cause is CompletionException && cause.cause != null) cause = cause.cause!!
+        if (cause is CancellationException) return
+        plugin.logger.log(Level.WARNING,
+            "Failed to create Decorations wire in world ${selection.worldId} from ${selection.start} to $end", failure)
     }
 
     @EventHandler

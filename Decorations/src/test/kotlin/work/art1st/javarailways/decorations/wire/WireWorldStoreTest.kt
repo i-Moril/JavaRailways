@@ -1,5 +1,8 @@
 package work.art1st.javarailways.decorations.wire
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -28,7 +31,7 @@ class WireWorldStoreTest {
         val definition = WireWorldCodec.decode(contents, worldId)
         assertEquals(fixture(), definition)
         val encoded = WireWorldCodec.encode(definition)
-        assertTrue(encoded.contains("\"schemaVersion\": 1"))
+        assertEquals(JsonPrimitive(1), Json.parseToJsonElement(encoded).jsonObject["schemaVersion"])
         assertEquals(definition, WireWorldCodec.decode(encoded, worldId))
     }
 
@@ -45,12 +48,16 @@ class WireWorldStoreTest {
         ).forEach { invalid -> assertThrows<IllegalArgumentException>(invalid) { WireWorldCodec.decode(invalid, worldId) } }
         assertThrows<IllegalArgumentException> { WireWorldCodec.decode(base, UUID.randomUUID()) }
         val encoded = WireWorldCodec.encode(fixture())
+        val firstCoordinate = Regex(""""x"\s*:\s*-23\.125""")
         listOf(
-            encoded.replace("\"x\": -23.125", "\"x\": \"-23.125\""),
-            encoded.replace("\"x\": -23.125", "\"x\": 1e309"),
-            encoded.replace("\"x\": -23.125", "\"x\": -23.125, \"unexpected\": 1"),
-            encoded.replace("\"x\": -23.125,", "")
-        ).forEach { invalid -> assertThrows<IllegalArgumentException>(invalid) { WireWorldCodec.decode(invalid, worldId) } }
+            firstCoordinate.replaceFirst(encoded, "\"x\":\"-23.125\""),
+            firstCoordinate.replaceFirst(encoded, "\"x\":1e309"),
+            firstCoordinate.replaceFirst(encoded, "\"x\":-23.125,\"unexpected\":1"),
+            Regex(""""x"\s*:\s*-23\.125\s*,""").replaceFirst(encoded, "")
+        ).forEach { invalid ->
+            assertNotEquals(encoded, invalid)
+            assertThrows<IllegalArgumentException>(invalid) { WireWorldCodec.decode(invalid, worldId) }
+        }
     }
 
     @Test fun `definition collections are immutable snapshots and IDs are unambiguous per kind`() {

@@ -19,7 +19,8 @@ import java.util.UUID
 /** The current independent Decorations world document; no generated geometry is persisted. */
 object WireWorldCodec {
     const val SCHEMA_VERSION = 1
-    private val json = Json { prettyPrint = true; ignoreUnknownKeys = false; encodeDefaults = true }
+    // Manual tree fields need no builder settings or plugin-loaded Kotlin callback into the host serializer.
+    private val json = Json.Default
 
     fun encode(definition: WireWorldDefinition): String = json.encodeToString(JsonElement.serializer(), buildJsonObject {
         put("schemaVersion", SCHEMA_VERSION)

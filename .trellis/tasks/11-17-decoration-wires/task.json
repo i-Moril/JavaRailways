@@ -2,8 +2,8 @@
   "id": "decoration-wires",
   "name": "decoration-wires",
   "title": "接触网装饰：JS 线网与架线柱",
-  "description": "通过普通展示实体实现两手动挂点之间的接触线、承力索和吊弦，以及架线柱摆放；复用公开模型 API，包含编辑、持久化和生命周期验证。",
-  "status": "planning",
+  "description": "通过普通展示实体实现自由坐标挂点之间的接触线、承力索和吊弦，以及架线柱；复用公开模型 API，包含持久化和生命周期验证，编辑功能留到下一批。",
+  "status": "in_progress",
   "dev_type": "backend",
   "scope": "decorations",
   "package": "decorations",
@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "User authorized task creation and implementation in isolated worktree after chat proposal; Q1 hangpoint UX remains pending. Keep planning until answered.",
+  "notes": "User approved implementation in independent worktree; final decision uses free coordinates and defers editor/interaction/undo to next batch. No open product decision.",
   "meta": {}
 }

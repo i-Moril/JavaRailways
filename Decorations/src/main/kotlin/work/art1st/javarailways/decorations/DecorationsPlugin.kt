@@ -8,6 +8,7 @@ import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.world.WorldUnloadEvent
 import org.bukkit.plugin.ServicePriority
+import work.art1st.javarailways.bukkit.api.model.ModelPresentationService
 import work.art1st.javarailways.bukkit.api.model.extension.PartExtensionAudiencePolicy
 import work.art1st.javarailways.bukkit.api.model.extension.PartExtensionRegistration
 import work.art1st.javarailways.bukkit.api.model.extension.PartExtensionService
@@ -21,6 +22,8 @@ import work.art1st.javarailways.decorations.display.DisplayDistanceConfig
 import work.art1st.javarailways.decorations.display.DisplayDistanceSettings
 import work.art1st.javarailways.decorations.display.DisplayStyleBundles
 import work.art1st.javarailways.decorations.integration.simpledisplays.OptionalSimpleDisplays
+import work.art1st.javarailways.decorations.wire.WireWorldLifecycleListener
+import work.art1st.javarailways.decorations.wire.WireWorldRuntime
 import java.util.logging.Level
 
 class DecorationsPlugin : JavaPlugin() {
@@ -28,6 +31,7 @@ class DecorationsPlugin : JavaPlugin() {
     private var simpleDisplays: OptionalSimpleDisplays? = null
     private var distanceSettings: DisplayDistanceSettings? = null
     private var displayStyles: RuntimeDisplayStyles? = null
+    private var wires: WireWorldRuntime? = null
 
     override fun onEnable() {
         saveDefaultConfig()
@@ -85,10 +89,12 @@ class DecorationsPlugin : JavaPlugin() {
             simpleDisplays = null
             throw failure
         }
+        startWires()
     }
 
     override fun onDisable() {
         clearDistanceInputs()
+        closeWires()
         try { clearStyleInputs() } catch (failure: Exception) {
             logger.log(Level.WARNING, "Failed to close Decorations display styles", failure)
         }
@@ -102,6 +108,39 @@ class DecorationsPlugin : JavaPlugin() {
             registration = null
             simpleDisplays?.close()
             simpleDisplays = null
+        }
+    }
+
+    private fun startWires() {
+        try {
+            val service = checkNotNull(server.servicesManager.load(ModelPresentationService::class.java)) {
+                "JavaRailways did not register ModelPresentationService"
+            }
+            val runtime = WireWorldRuntime(this, dataFolder.toPath(), service, installDefaults = {
+                listOf("wires/scripts/default.js", "wires/poles/default.yml").forEach { path ->
+                    if (!dataFolder.resolve(path).exists()) saveResource(path, false)
+                }
+            })
+            wires = runtime
+            runtime.start()
+            val listener = WireWorldLifecycleListener(runtime)
+            server.pluginManager.registerEvents(listener, this)
+            server.worlds.forEach(listener::installAlreadyLoaded)
+        } catch (failure: Throwable) {
+            logger.log(Level.WARNING, "Failed to start Decorations wire decorations", failure)
+            closeWires()
+        }
+    }
+
+    private fun closeWires() {
+        val runtime = wires ?: return
+        wires = null
+        try {
+            runtime.closeAsync().whenComplete { _, failure ->
+                if (failure != null) logger.log(Level.WARNING, "Failed to clean up Decorations wire models", failure)
+            }
+        } catch (failure: Throwable) {
+            logger.log(Level.WARNING, "Failed to stop Decorations wire decorations", failure)
         }
     }
 

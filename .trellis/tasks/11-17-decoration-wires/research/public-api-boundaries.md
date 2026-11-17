@@ -1,5 +1,7 @@
 # Research: 接触网与架线柱的公开 API 边界
 
+> Historical API investigation before the final scope decision. The user subsequently chose free coordinates and deferred all editing to the next batch; the current PRD/design and implementation-contract.md govern implementation. Statements below about pending point/editor decisions describe that earlier investigation.
+
 - Query: 可直接复用的静态模型、世界生命周期、JS、编辑/撤销和持久化能力，以及真实缺口。
 - Scope: internal
 - Date: 2026-11-17

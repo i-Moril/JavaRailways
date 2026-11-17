@@ -1,10 +1,10 @@
-{"file":".trellis/spec/decorations/backend/index.md","reason":"Decorations dependency, existing display and plugin ownership boundaries"}
-{"file":".trellis/spec/bukkit-plugin/backend/model-presentation-api.md","reason":"Public ordinary model, asset compiler, owner cleanup and edits"}
-{"file":".trellis/spec/bukkit-plugin/backend/lifecycle-and-threading.md","reason":"Folia owner scheduling and asynchronous lifecycle"}
-{"file":".trellis/spec/bukkit-plugin/backend/editor-markers.md","reason":"Public editor markers and player-only cleanup"}
-{"file":".trellis/spec/guides/reuse-and-ownership.md","reason":"Reuse existing semantic APIs without private implementation coupling"}
-{"file":".trellis/spec/javarailways/shared/versioning.md","reason":"New unpublished persisted boundary and no speculative version changes"}
-{"file":"ai_tasks/persistence_schema_evolution_rules.md","reason":"Current-only persisted definitions and strict decoding policy"}
-{"file":".trellis/tasks/11-17-decoration-wires/research/approved-scope.md","reason":"User-confirmed manual points, ordinary entities, JS boundary and deferred pantographs"}
-{"file":".trellis/tasks/11-17-decoration-wires/research/public-api-boundaries.md","reason":"Current source-backed model/script/world/editor APIs and concrete gaps"}
-{"file":".trellis/spec/javarailways/shared/quality.md","reason":"Focused affected-module gates and separate real-client evidence"}
+{"file": ".trellis/spec/decorations/backend/index.md", "reason": "Decorations dependency, existing display and plugin ownership boundaries"}
+{"file": ".trellis/spec/bukkit-plugin/backend/model-presentation-api.md", "reason": "Public ordinary model, asset compiler, owner cleanup and edits"}
+{"file": ".trellis/spec/bukkit-plugin/backend/lifecycle-and-threading.md", "reason": "Folia owner scheduling and asynchronous lifecycle"}
+{"file": ".trellis/spec/guides/reuse-and-ownership.md", "reason": "Reuse existing semantic APIs without private implementation coupling"}
+{"file": ".trellis/spec/javarailways/shared/versioning.md", "reason": "New unpublished persisted boundary and no speculative version changes"}
+{"file": "ai_tasks/persistence_schema_evolution_rules.md", "reason": "Current-only persisted definitions and strict decoding policy"}
+{"file": ".trellis/tasks/11-17-decoration-wires/research/approved-scope.md", "reason": "User-confirmed manual points, ordinary entities, JS boundary and deferred pantographs"}
+{"file": ".trellis/tasks/11-17-decoration-wires/research/public-api-boundaries.md", "reason": "Current source-backed model/script/world/editor APIs and concrete gaps"}
+{"file": ".trellis/spec/javarailways/shared/quality.md", "reason": "Focused affected-module gates and separate real-client evidence"}
+{"file": ".trellis/tasks/11-17-decoration-wires/research/implementation-contract.md", "reason": "Final free-coordinate/no-editor scope and exact cross-agent APIs"}

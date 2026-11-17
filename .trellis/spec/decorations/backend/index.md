@@ -2,7 +2,35 @@
 
 适用于独立 Decorations Gradle 模块。公开宿主 API 在 `work.art1st.javarailways.bukkit.api.model.extension`；禁止链接 host config/model/render 私有实现。
 
-CURRENT：Decorations hard-depend JavaRailways，soft-depend SimpleDisplays。普通 JAR 不打入宿主、SimpleDisplays API、Kotlin/serialization/YAML runtime。`verifyPluginJar` 检查 descriptor 与 owner class 边界。只实现 display，不迁移 vehicle collision platform 或普通 item_display pantograph。
+CURRENT：Decorations hard-depend JavaRailways，soft-depend SimpleDisplays。普通 JAR 不打入宿主、SimpleDisplays API、Kotlin/serialization/YAML/Graal runtime。`verifyPluginJar` 检查 descriptor 与 owner class 边界。包含列车 display 和独立接触网装饰，不迁移 vehicle collision platform 或普通 item_display pantograph。
+
+## 自由坐标接触网（CURRENT）
+
+`wire/WireWorldCodec` 的独立未发布文档使用初始 `schemaVersion: 1`，路径为
+`plugins/Decorations/worlds/<world UUID>.json`。只保存 worldId、spans 的 id/script/start/end 和 poles 的
+id/model/position/yawDegrees，不保存展示实体、生成几何、轨道或柱体挂点引用。每个坐标为世界格数；
+yaw 为绕世界 +Y 的角度。字段严格完整，未知版本/字段、非有限坐标、同类重复 ID 拒绝；不存在文档表示空，
+损坏或不可读文档报错并保留。save 用同目录临时文件和原子替换，先确认原文档可读，不写入损坏源。
+本批没有编辑命令、工具、GUI、撤销或自动保存；以后编辑功能复用此 store。
+
+启用时独立 worker 安装缺失的 `wires/scripts/default.js`、`wires/poles/default.yml`，捕获目录中的
+UTF-8 普通文件；文件名去后缀为资源 ID。柱体复用公开 `api.model.asset.ModelAssetYamlCompiler`
+的 MODELS 模式和 defaultScenes。脚本由插件自有 Graal 24.2.2 执行，plugin.yml 声明具体 JAR libraries，
+不借宿主私有脚本运行器或实体实现。每次生成是全新 realm，只有冻结的 start/end 数字对象；
+`generate(start,end)` 同步返回 item position/quaternion/scale/appearance，pose 为世界坐标。
+没有每 tick JS，JS 也不改存档坐标。活动 Context 在独立生命周期锁外执行和取消。
+
+默认杆资源为独立客户端覆盖包的 `javarailways:wire_rod`：中心在原点，+Y 长 1 格、X/Z 宽 1/16 格。
+脚本按目标直径换算横向 scale，按段长换算 Y，以中点定位、四元数转向。接触线保持 start/end 直线；
+承力索采用抛物线下垂和弦误差细分，吊弦对应承力索顶点。每个 item 叶由公开 ModelPresentationService
+分配一个句柄，以其实际世界中心为 root、局部 pose 为 identity，避免整跨观众范围只跟随一端。
+柱体单独模型、自由位置和 yaw；不得把 selectionBoxes 当作客户端裁剪边界。
+
+已加载世界和后续 WorldLoad 均安装；accepted WorldUnload、替换和 disable 先退休 token 再清理。
+相同 UUID 的旧 World 实例、旧任务结果不能影响新实例。create/submit 失败关闭该世界所有已取得的句柄；
+宿主未注册世界时公开 create 拒绝并诊断，不私查 WorldManager、不轮询重试。disable 取消活动 guest，
+owned worker 最后调用并异步观察 closeOwner，不能在 region/event 线程 join。
+接触网失败不阻断原有 display provider。游戏内外观、视距裁剪和客户端帧时间需单独验收。
 
 `DecorationsPlugin` 先发现可选服务，再注册 `decorations:display` provider，检查已有包失败并记录诊断；disable 先关闭注册，再关闭可选服务连接。DisplayPartConfig 严格校验 category/interior/width/height 和可选template，payload schema-version 为 1。template缺省null/省略保持类别默认；显式值必须为有效模板ID，并在validate/open对exact owning-car captured resources校验，未知或缺resources立即拒绝，不能回退掩盖错误。优先级屏幕template > 包类别default；两者均缺保持无生成内容。
 
@@ -86,13 +114,4 @@ Provider在validate/open把该启用期catalog与owning-car captured资源合并
 ## 运营班次与模板语言周期（2026-11-12）
 
 CURRENT：`operational.currentRun.isInService` 为 SimpleATO actual run 的必填 Boolean；
-true/false 来自 WebUI 运行线“载客运营”开关，不从 run 是否存在、门动作或 display values 推断。
-完整字段传递及持久化合同归[停车跨线与单元显示](../../javarailways/simpleato/through-running-and-unit-displays.md)。
-provider 仍只针对缺少 currentRun 统一返回 EMPTY；存在但 isInService=false 的运行线必须执行 XML。
-
-现有 S100 XML 决定显示：非运营内屏直接返回无输出，外屏隐藏种别并显示回送／Out of Service。
-内屏语言周期180source ticks（9秒），外屏120（6秒）；内屏长文分页60ticks不变。普通文字使用
-`minecraft:default` 及已有保守宽度估算，圆环/圆点继续使用 `javarailways:display_geometry`，
-矩形继续使用原版图元字体。不能替换几何字体造成图元消失，也不能保留 Roboto 专用 advance 表估算默认字体。
-真实 SimpleDisplays 模板探针覆盖上述周期边界、运营/回送/恢复、几何字体和稳定blink keys。
-模板编译与逻辑探针不能证明客户端启用光影后的实际可读性；启用期 captured 资源仍需对应重载才激活。
+true/false 来自 WebUI 运行线“

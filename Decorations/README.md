@@ -1,6 +1,6 @@
 # Decorations
 
-Independent JavaRailways add-on for decorative train/rail content. Decorations implements display definitions, captured package resources and optional SimpleDisplays template compilation and dynamic XML/document-JS rendering on train parts.
+Independent JavaRailways add-on for decorative train/rail content. Decorations implements display definitions, captured package resources and optional SimpleDisplays template compilation and dynamic XML/document-JS rendering on train parts. It also loads static contact-wire decorations and independently placed poles through the public ordinary-model API.
 
 JavaRailways owns common parts-tree structure, transforms/animations, generic config and source-package snapshots. Decorations registers `decorations:display` through the public host service. Without Decorations, trains load with intact extension nodes and children; captured source resources remain available.
 
@@ -71,9 +71,40 @@ Bundle directory names use lowercase letters, numbers, underscores and hyphens; 
 
 Decorations captures all external XML sources once during enable and validates their syntax when SimpleDisplays is available. Each car's exact captured catalog is merged with that immutable enable-time catalog for validation, mounting and runtime style selection. Editing files requires restarting Decorations; drawing never reads the filesystem. A missing styles directory is allowed; an installed malformed bundle or missing explicitly referenced template produces a diagnostic rather than falling back. Ordinary files must be UTF-8, without symbolic links; source limits are 256 files, 4 MiB per file and 16 MiB total, with at most 16 directory levels and 1024 entries per bundle. Extra documentation files are ignored. This style installation does not change train package or payload schema versions.
 
+## Contact wires and poles
+
+This batch uses free world coordinates. There is no wire editing command, placement tool, GUI or undo history yet. Definitions do not reference rails or pole attachments; pole placement and wire endpoints are independent. Pantograph following and electrical/physics behavior remain deferred.
+
+On enable, Decorations installs missing defaults into `plugins/Decorations/wires/scripts/default.js` and `wires/poles/default.yml`. Scripts and pole models are captured once per plugin enable; changing them requires restarting Decorations. A script ID is its `.js` filename without the extension, and a pole model ID is its `.yml` filename without the extension. Pole files use the public ordinary-model YAML format (`parts` and optional scene definitions), including sibling model imports and default scenes.
+
+Place a world document at `plugins/Decorations/worlds/<world UUID>.json` before loading that world or restarting Decorations. Start from [the example](examples/wire-world.json), replacing both its `worldId` and its filename with the actual world's UUID. The [schema](schemas/wire-world-v1.schema.json) describes initial unpublished `schemaVersion: 1`. The store preserves the authored IDs, script/model references, start/end coordinates, pole positions and yaw; generated entities and curve samples are never saved. Coordinates are blocks/metres; `yawDegrees` is rotation about world +Y. The default pole's origin is its foot and its cantilever points toward local +X.
+
+Absent documents produce no wire entities. Malformed/unreadable documents, unknown fields/versions and missing referenced assets are reported without rewriting the file. A failed world render releases its partial handles. Accepted world unload and plugin disable retire pending work and close owned models; old world instances cannot publish into a replacement world with the same UUID. Wire failures do not disable the existing train display connection.
+
+Each script defines synchronous `generate(start, end)`. Inputs are frozen plain `{x, y, z}` objects; each invocation has a fresh JavaScript realm, without host/world objects. Return an array of ordinary item descriptions, for example:
+
+```js
+function generate(start, end) {
+  return [{
+    position: {x: start.x, y: start.y, z: start.z},
+    rotation: {x: 0, y: 0, z: 0, w: 1},
+    scale: {x: 1, y: 1, z: 1},
+    item: {material: "PAPER", itemModelKey: "javarailways:wire_rod"}
+  }];
+}
+```
+
+`position` is the world center, `rotation` is a unit quaternion, and `scale` supplies independent axes. `material` is a Bukkit Material enum name. Optional appearance fields are `itemModelKey`, integer `customModelData`, and `brightness: {block, sky}` (each 0–15). Every returned item becomes an ordinary ItemDisplay at its own world center. This example only illustrates the output contract; the bundled default computes segment midpoints and orientations.
+
+The default script keeps the contact wire on the exact straight start/end baseline, adds a parabolic messenger cable (support height 1.5, center sag 0.75), subdivides to at most 0.01 block midpoint chord error, and places droppers at curve vertices at approximately 5-block intervals. A 50-block level span produces 22 item leaves. JS runs during loading, with no per-tick generation.
+
+For the thin rods, clients need the matching `wires/` overlay from [JavaRailwaysResources](https://github.com/i-Moril/JavaRailwaysResources). Its standalone builder is `python3 wires/build_pack.py`, producing `wires/distributions/javarailways-wires-1.21.11.zip`; the resources repository's combined builder also includes it. The genuine six-face `javarailways:wire_rod` model is centered at the origin, one block long along +Y and 1/16 block wide. The script scales X/Z by desired diameter divided by 1/16 and Y by segment length. The pole uses ordinary vanilla block-item geometry.
+
+Offline tests cover real Graal execution, geometry, storage, resource compilation and lifecycle races. Actual Paper/Folia world loading, client appearance, long-wire visibility and rendering performance require game acceptance; an entity count alone does not establish frame time.
+
 ## Build and dependencies
 
-Install JavaRailways, then optionally SimpleDisplays. Decorations hard-depends JavaRailways and soft-depends SimpleDisplays. Absence/incompatibility of SimpleDisplays only disables its connection. This is a thin JAR: the host and optional provider supply their APIs/runtime libraries.
+Install JavaRailways, then optionally SimpleDisplays. Decorations hard-depends JavaRailways and soft-depends SimpleDisplays. Absence/incompatibility of SimpleDisplays only disables its connection. This is a thin JAR: the host and optional provider supply their APIs/runtime libraries. Decorations declares its own concrete Graal 24.2.2 libraries in plugin.yml for static wire scripts.
 
 The API coordinate is `simpledisplays:simpledisplays-api:0.1.0-SNAPSHOT`, compile-only. CI checks out [SimpleDisplays](https://github.com/i-Moril/SimpleDisplays) at `ca37ad21ffa134462ab6a5eab646d79a552ca222` into `.ci/SimpleDisplays`, then uses JavaRailways' Gradle wrapper with JDK 21 to publish the API into `${RUNNER_TEMP}/simpledisplays-maven`. The JavaRailways build uses JDK 25 and passes `-PsimpleDisplaysRepository="${RUNNER_TEMP}/simpledisplays-maven"` to resolve that exact prepared API.
 

@@ -31,6 +31,10 @@ dependencies {
     compileOnly('org.yaml:snakeyaml:2.2')
     compileOnly('simpledisplays:simpledisplays-api:0.1.0-SNAPSHOT')
 
+    // Decorations owns static wire generation; the ordinary JAR stays thin.
+    implementation('org.graalvm.polyglot:polyglot:24.2.2')
+    implementation('org.graalvm.polyglot:js-community:24.2.2')
+
     testImplementation(platform('org.junit:junit-bom:5.10.0'))
     testImplementation('org.junit.jupiter:junit-jupiter')
     testImplementation('io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT')
@@ -39,6 +43,8 @@ dependencies {
     testImplementation('org.yaml:snakeyaml:2.2')
     testImplementation('simpledisplays:simpledisplays-api:0.1.0-SNAPSHOT')
     testImplementation(project(':BukkitPlugin')) { transitive = false }
+    // Real Paper item registry for public ordinary-model constructors and YAML compilation.
+    testImplementation(files(rootProject.project(':BukkitPlugin').configurations.named('testRuntimeClasspath')))
     testRuntimeOnly('org.junit.platform:junit-platform-launcher')
 }
 
@@ -58,6 +64,10 @@ bukkitPluginYaml {
     authors.add('__ART1st__')
     depend.add('JavaRailways')
     softDepend.add('SimpleDisplays')
+    libraries.add('org.graalvm.polyglot:polyglot:24.2.2')
+    // Paper libraries require actual JARs; js-community is a POM-only aggregate.
+    libraries.add('org.graalvm.js:js-language:24.2.2')
+    libraries.add('org.graalvm.truffle:truffle-runtime:24.2.2')
     commands.register('decorations') {
         description.set('Configure train display viewing distance and fixed-unit styles')
     }
@@ -84,15 +94,22 @@ def verifyPluginJar = tasks.register('verifyPluginJar') {
         def descriptor = jarTree.matching { include('plugin.yml') }.singleFile.getText('UTF-8')
         ['name: Decorations', 'main: work.art1st.javarailways.decorations.DecorationsPlugin',
          'api-version: 1.21.11', 'JavaRailways', 'SimpleDisplays', 'folia-supported: true',
-         'decorations:', 'decorations.display-distance:', 'decorations.display-style:'].each { text ->
+         'decorations:', 'decorations.display-distance:', 'decorations.display-style:',
+         'org.graalvm.polyglot:polyglot:24.2.2', 'org.graalvm.js:js-language:24.2.2',
+         'org.graalvm.truffle:truffle-runtime:24.2.2'].each { text ->
             if (!descriptor.contains(text)) throw new GradleException("Decorations plugin.yml is missing: ${text}")
         }
+        ['wires/scripts/default.js', 'wires/poles/default.yml'].each { resource ->
+            if (!entries.contains(resource)) throw new GradleException("Decorations JAR does not contain ${resource}")
+        }
+        if (descriptor.contains('org.graalvm.polyglot:js-community:'))
+            throw new GradleException('Decorations plugin.yml must list concrete Graal JAR libraries')
         if (!entries.contains('config.yml')) throw new GradleException('Decorations JAR does not contain config.yml')
         if (descriptor =~ /org\.jetbrains\.kotlin:|org\.jetbrains\.kotlinx:kotlinx-serialization-/)
             throw new GradleException('Decorations must inherit Kotlin/serialization through JavaRailways')
         def forbidden = ['work/art1st/javarailways/bukkit/', 'work/art1st/javarailways/core/',
             'work/art1st/javarailways/basic/', 'work/art1st/javarailways/simpleato/',
-            'simpledisplays/', 'kotlin/', 'kotlinx/', 'org/yaml/']
+            'simpledisplays/', 'kotlin/', 'kotlinx/', 'org/yaml/', 'org/graalvm/', 'com/oracle/truffle/']
         def copied = entries.findAll { entry -> forbidden.any { prefix -> entry.startsWith(prefix) } }
         if (!copied.isEmpty()) throw new GradleException("Decorations JAR contains owner/library classes: ${copied.sort()}")
     }

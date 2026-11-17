@@ -7,3 +7,5 @@ On 2026-11-17 local main@000b8dff was merged into feat/decoration-wires as 06521
 The user approved creating the Trellis task and implementation in a separate worktree after reviewing the six-step chat proposal (data ownership, JS generator, public model rendering, default wire/pole assets, editor/storage, validation). One UX choice was explicitly still open in that proposal: how to pick precise points. Q1 was asked asynchronously after worktree creation authorization. Do not infer its answer or implement both behaviors.
 
 The managed worktree is /home/user/.codex/worktrees/decoration-wires/JavaRailways. It holds feat/decoration-wires. Original /workspace/minecraft/JavaRailways was switched to main to release the feature branch, and must remain free of task-owned product edits.
+
+Final user decision: save free coordinates; editing is deferred to the next batch. This resolves Q1 and supersedes earlier edit/undo planning. The preceding implementation authorization remains in force.

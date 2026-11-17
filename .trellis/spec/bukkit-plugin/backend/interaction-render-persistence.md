@@ -150,6 +150,7 @@ worker的record比较、JSON编码、旧文件复制均为`O(render record count
 
 - 列车模型部件的 `item.type` 与动画 command/keyframe 的 `item-type` 在包解析阶段校验 Bukkit 材质名；构建和播放不以石头或原材质掩盖非法输入。解析错误沿现有文件上下文上报，不新增格式版本。
 - 列车、轨道包及信号呈现统一使用局部 X=上方向×前方向、Y=上方向、Z=前方向；轨道 `offset` 和 `light_probe_offset` 均沿该基底，模型自身 XYZ 旋转不改变偏移轴。元素 scale 保留模型自身轴，不随轨道基底换轴交换。Core 曲线内部积分坐标不属于模型包合同。
+- `DisplayModel` 的 ItemDisplay 变换必须为 `T * R * S`：Bukkit `leftRotation` 接收累计部件旋转，`rightRotation` 为 identity。先沿模型自身轴缩放，再随部件/容器/根旋转；不能把旋转放到 scale 右侧，否则细杆的长度会变成横向宽度。回归需通过真实模型树重建客户端矩阵，验证水平、倾斜、垂直线杆端点与直径、嵌套/动画和等比缩放等价。
 - 轨道模型的 `repeat_length > 0` 由配置边界约束；metadata 准备和实体显示直接使用其值，包括小于 0.1 米的合法间距，不在消费端再次夹到 0.1 米。
 
 ### Car frame runtime stream 与换属主（CURRENT）

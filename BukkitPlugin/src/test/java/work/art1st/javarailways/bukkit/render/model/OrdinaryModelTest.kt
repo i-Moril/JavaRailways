@@ -8,7 +8,11 @@ import org.bukkit.World as BukkitWorld
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import org.bukkit.util.Transformation
+import org.joml.Matrix4f
 import org.joml.Quaterniond
+import org.joml.Quaternionf
+import org.joml.Vector3d
+import org.joml.Vector3f
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
@@ -64,7 +68,7 @@ class OrdinaryModelTest {
             val visual = backend.items.single()
             assertVector(visual.transformation!!.translation, -1.0, 2.0, 0.0)
             assertVector(visual.transformation!!.scale, 2.0, 3.0, 4.0)
-            assertQuaternion(Quaterniond().rotateZ(Math.PI), visual.transformation!!)
+            assertRotatedAxes(Quaterniond().rotateZ(Math.PI), visual.transformation!!)
             assertEquals(100.0, backend.root.lastLocation!!.x)
             assertEquals(64.0, backend.root.lastLocation!!.y)
             assertTrue(backend.descriptors.all { it.interpolationDuration == 0 && it.teleportDuration == 0 })
@@ -73,7 +77,7 @@ class OrdinaryModelTest {
             // Root 90deg + group base 90deg + group overlay 90deg; local child offset is (1,2,0).
             assertVector(visual.transformation!!.translation, 2.0, 2.0, 0.0)
             assertVector(visual.transformation!!.scale, 0.0, 1.5, 8.0)
-            assertQuaternion(Quaterniond().rotateZ(3 * Math.PI / 2), visual.transformation!!)
+            assertRotatedAxes(Quaterniond().rotateZ(3 * Math.PI / 2), visual.transformation!!)
             assertTrue(model.submit(rootPose, emptyMap()))
             assertVector(visual.transformation!!.translation, -1.0, 2.0, 0.0)
             assertVector(visual.transformation!!.scale, 2.0, 3.0, 4.0)
@@ -223,6 +227,103 @@ class OrdinaryModelTest {
         }
     }
 
+    @Test
+    fun `wire rod endpoints and diameter follow its own axes through horizontal sloped and vertical roots`() {
+        val start = Vector3d(2.0, 71.0, -4.0)
+        for (end in listOf(Vector3d(42.0, 71.0, -4.0), Vector3d(18.0, 80.0, 17.0),
+                           Vector3d(2.0, 85.0, -4.0), Vector3d(2.0, 55.0, -4.0))) {
+            val direction = Vector3d(end).sub(start)
+            val length = direction.length()
+            direction.normalize()
+            val midpoint = Vector3d(start).add(end).mul(.5)
+            val rotation = Quaterniond().rotationTo(Vector3d(0.0, 1.0, 0.0), direction)
+            val rod = item(scale = ModelScale(.4, length, .4),
+                appearance = ItemAppearance(Material.PAPER, "javarailways:wire_rod", null, null))
+            withModel(ModelDefinition(listOf(rod))) { model, backend ->
+                model.submit(pose(midpoint, rotation), emptyMap())
+                val actual = worldMatrix(backend)
+                assertPoint(start, actual.transformPosition(Vector3f(0f, -.5f, 0f)))
+                assertPoint(end, actual.transformPosition(Vector3f(0f, .5f, 0f)))
+                // The real rod is one block long in +Y and 1/16 block across X and Z.
+                for (crossSection in listOf(Vector3f(1f / 32, 0f, 0f), Vector3f(0f, 0f, 1f / 32))) {
+                    val first = actual.transformPosition(Vector3f(crossSection))
+                    val second = actual.transformPosition(Vector3f(crossSection).negate())
+                    val width = Vector3d(first).sub(Vector3d(second))
+                    assertEquals(.025, width.length(), 2e-5)
+                    assertEquals(0.0, width.dot(direction), 2e-5)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `nested item and scene scales remain local before root group and animation rotations`() {
+        // Keep float matrix translation near zero so rounding does not obscure the local-axis contract.
+        val rootPosition = Vector3d(.25, -.5, .75)
+        val rootRotation = Quaterniond().rotateY(-.7).rotateX(.2)
+        val groupPosition = Vector3d(2.0, 1.0, -3.0)
+        val groupRotation = Quaterniond().rotateZ(.45).rotateY(.3)
+        val groupOverlayPosition = Vector3d(.4, -.2, .1)
+        val groupOverlayRotation = Quaterniond().rotateX(.15)
+        val itemPosition = Vector3d(.5, 2.0, -1.0)
+        val itemRotation = Quaterniond().rotationTo(Vector3d(0.0, 1.0, 0.0), Vector3d(1.0, 2.0, 3.0).normalize())
+        val itemOverlayPosition = Vector3d(.2, .3, -.1)
+        val itemOverlayRotation = Quaterniond().rotateZ(-.25)
+        val baseScale = Vector3d(.4, 9.0, .4)
+        val sceneScale = Vector3d(.5, 1.3, 2.0)
+        val groupAnimation = ModelAnimation("Group", listOf(frame(0.0, "Moved", pose(groupOverlayPosition, groupOverlayRotation))))
+        val itemAnimation = ModelAnimation("Rod", listOf(frame(0.0, "Stretched", pose(itemOverlayPosition, itemOverlayRotation),
+            ModelScale(sceneScale.x(), sceneScale.y(), sceneScale.z()))))
+        val rod = item(pose(itemPosition, itemRotation), ModelScale(baseScale.x(), baseScale.y(), baseScale.z()), listOf(itemAnimation))
+        val group = ModelPart.Group(pose(groupPosition, groupRotation), listOf(rod), listOf(groupAnimation))
+        withModel(ModelDefinition(listOf(group))) { model, backend ->
+            fun checkGeometry(animated: Boolean) {
+                val scenes = if (animated) mapOf("Group" to "Moved", "Rod" to "Stretched") else emptyMap()
+                model.submit(pose(rootPosition, rootRotation), scenes)
+                val parentOrigin = rootRotation.transform(Vector3d(groupPosition).add(if (animated) groupOverlayPosition else Vector3d())).add(rootPosition)
+                val parentRotation = Quaterniond(rootRotation).mul(groupRotation)
+                if (animated) parentRotation.mul(groupOverlayRotation)
+                val origin = parentRotation.transform(Vector3d(itemPosition).add(if (animated) itemOverlayPosition else Vector3d())).add(parentOrigin)
+                val rotation = Quaterniond(parentRotation).mul(itemRotation)
+                if (animated) rotation.mul(itemOverlayRotation)
+                val scale = Vector3d(baseScale)
+                if (animated) scale.mul(sceneScale)
+                val actual = worldMatrix(backend)
+                for (y in listOf(-.5, .5)) {
+                    for (x in listOf(-1.0 / 32, 1.0 / 32)) {
+                        for (z in listOf(-1.0 / 32, 1.0 / 32)) {
+                            val local = Vector3d(x, y, z)
+                            val expected = rotation.transform(Vector3d(local).mul(scale)).add(origin)
+                            assertPoint(expected, actual.transformPosition(Vector3f(local)))
+                        }
+                    }
+                }
+            }
+            checkGeometry(false)
+            checkGeometry(true)
+            checkGeometry(false)
+        }
+    }
+
+    @Test
+    fun `uniform item scale preserves previous rotated geometry`() {
+        val rootPosition = Vector3d(100.0, 64.0, 200.0)
+        val rootRotation = Quaterniond().rotateY(.8).rotateX(-.3)
+        val localPosition = Vector3d(.2, 1.1, -.4)
+        val localRotation = Quaterniond().rotateZ(.6).rotateY(-.25)
+        val definition = ModelDefinition(listOf(item(pose(localPosition, localRotation), ModelScale(2.5, 2.5, 2.5))))
+        withModel(definition) { model, backend ->
+            model.submit(pose(rootPosition, rootRotation), emptyMap())
+            val offset = rootRotation.transform(Vector3d(localPosition)).add(rootPosition)
+            val rotation = Quaterniond(rootRotation).mul(localRotation)
+            val previous = Matrix4f().translate(Vector3f(offset)).scale(2.5f).rotate(Quaternionf(rotation))
+            val actual = worldMatrix(backend)
+            for (point in listOf(Vector3f(), Vector3f(1f, 0f, 0f), Vector3f(0f, 1f, 0f), Vector3f(0f, 0f, 1f), Vector3f(.2f, -.4f, .7f))) {
+                assertPoint(Vector3d(previous.transformPosition(Vector3f(point))), actual.transformPosition(Vector3f(point)))
+            }
+        }
+    }
+
     private fun item(pose: ModelPose = ModelPose.IDENTITY, scale: ModelScale = ModelScale.UNIT,
                      animations: List<ModelAnimation> = emptyList(), appearance: ItemAppearance = ItemAppearance(Material.PAPER, null, null, null)) =
         ModelPart.Item(pose, scale, appearance, animations)
@@ -238,10 +339,30 @@ class OrdinaryModelTest {
         assertEquals(x, actual.x().toDouble(), 1e-5); assertEquals(y, actual.y().toDouble(), 1e-5); assertEquals(z, actual.z().toDouble(), 1e-5)
     }
 
-    private fun assertQuaternion(expected: Quaterniond, actual: Transformation) {
-        val rotation = actual.rightRotation
-        assertEquals(expected.x(), rotation.x().toDouble(), 1e-6); assertEquals(expected.y(), rotation.y().toDouble(), 1e-6)
-        assertEquals(expected.z(), rotation.z().toDouble(), 1e-6); assertEquals(expected.w(), rotation.w().toDouble(), 1e-6)
+    private fun assertRotatedAxes(expected: Quaterniond, actual: Transformation) {
+        val matrix = matrix(actual)
+        for (axis in listOf(Vector3f(1f, 0f, 0f), Vector3f(0f, 1f, 0f), Vector3f(0f, 0f, 1f))) {
+            val rotated = expected.transform(Vector3d(axis).mul(Vector3d(actual.scale)))
+            assertPoint(rotated, matrix.transformDirection(Vector3f(axis)))
+        }
+    }
+
+    private fun pose(position: Vector3d, rotation: Quaterniond) = ModelPose(position.x(), position.y(), position.z(),
+        rotation.x(), rotation.y(), rotation.z(), rotation.w())
+
+    private fun matrix(value: Transformation) = Matrix4f().translate(value.translation)
+        .rotate(value.leftRotation).scale(value.scale).rotate(value.rightRotation)
+
+    private fun worldMatrix(backend: RecordingBackend): Matrix4f {
+        val root = requireNotNull(backend.root.lastLocation)
+        return Matrix4f().translate(root.x.toFloat(), root.y.toFloat(), root.z.toFloat())
+            .mul(matrix(requireNotNull(backend.items.single().transformation)))
+    }
+
+    private fun assertPoint(expected: Vector3d, actual: Vector3f) {
+        assertEquals(expected.x(), actual.x().toDouble(), 2e-5)
+        assertEquals(expected.y(), actual.y().toDouble(), 2e-5)
+        assertEquals(expected.z(), actual.z().toDouble(), 2e-5)
     }
 
     private fun assertAppearance(item: ItemStack, material: Material, key: String?, cmd: Int?) {

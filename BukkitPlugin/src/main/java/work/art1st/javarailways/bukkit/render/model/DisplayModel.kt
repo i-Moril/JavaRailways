@@ -52,12 +52,13 @@ class DisplayModel internal constructor(
             visual.teleport(Location(bukkitWorld, worldPos.x(), worldPos.y(), worldPos.z()))
         }
         if (transformDirty) {
+            // Bukkit composes T * leftRotation * S * rightRotation; scale in the item's own axes first.
             visual.setTransformation(
                 org.bukkit.util.Transformation(
                     if (mountedToRoot) state.rootRelativeTransform.position.get(Vector3f()) else Vector3f(),
-                    Quaternionf(),
+                    state.rootRelativeTransform.rotation.get(Quaternionf()),
                     state.rootRelativeTransform.scale.get(Vector3f()),
-                    state.rootRelativeTransform.rotation.get(Quaternionf())
+                    Quaternionf()
                 )
             )
         }

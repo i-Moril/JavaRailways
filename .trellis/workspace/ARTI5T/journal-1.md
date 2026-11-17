@@ -1485,3 +1485,26 @@ Implemented view-relative fixed-speed passenger movement and stable carrier hand
 ### Next Steps
 
 - 未推送或部署；SSH/HTTPS/connector认证限制导致远端最新性未核实。
+
+
+## Session 46: Free-coordinate catenary decorations
+<!-- trellis-session: v=2 fp=0cdc32bf0cfe6d8a -->
+
+**Date**: 2026-11-17
+**Task**: Free-coordinate catenary decorations
+**Package**: javarailways
+**Branch**: `feat/decoration-wires`
+
+### Summary
+
+Implemented static JS contact wire, messenger and droppers, independent poles, strict schema 1 free-coordinate world store and exact-world lifecycle on feat/decoration-wires. 99 Decorations tests passed (26 wire), thin JAR gate passed, independent Trellis check clear. Client rod overlay and combined pack committed separately as JavaRailwaysResources 9c69c4f on codex/decoration-wires. Editor/pantographs deferred; real Paper/Folia/client appearance and performance unverified. No push or deployment. Local main 000b8dff included; remote freshness unavailable due authentication/access.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `db79a7a8` | feat(decorations): render static free-coordinate catenary wires |
+
+### Status
+
+[OK] **Completed**

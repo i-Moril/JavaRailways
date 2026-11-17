@@ -17,12 +17,14 @@ import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerQuitEvent
+import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.IllegalPluginAccessException
 import org.bukkit.plugin.Plugin
 import work.art1st.javarailways.bukkit.api.model.ModelRay
+import work.art1st.javarailways.bukkit.api.wand.WandModeSwitch
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -82,7 +84,7 @@ class WireWandCommand internal constructor(
             player.sendMessage("背包已满，无法领取接触网选点工具。")
             return
         }
-        player.sendMessage("已领取接触网选点工具：右键方块连续选点铺设，左键取消选择；选点吸附到方块的垂直棱，高度保持点击位置。潜行右键切换删除模式，右键线缆删除整跨，左键退出删除模式。")
+        player.sendMessage("已领取接触网选点工具：右键方块连续选点铺设，左键取消选择；选点吸附到方块的垂直棱，高度保持点击位置。按 F 切换删除模式，右键线缆删除整跨，左键退出删除模式。")
     }
 
     @EventHandler
@@ -106,26 +108,11 @@ class WireWandCommand internal constructor(
         }
         val world = player.world
         val worldId = world.uid
-        if (player.isSneaking) {
-            val deleting = synchronized(lock) {
-                if (closed) return
-                if (selections[id] is DeleteSelection && selections[id]?.worldIdentity === world) {
-                    selections.remove(id)
-                    false
-                } else {
-                    selections[id] = DeleteSelection(worldId, world)
-                    true
-                }
-            }
-            player.sendMessage(if (deleting) "已切换到接触网删除模式：瞄准线缆右键删除整跨，左键退出；潜行右键切换铺设模式。"
-                else "已切换到接触网铺设模式：右键方块开始新的连续铺设，左键取消选择。")
-            return
-        }
         val state = synchronized(lock) { if (closed) return else selections[id] }
         if (state is DeleteSelection) {
             if (state.worldIdentity !== world) {
                 synchronized(lock) { if (selections[id] === state) selections.remove(id) }
-                player.sendMessage("删除模式不在当前世界，请重新潜行右键切换。")
+                player.sendMessage("删除模式不在当前世界，请重新按 F 切换。")
             } else delete(event, player, id, state)
             return
         }
@@ -182,6 +169,34 @@ class WireWandCommand internal constructor(
                 // Disable can retire the plugin between the closed check and scheduling this completion.
             }
         }
+    }
+
+    @EventHandler
+    fun onSwapHands(event: PlayerSwapHandItemsEvent) {
+        if (isClosed()) return
+        WandModeSwitch.handle(event, ::isWand, ::switchMode)
+    }
+
+    private fun switchMode(player: Player) {
+        if (!player.hasPermission(PERMISSION)) {
+            player.sendMessage("你没有权限使用接触网选点工具。")
+            return
+        }
+        val id = player.uniqueId
+        val world = player.world
+        val worldId = world.uid
+        val deleting = synchronized(lock) {
+            if (closed) return
+            if (selections[id] is DeleteSelection && selections[id]?.worldIdentity === world) {
+                selections.remove(id)
+                false
+            } else {
+                selections[id] = DeleteSelection(worldId, world)
+                true
+            }
+        }
+        player.sendMessage(if (deleting) "已切换到接触网删除模式：瞄准线缆右键删除整跨，左键退出；按 F 切换铺设模式。"
+            else "已切换到接触网铺设模式：右键方块开始新的连续铺设，左键取消选择。")
     }
 
     private fun delete(event: PlayerInteractEvent, player: Player, id: UUID, selection: DeleteSelection) {

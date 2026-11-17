@@ -51,7 +51,10 @@ Decorations 的 `WireWandCommand` 负责临时选点与连续铺设状态，复�
 右键缺少点击方块或点击坐标时不能提交；缺少坐标报告选点失败，不改用方块中心或当前视线射线。
 两次点击吸附为同一点时仍按既有零长度规则拒绝，保留当前起点。
 
-Shift＋右键方块或空气切换铺设/删除模式，同时清除当前铺设起点。删除模式下，普通右键方块或空气选择并删除整跨；
+主手持工具时按默认换手键 F 切换铺设/删除模式，同时清除当前铺设起点。`PlayerSwapHandItemsEvent`
+委托公开 `bukkit.api.wand.WandModeSwitch.handle`，复用[宿主共用路由](../../bukkit-plugin/backend/interaction-render-persistence.md#共用wand按f切换模式current)：
+仅匹配当前主手标记物品，匹配时先取消真实换手再执行本工具的权限检查与模式更新，忽略已取消事件。
+潜行不参与模式切换，潜行右键沿用所在模式的普通右键操作。删除模式下，普通右键方块或空气选择并删除整跨；
 成功、未命中和失败均保持删除模式，在途重复点击不能再次提交。左键方块或空气清除选点并回到铺设模式，
 不需要方块表面坐标，也不调用 `Block.rayTrace`。
 左键清除选择后，已提交的跨段创建照常完成；旧完成回调不能恢复已清除的选择，或覆盖后来新选的起点。
@@ -106,7 +109,7 @@ S 为跨段数，另加宿主选取和原 store 的保存开销；
 启用时所有已存跨段按同一规则重新生成选取体积，无数据迁移或旧工具别名。
 例如命中 A→B 的任意吊弦，只删除 A→B 的定义和模型，B→C 及独立柱体保持原样；磁盘失败时 A→B 仍可见且可重试。
 `WireWorldRuntimeTest` 必须覆盖三类线段命中、选取盒坐标、无命中/柱体/旧 ID、带分隔符的真实归属、保存失败重试、
-创建删除顺序、世界替换与保存接受前后退休、多个 close 失败继续清理。`WireWandCommandTest` 同时覆盖模式切换/退出、
+创建删除顺序、世界替换与保存接受前后退休、多个 close 失败继续清理。`WireWandCommandTest` 同时覆盖真实换手事件的 F 切换（当前主手、取消/重复事件、拒绝权限和关闭状态）、模式退出、
 空气/方块射线及实际距离、在途去重、删除成功/未命中/失败后的模式保留，以及旧回调、权限和日志边界。
 
 `DecorationsPlugin` 先发现可选服务，再注册 `decorations:display` provider，检查已有包失败并记录诊断；disable 先关闭注册，再关闭可选服务连接。DisplayPartConfig 严格校验 category/interior/width/height 和可选template，payload schema-version 为 1。template缺省null/省略保持类别默认；显式值必须为有效模板ID，并在validate/open对exact owning-car captured resources校验，未知或缺resources立即拒绝，不能回退掩盖错误。优先级屏幕template > 包类别default；两者均缺保持无生成内容。

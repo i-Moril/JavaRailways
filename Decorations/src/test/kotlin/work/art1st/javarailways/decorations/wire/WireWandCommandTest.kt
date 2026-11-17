@@ -26,6 +26,7 @@ import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerQuitEvent
+import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
 import org.bukkit.inventory.PlayerInventory
@@ -71,7 +72,7 @@ class WireWandCommandTest {
         assertTrue(f.messages.last().contains("右键方块连续选点铺设"))
         assertTrue(f.messages.last().contains("左键取消"))
         assertTrue(f.messages.last().contains("垂直棱"))
-        assertTrue(f.messages.last().contains("潜行右键切换删除模式"))
+        assertTrue(f.messages.last().contains("按 F 切换删除模式"))
         assertTrue(f.messages.last().contains("右键线缆删除整跨"))
 
         f.allowed = false
@@ -355,22 +356,23 @@ class WireWandCommandTest {
         assertTrue(f.logs.isEmpty())
     }
 
-    @Test fun `sneak right block and air toggle delete mode clearing the continuous placement anchor`() = withPaper {
-        for (action in listOf(Action.RIGHT_CLICK_BLOCK, Action.RIGHT_CLICK_AIR)) {
-            val f = Fixture().apply { grant() }
+    @Test fun `F with or without sneaking toggles delete mode through current main hand clearing placement anchor`() = withPaper {
+        for (sneaking in listOf(false, true)) {
+            val f = Fixture().apply { grant(); this.sneaking = sneaking }
             val a = WirePoint(0.0, 65.25, 0.0)
             val b = WirePoint(1.0, 65.75, 0.0)
             val c = WirePoint(2.0, 65.5, 0.0)
-            f.click(Action.RIGHT_CLICK_BLOCK, a)
-            val toggle = f.click(action, if (action == Action.RIGHT_CLICK_BLOCK) a else null,
-                packetPoint = null, sneaking = true)
-            assertEquals(Event.Result.DENY, toggle.useInteractedBlock())
-            assertEquals(Event.Result.DENY, toggle.useItemInHand())
+            f.click(Action.RIGHT_CLICK_BLOCK, a, sneaking = sneaking)
+            val toggle = f.swap()
+            // Swap-event items describe the future hands, while the inventory still holds the tool.
+            assertEquals(Material.AIR, toggle.mainHandItem!!.type)
+            assertEquals(f.tool, toggle.offHandItem)
+            assertTrue(toggle.isCancelled)
             assertTrue(f.messages.last().contains("已切换到接触网删除模式"))
             assertTrue(f.requests.isEmpty())
             assertTrue(f.deletions.isEmpty())
             assertEquals(0, f.eyeReads)
-            f.click(action, if (action == Action.RIGHT_CLICK_BLOCK) a else null, sneaking = true)
+            assertTrue(f.swap().isCancelled)
             assertTrue(f.messages.last().contains("已切换到接触网铺设模式"))
             f.click(Action.RIGHT_CLICK_AIR) // Air does not become a placement point.
             f.click(Action.RIGHT_CLICK_BLOCK, b)
@@ -381,6 +383,21 @@ class WireWandCommandTest {
         }
     }
 
+    @Test fun `sneak right keeps the current mode selecting placement points or submitting deletion`() = withPaper {
+        val f = Fixture().apply { grant() }
+        val a = WirePoint(0.0, 65.25, 0.0)
+        val b = WirePoint(1.0, 65.75, 0.0)
+        f.click(Action.RIGHT_CLICK_BLOCK, a, sneaking = true)
+        assertTrue(f.messages.last().contains("接触网起点"))
+        f.click(Action.RIGHT_CLICK_BLOCK, b, sneaking = true)
+        assertEquals(a, f.requests.single().start)
+        assertEquals(b, f.requests.single().end)
+        f.swap()
+        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        assertEquals(1, f.deletions.size)
+        assertTrue(f.messages.last().contains("正在删除"))
+    }
+
     @Test fun `delete captures normalized owner eye ray and actual attribute reach clipped to packet block hit`() = withPaper {
         for (action in listOf(Action.RIGHT_CLICK_BLOCK, Action.RIGHT_CLICK_AIR)) {
             for (reach in listOf(2.0, 9.0)) {
@@ -389,7 +406,7 @@ class WireWandCommandTest {
                     eye = Location(null, -2.5, 70.125, 3.25, -63.5f, 27.25f)
                     this.reach = reach
                 }
-                f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+                f.swap()
                 val blockHit = WirePoint(0.5, 70.125, 3.25)
                 f.click(action, if (action == Action.RIGHT_CLICK_BLOCK) blockHit else null)
                 val request = f.deletions.single()
@@ -416,7 +433,7 @@ class WireWandCommandTest {
 
     @Test fun `delete block clicks require a packet point and nonpositive reach or block distance selects nothing`() = withPaper {
         val f = Fixture().apply { grant() }
-        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        f.swap()
         val hit = WirePoint(0.0, 65.25, 0.0)
         f.click(Action.RIGHT_CLICK_BLOCK, hit, packetPoint = null)
         assertTrue(f.messages.last().contains("未能取得"))
@@ -438,7 +455,7 @@ class WireWandCommandTest {
 
     @Test fun `delete submits once while pending and remains in mode after no hit success and failure`() = withPaper {
         val f = Fixture().apply { grant() }
-        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        f.swap()
         for (result in listOf("no-hit", "deleted", "failed")) {
             val previous = f.deletions.size
             f.click(Action.RIGHT_CLICK_AIR)
@@ -473,7 +490,7 @@ class WireWandCommandTest {
 
     @Test fun `synchronous delete failure logs original context and permits another deletion`() = withPaper {
         val f = Fixture().apply { grant() }
-        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        f.swap()
         val failure = IllegalStateException("synchronous private failure\nstack trace")
         f.immediateDeleteFailure = failure
         f.click(Action.RIGHT_CLICK_AIR)
@@ -495,7 +512,7 @@ class WireWandCommandTest {
             val b = WirePoint(1.0, 65.75, 0.0)
             val c = WirePoint(2.0, 65.5, 0.0)
             f.click(Action.RIGHT_CLICK_BLOCK, a)
-            f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+            f.swap()
             f.click(action, if (action == Action.LEFT_CLICK_BLOCK) a else null)
             assertTrue(f.messages.last().contains("已退出接触网删除模式"))
             assertEquals(0, f.eyeReads)
@@ -519,7 +536,7 @@ class WireWandCommandTest {
                 else old.future.completeExceptionally(IllegalStateException("private creation failure"))
             }
             if (queuedBeforeSwitch) finish()
-            f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+            f.swap()
             val messages = f.messages.size
             if (!queuedBeforeSwitch) finish()
             f.drain()
@@ -533,10 +550,10 @@ class WireWandCommandTest {
     }
 
     @Test fun `switch or left exit during pending delete suppresses stale callbacks and preserves a new chain`() = withPaper {
-        for (exit in listOf(Action.LEFT_CLICK_AIR, Action.RIGHT_CLICK_AIR)) {
+        for (swapExit in listOf(false, true)) {
             for (success in listOf(false, true)) for (queuedBeforeExit in listOf(false, true)) {
                 val f = Fixture().apply { grant() }
-                f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+                f.swap()
                 f.click(Action.RIGHT_CLICK_AIR)
                 val old = f.deletions.single()
                 fun finish() {
@@ -544,7 +561,7 @@ class WireWandCommandTest {
                     else old.future.completeExceptionally(CompletionException(IllegalStateException("private deletion failure")))
                 }
                 if (queuedBeforeExit) finish()
-                f.click(exit, sneaking = exit == Action.RIGHT_CLICK_AIR)
+                if (swapExit) f.swap() else f.click(Action.LEFT_CLICK_AIR)
                 val c = WirePoint(2.0, 65.5, 0.0)
                 val d = WirePoint(3.0, 65.125, 0.0)
                 f.click(Action.RIGHT_CLICK_BLOCK, c)
@@ -575,7 +592,7 @@ class WireWandCommandTest {
         )
         for ((index, retire) in retirements.withIndex()) for (success in listOf(false, true)) {
             val f = Fixture().apply { grant() }
-            f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+            f.swap()
             f.click(Action.RIGHT_CLICK_AIR)
             retire(f)
             val count = f.messages.size
@@ -596,7 +613,7 @@ class WireWandCommandTest {
 
     @Test fun `exact world replacement invalidates idle deletion mode before any backend call`() = withPaper {
         val f = Fixture().apply { grant() }
-        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        f.swap()
         f.world = f.worldProxy()
         f.click(Action.RIGHT_CLICK_AIR)
         assertTrue(f.messages.last().contains("不在当前世界"))
@@ -607,27 +624,60 @@ class WireWandCommandTest {
         assertEquals(1, f.requests.size)
     }
 
-    @Test fun `unmarked offhand and denied sneak gestures never toggle delete mode`() = withPaper {
+    @Test fun `ordinary and offhand-only tools keep actual swapping while denied main-hand wand stays put`() = withPaper {
         val f = Fixture().apply { grant() }
+        val wand = f.tool!!
         val normal = ItemStack(Material.BLAZE_ROD)
-        for (action in listOf(Action.RIGHT_CLICK_BLOCK, Action.RIGHT_CLICK_AIR)) {
-            val point = if (action == Action.RIGHT_CLICK_BLOCK) WirePoint(0.0, 65.25, 0.0) else null
-            f.click(action, point, item = normal, sneaking = true)
-            f.click(action, point, hand = EquipmentSlot.OFF_HAND, sneaking = true)
-            f.allowed = false
-            f.click(action, point, sneaking = true)
-            f.allowed = true
-        }
-        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(1.0, 65.75, 0.0))
-        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(2.0, 65.5, 0.0))
-        assertEquals(1, f.requests.size)
+        val a = WirePoint(0.0, 65.25, 0.0)
+        val b = WirePoint(1.0, 65.75, 0.0)
+        f.click(Action.RIGHT_CLICK_BLOCK, a)
+        val messages = f.messages.size
+        f.tool = normal
+        assertFalse(f.swap().isCancelled)
+        f.offHand = wand
+        val offhandOnly = f.swap()
+        assertEquals(wand, offhandOnly.mainHandItem)
+        assertEquals(normal, offhandOnly.offHandItem)
+        assertFalse(offhandOnly.isCancelled)
+        assertEquals(messages, f.messages.size)
+        f.tool = wand
+        f.offHand = ItemStack(Material.AIR)
+        f.allowed = false
+        assertTrue(f.swap().isCancelled)
+        assertTrue(f.messages.last().contains("没有权限"))
+        f.allowed = true
+        f.click(Action.RIGHT_CLICK_BLOCK, b)
+        assertEquals(a, f.requests.single().start)
+        assertEquals(b, f.requests.single().end)
         assertTrue(f.deletions.isEmpty())
         assertEquals(0, f.eyeReads)
     }
 
+    @Test fun `cancelled swaps and duplicate delivery do not switch twice and closed wand ignores F`() = withPaper {
+        val f = Fixture().apply { grant() }
+        val a = WirePoint(0.0, 65.25, 0.0)
+        val b = WirePoint(1.0, 65.75, 0.0)
+        f.click(Action.RIGHT_CLICK_BLOCK, a)
+        val messages = f.messages.size
+        assertTrue(f.swap(cancelled = true).isCancelled)
+        assertEquals(messages, f.messages.size)
+        f.click(Action.RIGHT_CLICK_BLOCK, b)
+        assertEquals(a, f.requests.single().start)
+        val toggle = f.swap()
+        val switchedMessages = f.messages.size
+        f.onOwner { f.wand.onSwapHands(toggle) }
+        assertEquals(switchedMessages, f.messages.size)
+        f.click(Action.RIGHT_CLICK_AIR)
+        assertEquals(1, f.deletions.size)
+        f.wand.close()
+        val closedMessages = f.messages.size
+        assertFalse(f.swap().isCancelled)
+        assertEquals(closedMessages, f.messages.size)
+    }
+
     @Test fun `normal cancellation remains quiet for an already retired deletion`() = withPaper {
         val f = Fixture().apply { grant() }
-        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        f.swap()
         f.click(Action.RIGHT_CLICK_AIR)
         f.wand.close()
         f.deletions.single().future.completeExceptionally(CompletionException(CancellationException("Wire world was retired")))
@@ -647,6 +697,7 @@ class WireWandCommandTest {
         var eyeReads = 0
         var reachReads = 0
         var tool: ItemStack? = null
+        var offHand: ItemStack = ItemStack(Material.AIR)
         private var blockX = 0
         private var blockY = 65
         private var blockZ = 0
@@ -686,6 +737,7 @@ class WireWandCommandTest {
                     if (full) hashMapOf(0 to added) else { tool = added; hashMapOf<Int, ItemStack>() }
                 }
                 "getItemInMainHand" -> tool
+                "getItemInOffHand" -> offHand
                 else -> null
             }
         }
@@ -742,6 +794,12 @@ class WireWandCommandTest {
         fun onOwner(action: () -> Unit) { owner = true; try { action() } finally { owner = false } }
         fun drain() { while (tasks.isNotEmpty()) onOwner { tasks.removeFirst().accept(null) } }
         fun grant() { wand.onCommand(player, command, "decorations", arrayOf("wand", "wire")); drain() }
+        fun swap(cancelled: Boolean = false): PlayerSwapHandItemsEvent {
+            val event = PlayerSwapHandItemsEvent(player, offHand, tool ?: ItemStack(Material.AIR))
+            event.isCancelled = cancelled
+            onOwner { wand.onSwapHands(event) }
+            return event
+        }
         fun click(action: Action, point: WirePoint? = null, item: ItemStack? = tool, hand: EquipmentSlot = EquipmentSlot.HAND,
                   packetPoint: WirePoint? = point, sneaking: Boolean = false): PlayerInteractEvent {
             this.sneaking = sneaking

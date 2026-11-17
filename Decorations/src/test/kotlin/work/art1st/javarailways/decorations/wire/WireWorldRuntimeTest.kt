@@ -25,6 +25,7 @@ import work.art1st.javarailways.bukkit.api.model.ModelPresentation
 import work.art1st.javarailways.bukkit.api.model.ModelPresentationService
 import work.art1st.javarailways.bukkit.api.model.ModelRay
 import work.art1st.javarailways.bukkit.api.model.ModelScale
+import work.art1st.javarailways.bukkit.api.model.ModelSelectionBox
 import work.art1st.javarailways.bukkit.api.model.asset.CompiledModelAsset
 import work.art1st.javarailways.bukkit.api.model.asset.ModelAssetPlacement
 import java.io.IOException
@@ -619,6 +620,345 @@ class WireWorldRuntimeTest {
         }
     }
 
+    @Test fun `contact messenger and dropper picks remove their whole structural span without rebuilding survivors`() {
+        for (kind in listOf("contact", "messenger", "dropper")) {
+            val worker = ControlledWorker()
+            val models = RecordingModels()
+            val store = WireWorldStore(folder.resolve(kind))
+            val worldId = UUID.randomUUID()
+            val identity = Any()
+            val target = span().copy(id = "target:leaf:7:wires:span:any")
+            val survivor = span(startX = 100.0).copy(id = "survivor:leaf:0")
+            val pole = WirePoleDefinition("pole:leaf:0", "default", WirePoint(3.0, 60.0, 0.0), 90.0)
+            store.save(WireWorldDefinition(worldId, listOf(target, survivor), listOf(pole)))
+            val script = javaClass.getResource("/wires/scripts/default.js")!!.readText()
+            var saves = 0
+            val runtime = runtime(worker, models, store::load,
+                loadAssets = { WireAssets(mapOf("default" to script), mapOf("default" to poleAsset())) },
+                saveWorld = {
+                    assertTrue(worker.running)
+                    assertTrue(models.created.none { it.closed }, "Save must precede model cleanup")
+                    store.save(it)
+                    saves++
+                },
+            )
+            try {
+                runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+                val originalHandles = models.created.toList()
+                val targetHandles = originalHandles.takeWhile { it.id.startsWith("wires:span:${target.id}:leaf:") }
+                val index = when (kind) {
+                    "contact" -> 0
+                    "messenger" -> 1
+                    else -> targetHandles.indexOfFirst { (it.definition.parts().single() as ModelPart.Item).scale().x() == 0.32 }
+                }
+                assertTrue(index >= 0)
+                val hit = targetHandles[index]
+                models.pickResult = ModelPick(hit.id, 2.0, 0)
+                models.beforePickReturns = { assertTrue(worker.running) }
+                val ray = ray()
+                val deletion = runtime.deleteSpan(worldId, identity, ray).toCompletableFuture()
+                assertFalse(deletion.isDone)
+                worker.drain()
+                assertEquals(target, deletion.join(), kind)
+                assertEquals(WireWorldDefinition(worldId, listOf(survivor), listOf(pole)), store.load(worldId))
+                assertEquals(1, saves)
+                assertEquals(originalHandles, models.created.toList())
+                assertTrue(targetHandles.all { it.closed })
+                assertTrue(originalHandles.drop(targetHandles.size).none { it.closed })
+                assertTrue(originalHandles.all { it.presentations.size == 1 })
+                assertSame(owner, models.picks.single().first)
+                assertEquals(worldId, models.picks.single().second)
+                assertSame(ray, models.picks.single().third)
+                // A stale presentation-service hit cannot delete anything after owned handles detach.
+                val stale = runtime.deleteSpan(worldId, identity, ray).toCompletableFuture()
+                worker.drain()
+                assertNull(stale.join())
+                assertEquals(1, saves)
+                assertTrue(failures.isEmpty())
+            } finally { runtime.closeAsync(); worker.drain() }
+        }
+    }
+
+    @Test fun `authored selection boxes follow each rod root pose with minimum transverse pick width`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val script = """
+            function generate(start, end) {
+                return [{position: start, rotation: {x: 0, y: 0, z: 0.6, w: 0.8},
+                    scale: {x: 16, y: 6, z: 8}, item: {material: "PAPER"}},
+                    {position: end, rotation: {x: 1, y: 0, z: 0, w: 0},
+                    scale: {x: 0.64, y: 0.1, z: 0.64}, item: {material: "PAPER"}}];
+            }
+        """
+        val runtime = runtime(worker, models, { WireWorldDefinition(worldId, listOf(span()), emptyList()) },
+            loadAssets = { WireAssets(mapOf("default" to script), emptyMap()) })
+        try {
+            runtime.start(); runtime.install(worldId, Any(), "world"); worker.drain()
+            val first = models.created[0]
+            assertEquals(ModelSelectionBox(-0.5, -3.0, -0.25, 0.5, 3.0, 0.25), first.definition.selectionBoxes().single())
+            assertEquals(ModelPose.IDENTITY, first.definition.parts().single().pose())
+            assertEquals(ModelPose(0.0, 65.0, 0.0, 0.0, 0.0, 0.6, 0.8), first.presentations.single().transform())
+            assertEquals(ModelSelectionBox(-0.15, -0.15, -0.15, 0.15, 0.15, 0.15), models.created[1].definition.selectionBoxes().single())
+            assertEquals(1.0, models.created[1].presentations.single().transform().rotationX())
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `empty pole unknown and stale wire hits do not save or close live handles`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        val pole = WirePoleDefinition("pole", "default", WirePoint(0.0, 0.0, 0.0), 0.0)
+        var saves = 0
+        val runtime = runtime(worker, models, { WireWorldDefinition(worldId, listOf(span()), listOf(pole)) },
+            loadAssets = { WireAssets(mapOf("default" to SCRIPT), mapOf("default" to poleAsset())) }, saveWorld = { saves++ })
+        try {
+            runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+            for (id in listOf(null, "wires:pole:pole", "another-plugin-model", "wires:span:span:leaf:999")) {
+                models.pickResult = id?.let { ModelPick(it, 2.0, 0) }
+                val result = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture()
+                worker.drain()
+                assertNull(result.join())
+                assertEquals(0, saves)
+                assertEquals(3, models.created.size)
+                assertTrue(models.created.none { it.closed })
+            }
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `failed deletion save retains disk definition and all visuals for a successful retry`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val store = WireWorldStore(folder)
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        val original = WireWorldDefinition(worldId, listOf(span(), span(startX = 100.0).copy(id = "other")), emptyList())
+        store.save(original)
+        val diskFailure = IOException("cannot atomically replace author file")
+        var attempts = 0
+        val runtime = runtime(worker, models, store::load, saveWorld = {
+            assertTrue(models.created.none { it.closed })
+            if (++attempts == 1) throw diskFailure
+            store.save(it)
+        })
+        try {
+            runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+            models.pickResult = ModelPick(models.created.first().id, 1.0, 0)
+            val failed = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture()
+            worker.drain()
+            assertSame(diskFailure, assertThrows(java.util.concurrent.CompletionException::class.java) { failed.join() }.cause)
+            assertEquals(original, store.load(worldId))
+            assertTrue(models.created.none { it.closed })
+            val retry = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture()
+            worker.drain()
+            assertEquals(original.spans.first(), retry.join())
+            assertEquals(WireWorldDefinition(worldId, original.spans.drop(1), original.poles), store.load(worldId))
+            assertTrue(models.created.take(2).all { it.closed })
+            assertTrue(models.created.drop(2).none { it.closed })
+            assertEquals(4, models.created.size)
+            assertEquals(2, attempts)
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `creations and deletions use one worker ordered definition without resurrecting removed spans`() {
+        for (createFirst in listOf(true, false)) {
+            val worker = ControlledWorker()
+            val models = RecordingModels()
+            val worldId = UUID.randomUUID()
+            val identity = Any()
+            val original = span()
+            val saved = arrayListOf<WireWorldDefinition>()
+            val runtime = runtime(worker, models, { WireWorldDefinition(worldId, listOf(original), emptyList()) }, saveWorld = { saved.add(it) })
+            try {
+                runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+                models.pickResult = ModelPick(models.created.first().id, 1.0, 0)
+                fun create() = runtime.createSpan(worldId, identity, WirePoint(4.0, 75.0, 0.0), WirePoint(44.0, 75.0, 0.0)).toCompletableFuture()
+                val creation: CompletableFuture<WireSpanDefinition>
+                val deletion: CompletableFuture<WireSpanDefinition?>
+                if (createFirst) { creation = create(); deletion = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture() }
+                else { deletion = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture(); creation = create() }
+                worker.drain()
+                assertEquals(original, deletion.join())
+                assertEquals(listOf(creation.join()), saved.last().spans)
+                assertEquals(if (createFirst) listOf(2, 1) else listOf(0, 1), saved.map { it.spans.size })
+                assertEquals(4, models.created.size)
+                assertTrue(models.created.take(2).all { it.closed })
+                assertTrue(models.created.drop(2).none { it.closed })
+                assertTrue(failures.isEmpty())
+            } finally { runtime.closeAsync(); worker.drain() }
+        }
+    }
+
+    @Test fun `deletion rejects a wrong identity damaged initial load and rejected worker without saving`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        var saves = 0
+        val runtime = runtime(worker, models, { null }, saveWorld = { saves++ })
+        runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+        assertTrue(runtime.deleteSpan(worldId, Any(), ray()).toCompletableFuture().isCompletedExceptionally)
+        worker.shutdown()
+        val rejected = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture()
+        assertInstanceOf(RejectedExecutionException::class.java, assertThrows(java.util.concurrent.CompletionException::class.java) { rejected.join() }.cause)
+        runtime.remove(worldId, identity)
+        assertEquals(0, saves)
+        assertTrue(models.picks.isEmpty())
+        runtime.closeAsync()
+
+        val damagedWorker = ControlledWorker()
+        val damaged = runtime(damagedWorker, models, { throw IOException("damaged author input") }, saveWorld = { saves++ })
+        try {
+            damaged.start(); damaged.install(worldId, identity, "damaged")
+            val queued = damaged.deleteSpan(worldId, identity, ray()).toCompletableFuture()
+            damagedWorker.drain()
+            assertThrows(CancellationException::class.java) { queued.join() }
+            assertEquals(0, saves)
+            assertTrue(models.picks.isEmpty())
+        } finally { damaged.closeAsync(); damagedWorker.drain() }
+    }
+
+    @Test fun `queued deletion is cancelled promptly on unload replacement and disable before pick or save`() {
+        for (retirement in listOf("unload", "replacement", "disable")) {
+            val worker = ControlledWorker()
+            val models = RecordingModels()
+            val worldId = UUID.randomUUID()
+            val identity = Any()
+            var saves = 0
+            val runtime = runtime(worker, models, { WireWorldDefinition(worldId, listOf(span()), emptyList()) }, saveWorld = { saves++ })
+            try {
+                runtime.start(); runtime.install(worldId, identity, "old"); worker.drain()
+                models.pickResult = ModelPick(models.created.first().id, 1.0, 0)
+                val deletion = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture()
+                when (retirement) {
+                    "unload" -> runtime.remove(worldId, identity)
+                    "replacement" -> runtime.install(worldId, Any(), "new")
+                    else -> runtime.closeAsync()
+                }
+                assertThrows(CancellationException::class.java) { deletion.join() }
+                worker.drain()
+                assertEquals(0, saves)
+                assertTrue(models.picks.isEmpty())
+                assertTrue(models.created.take(2).all { it.closed })
+                if (retirement == "replacement") assertTrue(models.created.drop(2).none { it.closed })
+                assertTrue(failures.isEmpty())
+            } finally { runtime.closeAsync(); worker.drain() }
+        }
+    }
+
+    @Test fun `retirement during public pick cancels promptly without holding lifecycle lock or persisting`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        var saves = 0
+        val runtime = runtime(worker, models, { WireWorldDefinition(worldId, listOf(span()), emptyList()) }, saveWorld = { saves++ })
+        try {
+            runtime.start(); runtime.install(worldId, identity, "old"); worker.drain()
+            models.pickResult = ModelPick(models.created.first().id, 1.0, 0)
+            lateinit var deletion: CompletableFuture<WireSpanDefinition?>
+            models.beforePickReturns = {
+                CompletableFuture.runAsync { runtime.install(worldId, Any(), "replacement") }.get(5, TimeUnit.SECONDS)
+                assertThrows(CancellationException::class.java) { deletion.join() }
+            }
+            deletion = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture()
+            worker.drain()
+            assertThrows(CancellationException::class.java) { deletion.join() }
+            assertEquals(0, saves)
+            assertTrue(models.created.take(2).all { it.closed })
+            assertTrue(models.created.drop(2).none { it.closed })
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `accepted deletion save finishes after unload replacement or disable without touching new world handles`() {
+        for (retirement in listOf("unload", "replacement", "disable")) {
+            val worker = Executors.newSingleThreadExecutor()
+            val models = RecordingModels()
+            val worldId = UUID.randomUUID()
+            val identity = Any()
+            val original = span()
+            val survivor = span(startX = 100.0).copy(id = "survivor")
+            var persisted = WireWorldDefinition(worldId, listOf(original, survivor), emptyList())
+            val enteredSave = CountDownLatch(1)
+            val finishSave = CountDownLatch(1)
+            val runtime = runtime(worker, models, { persisted }, saveWorld = {
+                enteredSave.countDown()
+                check(finishSave.await(20, TimeUnit.SECONDS))
+                persisted = it
+            })
+            try {
+                runtime.start(); runtime.install(worldId, identity, "old")
+                worker.submit {}.get(20, TimeUnit.SECONDS)
+                models.pickResult = ModelPick(models.created.first().id, 1.0, 0)
+                val deletion = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture()
+                assertTrue(enteredSave.await(20, TimeUnit.SECONDS))
+                CompletableFuture.runAsync {
+                    when (retirement) {
+                        "unload" -> runtime.remove(worldId, identity)
+                        "replacement" -> runtime.install(worldId, Any(), "new")
+                        else -> runtime.closeAsync()
+                    }
+                }.get(5, TimeUnit.SECONDS)
+                assertFalse(deletion.isDone)
+                assertTrue(models.created.all { it.closed })
+                finishSave.countDown()
+                assertEquals(original, deletion.get(20, TimeUnit.SECONDS))
+                if (retirement != "disable") worker.submit {}.get(20, TimeUnit.SECONDS)
+                assertEquals(listOf(survivor), persisted.spans)
+                assertTrue(models.created.take(4).all { it.closed && it.closeCalls.get() == 1 })
+                if (retirement == "replacement") {
+                    assertEquals(6, models.created.size)
+                    assertTrue(models.created.takeLast(2).none { it.closed })
+                } else assertEquals(4, models.created.size)
+                assertTrue(failures.isEmpty())
+            } finally {
+                finishSave.countDown()
+                runtime.closeAsync().toCompletableFuture().get(20, TimeUnit.SECONDS)
+                assertTrue(worker.awaitTermination(20, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    @Test fun `committed deletion attempts all closes reports aggregated cleanup failure and stays committed`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val store = WireWorldStore(folder)
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        val original = span()
+        val survivor = span(startX = 100.0).copy(id = "survivor")
+        store.save(WireWorldDefinition(worldId, listOf(original, survivor), emptyList()))
+        val runtime = runtime(worker, models, store::load, saveWorld = store::save)
+        try {
+            runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+            val firstFailure = IOException("first selected close failed")
+            val nextFailure = IOException("second selected close failed")
+            models.created[0].closeFailure = firstFailure
+            models.created[1].closeFailure = nextFailure
+            models.pickResult = ModelPick(models.created[1].id, 1.0, 0)
+            val deletion = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture()
+            worker.drain()
+            assertEquals(original, deletion.join())
+            assertEquals(listOf(survivor), store.load(worldId)!!.spans)
+            assertTrue(models.created.take(2).all { it.closed && it.closeCalls.get() == 1 })
+            assertTrue(models.created.drop(2).none { it.closed })
+            assertSame(firstFailure, failures.single().second)
+            assertEquals(listOf(nextFailure), firstFailure.suppressed.toList())
+            assertTrue(failures.single().first.contains(original.id))
+            val stale = runtime.deleteSpan(worldId, identity, ray()).toCompletableFuture()
+            worker.drain()
+            assertNull(stale.join())
+            assertEquals(4, models.created.size)
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    private fun ray() = ModelRay(0.0, 70.0, 0.0, 1.0, 0.0, 0.0, 8.0)
+
     private fun runtime(
         worker: ExecutorService,
         models: RecordingModels,
@@ -671,6 +1011,9 @@ class WireWorldRuntimeTest {
         var beforeCreateReturns: (RecordedHandle) -> Unit = {}
         var failCreateAt: Int? = null
         var createFailure: Throwable = IllegalStateException("create failed")
+        var pickResult: ModelPick? = null
+        var beforePickReturns: () -> Unit = {}
+        val picks = CopyOnWriteArrayList<Triple<Plugin, UUID, ModelRay>>()
 
         override fun create(owner: Plugin, worldId: UUID, objectId: String, definition: ModelDefinition): ModelHandle {
             if (createCalls.incrementAndGet() == failCreateAt) throw createFailure
@@ -683,7 +1026,11 @@ class WireWorldRuntimeTest {
             return ownerCleanup
         }
         override fun createEditorHighlight(owner: Plugin, viewer: Player, sessionId: String): EditorModelHighlightHandle = error("No editing")
-        override fun pick(owner: Plugin, worldId: UUID, ray: ModelRay): Optional<ModelPick> = error("No editing")
+        override fun pick(owner: Plugin, worldId: UUID, ray: ModelRay): Optional<ModelPick> {
+            picks.add(Triple(owner, worldId, ray))
+            beforePickReturns()
+            return Optional.ofNullable(pickResult)
+        }
     }
 
     private class RecordedHandle(val id: String, val definition: ModelDefinition) : ModelHandle {
@@ -692,6 +1039,7 @@ class WireWorldRuntimeTest {
             private set
         var closeFailure: Throwable? = null
         var submitFailure: Throwable? = null
+        val closeCalls = AtomicInteger()
 
         override fun submit(presentation: ModelPresentation) {
             if (closed) return
@@ -700,6 +1048,7 @@ class WireWorldRuntimeTest {
         }
 
         override fun close() {
+            closeCalls.incrementAndGet()
             if (closed) return
             closed = true
             closeFailure?.let { throw it }

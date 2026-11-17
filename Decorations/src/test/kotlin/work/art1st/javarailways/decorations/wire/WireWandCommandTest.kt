@@ -10,6 +10,8 @@ import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.Server
 import org.bukkit.World
+import org.bukkit.attribute.Attribute
+import org.bukkit.attribute.AttributeInstance
 import org.bukkit.block.Block
 import org.bukkit.block.BlockFace
 import org.bukkit.command.Command
@@ -32,6 +34,7 @@ import org.bukkit.plugin.Plugin
 import org.bukkit.util.Vector
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import work.art1st.javarailways.bukkit.api.model.ModelRay
 import work.art1st.javarailways.decorations.api.display.DisplayStyleService
 import work.art1st.javarailways.decorations.display.DecorationsCommand
 import work.art1st.javarailways.decorations.display.DisplayDistanceCommand
@@ -68,6 +71,8 @@ class WireWandCommandTest {
         assertTrue(f.messages.last().contains("右键方块连续选点铺设"))
         assertTrue(f.messages.last().contains("左键取消"))
         assertTrue(f.messages.last().contains("垂直棱"))
+        assertTrue(f.messages.last().contains("潜行右键切换删除模式"))
+        assertTrue(f.messages.last().contains("右键线缆删除整跨"))
 
         f.allowed = false
         f.grant()
@@ -109,6 +114,8 @@ class WireWandCommandTest {
             assertTrue(f.messages.last().contains("下一段起点"))
         }
         assertEquals(0, f.rayCalls)
+        assertEquals(0, f.eyeReads)
+        assertEquals(0, f.reachReads)
     }
 
     @Test fun `right clicks require their packet point and never trace or substitute a block center`() = withPaper {
@@ -348,12 +355,297 @@ class WireWandCommandTest {
         assertTrue(f.logs.isEmpty())
     }
 
+    @Test fun `sneak right block and air toggle delete mode clearing the continuous placement anchor`() = withPaper {
+        for (action in listOf(Action.RIGHT_CLICK_BLOCK, Action.RIGHT_CLICK_AIR)) {
+            val f = Fixture().apply { grant() }
+            val a = WirePoint(0.0, 65.25, 0.0)
+            val b = WirePoint(1.0, 65.75, 0.0)
+            val c = WirePoint(2.0, 65.5, 0.0)
+            f.click(Action.RIGHT_CLICK_BLOCK, a)
+            val toggle = f.click(action, if (action == Action.RIGHT_CLICK_BLOCK) a else null,
+                packetPoint = null, sneaking = true)
+            assertEquals(Event.Result.DENY, toggle.useInteractedBlock())
+            assertEquals(Event.Result.DENY, toggle.useItemInHand())
+            assertTrue(f.messages.last().contains("已切换到接触网删除模式"))
+            assertTrue(f.requests.isEmpty())
+            assertTrue(f.deletions.isEmpty())
+            assertEquals(0, f.eyeReads)
+            f.click(action, if (action == Action.RIGHT_CLICK_BLOCK) a else null, sneaking = true)
+            assertTrue(f.messages.last().contains("已切换到接触网铺设模式"))
+            f.click(Action.RIGHT_CLICK_AIR) // Air does not become a placement point.
+            f.click(Action.RIGHT_CLICK_BLOCK, b)
+            assertTrue(f.requests.isEmpty())
+            f.click(Action.RIGHT_CLICK_BLOCK, c)
+            assertEquals(b, f.requests.single().start)
+            assertEquals(c, f.requests.single().end)
+        }
+    }
+
+    @Test fun `delete captures normalized owner eye ray and actual attribute reach clipped to packet block hit`() = withPaper {
+        for (action in listOf(Action.RIGHT_CLICK_BLOCK, Action.RIGHT_CLICK_AIR)) {
+            for (reach in listOf(2.0, 9.0)) {
+                val f = Fixture().apply {
+                    grant()
+                    eye = Location(null, -2.5, 70.125, 3.25, -63.5f, 27.25f)
+                    this.reach = reach
+                }
+                f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+                val blockHit = WirePoint(0.5, 70.125, 3.25)
+                f.click(action, if (action == Action.RIGHT_CLICK_BLOCK) blockHit else null)
+                val request = f.deletions.single()
+                assertEquals(f.worldId, request.worldId)
+                assertSame(f.world, request.identity)
+                val ray = request.ray
+                val direction = f.eye.direction.normalize()
+                assertEquals(f.eye.x, ray.originX())
+                assertEquals(f.eye.y, ray.originY())
+                assertEquals(f.eye.z, ray.originZ())
+                assertEquals(direction.x, ray.directionX(), 1e-12)
+                assertEquals(direction.y, ray.directionY(), 1e-12)
+                assertEquals(direction.z, ray.directionZ(), 1e-12)
+                assertEquals(1.0, ray.directionX() * ray.directionX() + ray.directionY() * ray.directionY() +
+                    ray.directionZ() * ray.directionZ(), 1e-12)
+                assertEquals(if (action == Action.RIGHT_CLICK_BLOCK) minOf(reach, 3.0) else reach, ray.maxDistance())
+                assertEquals(1, f.eyeReads)
+                assertEquals(1, f.reachReads)
+                assertEquals(0, f.rayCalls)
+                assertTrue(f.requests.isEmpty())
+            }
+        }
+    }
+
+    @Test fun `delete block clicks require a packet point and nonpositive reach or block distance selects nothing`() = withPaper {
+        val f = Fixture().apply { grant() }
+        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        val hit = WirePoint(0.0, 65.25, 0.0)
+        f.click(Action.RIGHT_CLICK_BLOCK, hit, packetPoint = null)
+        assertTrue(f.messages.last().contains("未能取得"))
+        assertEquals(0, f.eyeReads)
+        assertTrue(f.deletions.isEmpty())
+        f.reach = 0.0
+        f.click(Action.RIGHT_CLICK_AIR)
+        assertTrue(f.messages.last().contains("未选中"))
+        f.reach = -1.0
+        f.click(Action.RIGHT_CLICK_AIR)
+        f.reach = 5.0
+        f.eye = Location(null, hit.x, hit.y, hit.z)
+        f.click(Action.RIGHT_CLICK_BLOCK, hit)
+        assertTrue(f.deletions.isEmpty())
+        assertEquals(0, f.rayCalls)
+        f.click(Action.RIGHT_CLICK_AIR)
+        assertEquals(1, f.deletions.size) // Rejected rays leave delete mode available.
+    }
+
+    @Test fun `delete submits once while pending and remains in mode after no hit success and failure`() = withPaper {
+        val f = Fixture().apply { grant() }
+        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        for (result in listOf("no-hit", "deleted", "failed")) {
+            val previous = f.deletions.size
+            f.click(Action.RIGHT_CLICK_AIR)
+            assertEquals(previous + 1, f.deletions.size)
+            assertTrue(f.messages.last().contains("正在删除"))
+            f.click(Action.RIGHT_CLICK_AIR)
+            assertEquals(previous + 1, f.deletions.size)
+            val request = f.deletions.last()
+            val count = f.messages.size
+            when (result) {
+                "no-hit" -> request.future.complete(null)
+                "deleted" -> request.succeed("deleted-span")
+                else -> request.future.completeExceptionally(IllegalStateException("disk failure\ninternal trace"))
+            }
+            assertEquals(count, f.messages.size)
+            f.click(Action.RIGHT_CLICK_AIR)
+            assertEquals(previous + 1, f.deletions.size) // Future completion still awaits owner callback.
+            f.drain()
+            assertTrue(f.messages.last().contains(when (result) {
+                "no-hit" -> "未选中接触网"
+                "deleted" -> "已删除并保存：deleted-span"
+                else -> "删除失败"
+            }))
+        }
+        assertTrue(f.requests.isEmpty())
+        assertTrue(f.messages.none { it.contains("disk failure") || it.contains("internal trace") || it.contains('\n') })
+        val record = f.logs.single()
+        assertTrue(record.message.contains(f.worldId.toString()))
+        assertTrue(record.message.contains(f.deletions.last().ray.toString()))
+        assertEquals(Level.WARNING, record.level)
+    }
+
+    @Test fun `synchronous delete failure logs original context and permits another deletion`() = withPaper {
+        val f = Fixture().apply { grant() }
+        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        val failure = IllegalStateException("synchronous private failure\nstack trace")
+        f.immediateDeleteFailure = failure
+        f.click(Action.RIGHT_CLICK_AIR)
+        assertSame(failure, f.logs.single().thrown)
+        assertTrue(f.logs.single().message.contains(f.worldId.toString()))
+        assertTrue(f.logs.single().message.contains("ModelRay"))
+        assertEquals("接触网删除失败，请重新右键重试；左键退出删除模式。", f.messages.last())
+        assertTrue(f.messages.none { it.contains("private failure") || it.contains('\n') })
+        f.immediateDeleteFailure = null
+        f.click(Action.RIGHT_CLICK_AIR)
+        assertEquals(1, f.deletions.size)
+        assertTrue(f.requests.isEmpty())
+    }
+
+    @Test fun `left block and air exit deletion mode and begin a fresh placement chain`() = withPaper {
+        for (action in listOf(Action.LEFT_CLICK_BLOCK, Action.LEFT_CLICK_AIR)) {
+            val f = Fixture().apply { grant() }
+            val a = WirePoint(0.0, 65.25, 0.0)
+            val b = WirePoint(1.0, 65.75, 0.0)
+            val c = WirePoint(2.0, 65.5, 0.0)
+            f.click(Action.RIGHT_CLICK_BLOCK, a)
+            f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+            f.click(action, if (action == Action.LEFT_CLICK_BLOCK) a else null)
+            assertTrue(f.messages.last().contains("已退出接触网删除模式"))
+            assertEquals(0, f.eyeReads)
+            f.click(Action.RIGHT_CLICK_BLOCK, b)
+            assertTrue(f.requests.isEmpty())
+            f.click(Action.RIGHT_CLICK_BLOCK, c)
+            assertEquals(b, f.requests.single().start)
+            assertEquals(c, f.requests.single().end)
+            assertTrue(f.deletions.isEmpty())
+        }
+    }
+
+    @Test fun `switching to delete during pending creation never restores the old placement state`() = withPaper {
+        for (success in listOf(false, true)) for (queuedBeforeSwitch in listOf(false, true)) {
+            val f = Fixture().apply { grant() }
+            f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(0.0, 65.25, 0.0))
+            f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(1.0, 65.75, 0.0))
+            val old = f.requests.single()
+            fun finish() {
+                if (success) old.succeed("created-before-switch")
+                else old.future.completeExceptionally(IllegalStateException("private creation failure"))
+            }
+            if (queuedBeforeSwitch) finish()
+            f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+            val messages = f.messages.size
+            if (!queuedBeforeSwitch) finish()
+            f.drain()
+            assertEquals(messages, f.messages.size)
+            assertEquals(if (success) 0 else 1, f.logs.size)
+            assertFalse(old.future.isCancelled)
+            f.click(Action.RIGHT_CLICK_AIR)
+            assertEquals(1, f.deletions.size)
+            assertEquals(1, f.requests.size)
+        }
+    }
+
+    @Test fun `switch or left exit during pending delete suppresses stale callbacks and preserves a new chain`() = withPaper {
+        for (exit in listOf(Action.LEFT_CLICK_AIR, Action.RIGHT_CLICK_AIR)) {
+            for (success in listOf(false, true)) for (queuedBeforeExit in listOf(false, true)) {
+                val f = Fixture().apply { grant() }
+                f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+                f.click(Action.RIGHT_CLICK_AIR)
+                val old = f.deletions.single()
+                fun finish() {
+                    if (success) old.succeed("stale-deletion")
+                    else old.future.completeExceptionally(CompletionException(IllegalStateException("private deletion failure")))
+                }
+                if (queuedBeforeExit) finish()
+                f.click(exit, sneaking = exit == Action.RIGHT_CLICK_AIR)
+                val c = WirePoint(2.0, 65.5, 0.0)
+                val d = WirePoint(3.0, 65.125, 0.0)
+                f.click(Action.RIGHT_CLICK_BLOCK, c)
+                val messages = f.messages.size
+                if (!queuedBeforeExit) finish()
+                f.drain()
+                assertEquals(messages, f.messages.size)
+                assertEquals(if (success) 0 else 1, f.logs.size)
+                assertFalse(old.future.isCancelled)
+                f.click(Action.RIGHT_CLICK_BLOCK, d)
+                assertEquals(c, f.requests.single().start)
+                assertEquals(d, f.requests.single().end)
+                assertEquals(1, f.deletions.size)
+            }
+        }
+    }
+
+    @Test fun `retiring delete selection suppresses late feedback and no stale mode survives world identity replacement`() = withPaper {
+        val retirements: List<(Fixture) -> Unit> = listOf(
+            { f -> f.onOwner { f.wand.onQuit(PlayerQuitEvent(f.player, null as Component?, PlayerQuitEvent.QuitReason.DISCONNECTED)) } },
+            { f ->
+                val previous = f.world
+                f.world = f.worldProxy()
+                f.onOwner { f.wand.onWorldChange(PlayerChangedWorldEvent(f.player, previous)) }
+            },
+            { f -> f.world = f.worldProxy() },
+            { f -> f.wand.close() },
+        )
+        for ((index, retire) in retirements.withIndex()) for (success in listOf(false, true)) {
+            val f = Fixture().apply { grant() }
+            f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+            f.click(Action.RIGHT_CLICK_AIR)
+            retire(f)
+            val count = f.messages.size
+            if (success) f.deletions.single().succeed("retired")
+            else f.deletions.single().future.completeExceptionally(IllegalStateException("private retired error"))
+            f.drain()
+            assertEquals(count, f.messages.size)
+            assertEquals(if (success) 0 else 1, f.logs.size)
+            f.click(Action.RIGHT_CLICK_AIR)
+            assertEquals(1, f.deletions.size)
+            val a = WirePoint(0.0, 65.25, 0.0)
+            val b = WirePoint(1.0, 65.75, 0.0)
+            f.click(Action.RIGHT_CLICK_BLOCK, a)
+            f.click(Action.RIGHT_CLICK_BLOCK, b)
+            assertEquals(if (index == retirements.lastIndex) 0 else 1, f.requests.size)
+        }
+    }
+
+    @Test fun `exact world replacement invalidates idle deletion mode before any backend call`() = withPaper {
+        val f = Fixture().apply { grant() }
+        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        f.world = f.worldProxy()
+        f.click(Action.RIGHT_CLICK_AIR)
+        assertTrue(f.messages.last().contains("不在当前世界"))
+        assertTrue(f.deletions.isEmpty())
+        assertEquals(0, f.eyeReads)
+        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(0.0, 65.25, 0.0))
+        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(1.0, 65.75, 0.0))
+        assertEquals(1, f.requests.size)
+    }
+
+    @Test fun `unmarked offhand and denied sneak gestures never toggle delete mode`() = withPaper {
+        val f = Fixture().apply { grant() }
+        val normal = ItemStack(Material.BLAZE_ROD)
+        for (action in listOf(Action.RIGHT_CLICK_BLOCK, Action.RIGHT_CLICK_AIR)) {
+            val point = if (action == Action.RIGHT_CLICK_BLOCK) WirePoint(0.0, 65.25, 0.0) else null
+            f.click(action, point, item = normal, sneaking = true)
+            f.click(action, point, hand = EquipmentSlot.OFF_HAND, sneaking = true)
+            f.allowed = false
+            f.click(action, point, sneaking = true)
+            f.allowed = true
+        }
+        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(1.0, 65.75, 0.0))
+        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(2.0, 65.5, 0.0))
+        assertEquals(1, f.requests.size)
+        assertTrue(f.deletions.isEmpty())
+        assertEquals(0, f.eyeReads)
+    }
+
+    @Test fun `normal cancellation remains quiet for an already retired deletion`() = withPaper {
+        val f = Fixture().apply { grant() }
+        f.click(Action.RIGHT_CLICK_AIR, sneaking = true)
+        f.click(Action.RIGHT_CLICK_AIR)
+        f.wand.close()
+        f.deletions.single().future.completeExceptionally(CompletionException(CancellationException("Wire world was retired")))
+        f.drain()
+        assertTrue(f.logs.isEmpty())
+    }
+
     private class Fixture {
         val worldId = UUID.randomUUID()
         private val playerId = UUID.randomUUID()
         var owner = false
         var allowed = true
         var full = false
+        var sneaking = false
+        var eye = Location(null, 0.0, 66.5, 0.0, -90.0f, 0.0f)
+        var reach = 4.5
+        var eyeReads = 0
+        var reachReads = 0
         var tool: ItemStack? = null
         private var blockX = 0
         private var blockY = 65
@@ -361,8 +653,10 @@ class WireWandCommandTest {
         var world: World = worldProxy()
         val messages = mutableListOf<String>()
         val requests = mutableListOf<Request>()
+        val deletions = mutableListOf<Deletion>()
         val logs = mutableListOf<LogRecord>()
         var immediateFailure: Throwable? = null
+        var immediateDeleteFailure: Throwable? = null
         private val logger = object : Logger("wire-wand-test", null) {
             override fun log(record: LogRecord) { logs.add(record) }
         }
@@ -395,11 +689,22 @@ class WireWandCommandTest {
                 else -> null
             }
         }
+        private val reachAttribute = proxy<AttributeInstance> { name, _ ->
+            assertTrue(owner)
+            if (name == "getValue") reach else null
+        }
         val player = proxy<Player> { name, args -> when (name) {
             "getScheduler" -> scheduler
             "getUniqueId" -> { assertTrue(owner); playerId }
             "getWorld" -> { assertTrue(owner); world }
-            "getEyeLocation" -> error("Wire selection must use the event packet, not a view ray")
+            "getEyeLocation" -> { assertTrue(owner); eyeReads++; eye.clone().also { it.world = world } }
+            "isSneaking" -> { assertTrue(owner); sneaking }
+            "getAttribute" -> {
+                assertTrue(owner)
+                assertEquals(Attribute.BLOCK_INTERACTION_RANGE, args!![0])
+                reachReads++
+                reachAttribute
+            }
             "getInventory" -> { assertTrue(owner); inventory }
             "hasPermission" -> { assertTrue(owner); assertEquals(WireWandCommand.PERMISSION, args!![0]); allowed }
             "sendMessage" -> { assertTrue(owner); messages.add(args!![0].toString()); null }
@@ -416,18 +721,30 @@ class WireWandCommandTest {
                 else -> null
             }
         }
-        val wand = WireWandCommand(plugin) { worldId: UUID, identity: Any, start: WirePoint, end: WirePoint ->
-            assertTrue(owner)
-            immediateFailure?.let { throw it }
-            CompletableFuture<WireSpanDefinition>().also { requests.add(Request(worldId, identity, start, end, it)) }
-        }
+        val wand = WireWandCommand(plugin,
+            { worldId: UUID, identity: Any, start: WirePoint, end: WirePoint ->
+                assertTrue(owner)
+                immediateFailure?.let { throw it }
+                CompletableFuture<WireSpanDefinition>().also { requests.add(Request(worldId, identity, start, end, it)) }
+            },
+            { worldId: UUID, identity: Any, ray: ModelRay ->
+                assertTrue(owner)
+                immediateDeleteFailure?.let { throw it }
+                CompletableFuture<WireSpanDefinition?>().also { deletions.add(Deletion(worldId, identity, ray, it)) }
+            },
+        )
 
-        fun worldProxy(): World = proxy { name, _ -> if (name == "getUID") worldId else null }
+        fun worldProxy(): World = proxy { name, _ -> when (name) {
+            "getUID" -> worldId
+            "rayTraceBlocks" -> { rayCalls++; error("Wand must not read live blocks on another Folia region") }
+            else -> null
+        } }
         fun onOwner(action: () -> Unit) { owner = true; try { action() } finally { owner = false } }
         fun drain() { while (tasks.isNotEmpty()) onOwner { tasks.removeFirst().accept(null) } }
         fun grant() { wand.onCommand(player, command, "decorations", arrayOf("wand", "wire")); drain() }
         fun click(action: Action, point: WirePoint? = null, item: ItemStack? = tool, hand: EquipmentSlot = EquipmentSlot.HAND,
-                  packetPoint: WirePoint? = point): PlayerInteractEvent {
+                  packetPoint: WirePoint? = point, sneaking: Boolean = false): PlayerInteractEvent {
+            this.sneaking = sneaking
             val clickedBlock = if (action == Action.LEFT_CLICK_BLOCK || action == Action.RIGHT_CLICK_BLOCK) {
                 checkNotNull(point)
                 blockX = floor(point.x).toInt()
@@ -447,6 +764,13 @@ class WireWandCommandTest {
     private data class Request(val worldId: UUID, val identity: Any, val start: WirePoint, val end: WirePoint,
                                val future: CompletableFuture<WireSpanDefinition>) {
         fun succeed(id: String) { future.complete(WireSpanDefinition(id, "default", start, end)) }
+    }
+
+    private data class Deletion(val worldId: UUID, val identity: Any, val ray: ModelRay,
+                                val future: CompletableFuture<WireSpanDefinition?>) {
+        fun succeed(id: String) {
+            future.complete(WireSpanDefinition(id, "default", WirePoint(0.0, 65.0, 0.0), WirePoint(1.0, 65.0, 0.0)))
+        }
     }
 
     companion object {

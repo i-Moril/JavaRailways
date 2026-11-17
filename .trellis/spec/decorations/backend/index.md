@@ -14,7 +14,7 @@ yaw 为绕世界 +Y 的角度。字段严格完整，未知版本/字段、非�
 Codec 复用公开 `Json.Default`；字段由手工 JSON tree 与严格 decoder 管理，不调用跨插件 Kotlin
 `Function1` 的 Json builder。SimpleDisplays 的 Kotlin library 与宿主 serialization 可来自不同 classloader，
 即便字节相同也不能把该 callback 传给宿主。独立 classloader fixture 必须覆盖真实 codec/store。
-临时连续铺设 wand 通过此 store 保存新增跨段；没有完整编辑 GUI、修改/删除或撤销。
+临时连续铺设 wand 通过此 store 保存新增跨段；没有完整编辑 GUI、修改或撤销。
 
 启用时独立 worker 安装缺失的 `wires/scripts/default.js`、`wires/poles/default.yml`，捕获目录中的
 UTF-8 普通文件；文件名去后缀为资源 ID。柱体复用公开 `api.model.asset.ModelAssetYamlCompiler`
@@ -51,7 +51,9 @@ Decorations 的 `WireWandCommand` 负责临时选点与连续铺设状态，复�
 右键缺少点击方块或点击坐标时不能提交；缺少坐标报告选点失败，不改用方块中心或当前视线射线。
 两次点击吸附为同一点时仍按既有零长度规则拒绝，保留当前起点。
 
-左键方块或空气清除当前选点，不需要方块表面坐标，也不调用 `Block.rayTrace`。
+Shift＋右键方块或空气切换铺设/删除模式，同时清除当前铺设起点。删除模式下，普通右键方块或空气选择并删除整跨；
+成功、未命中和失败均保持删除模式，在途重复点击不能再次提交。左键方块或空气清除选点并回到铺设模式，
+不需要方块表面坐标，也不调用 `Block.rayTrace`。
 左键清除选择后，已提交的跨段创建照常完成；旧完成回调不能恢复已清除的选择，或覆盖后来新选的起点。
 取消 wand 的方块/物品动作及破坏事件，保证选点不破坏挂点。
 选点为每玩家内存状态，quit/world change/disable 清除；异步完成必须回 entity scheduler，
@@ -59,7 +61,7 @@ Decorations 的 `WireWandCommand` 负责临时选点与连续铺设状态，复�
 创建失败的原始异常连同 world UUID/start/end 只记录到服务端日志；玩家只收到固定简短重试提示。
 退休回调仍保留真实失败诊断，世界退休的正常 CancellationException 不记警告。
 
-每次点击的坐标吸附和状态处理为 O(1)，选点内存随有选择的玩家数增长；生成与保存仍走原有 worker，
+铺设时每次点击的坐标吸附和状态处理为 O(1)，选择/模式内存随有状态的玩家数增长；生成与保存仍走原有 worker，
 不增加 tick 轮询。持久化仍为自由坐标和既有 schema 1；只对新选点吸附，不改写已保存端点，资源与标记无迁移。
 `WireWandCommandTest` 必须覆盖 A→B→C 连续铺设、保存成功前不能推进、在途重复点击、同步/异步失败重试、
 左键方块/空气取消、取消后重选与旧成功/失败回调、生命周期清除、正负坐标和中线吸附、保留小数 Y、
@@ -71,6 +73,41 @@ prepareModels 和公开模型句柄，只生成新跨段。成功保留全部旧
 生命周期锁内检查 exact world 并接受保存，磁盘 IO 在锁外执行。接受前退休立即使 pending future 失败，
 并取消活动 guest；接受保存后即使卸载也允许该存档操作完成，替换世界在同 worker 后续加载中恢复，
 但旧任务不能向新实例提交句柄。future 成功仅证明保存及公开 submit 接受，不证明实际实体已生成或客户端已显示。
+
+### 整跨删除与模型选取（CURRENT）
+
+Decorations 为每个生成的线缆叶模型提供局部 `ModelSelectionBox`。当前杆模型以原点为中心，Y 长 1 格、
+X/Z 宽 1/16 格：半长为 `max(0.15, abs(scale.y)/2)`，X/Z 半宽为 `max(0.15, abs(scale.axis)/32)`。
+0.15 格的最小半宽方便瞄准细线；选取体积随既有 root pose 旋转，不增加展示实体，也不改变外观或裁剪。
+每个活动记录同时保存真实 objectId、所属 spanId 和 ModelHandle；柱体 spanId 为 null。
+必须按该结构归属删除，不能从拼接字符串解析 span ID；允许 ID 自身包含分隔符。
+
+删除右键在玩家 entity owner 捕获眼睛位置、单位朝向和 `BLOCK_INTERACTION_RANGE` 实际交互距离，构造只含值的
+`ModelRay`。右键方块还要求事件的 `interactionPoint`，以该点击到眼睛的距离进一步限制射线；右键空气沿用实际交互距离。
+非正距离表示没有可选射线。此路径不读取 live 世界方块或重做 `rayTraceBlocks`，不跨 Folia region 访问方块。
+切换模式和铺设选点不读取眼睛射线；铺设仍只使用原始点击坐标及竖棱吸附规则。
+
+`WireWorldRuntime.deleteSpan(worldId, worldIdentity, ray): CompletionStage<WireSpanDefinition?>`
+在既有 worker 上调用公开 `ModelPresentationService.pick(owner, worldId, ray)`，其最近命中按活动记录映射到整跨。
+没有命中、柱体命中、未知/已退休模型或已不存在的跨段返回 null，不保存、不清理。
+有效命中先从 worker 独占的当前定义移除该跨段，保留其他 spans/poles，再接受保存并通过既有 store 写入。
+保存失败保留原定义和全部句柄，允许重试；成功后才发布新定义、从活动记录取下该跨段全部句柄，并逐个关闭。
+单个 close 抛错仍继续关闭其余句柄，聚合诊断记录到服务器；已提交的删除保持成功，不重新生成或恢复该跨段。
+返回非 null 表示定义已保存且关闭请求已尝试，不代表客户端实体删除已确认；其余跨段不重新运行 JS 或提交模型。
+
+创建与删除共用 `PendingEdit` 和同一 worker：排队按当前定义执行；保存接受前世界退休立即使 future 失败，
+接受后允许该保存完成。旧世界的清理只能访问旧活动记录，不触碰同 UUID 的替换世界。
+模式切换、左键、quit/world change/disable 退休当前玩家状态，迟到的删除结果不能改变新模式或发送过时反馈。
+原始删除异常与 world UUID/捕获的 ray 只写服务器日志；玩家收到固定重试提示，正常世界退休取消不记警告。
+
+一次删除触发一次公开模型选取；插件的活动记录扫描与定义筛选为 O(M+S)，其中 M 为当前世界本插件的活动模型数、
+S 为跨段数，另加宿主选取和原 store 的保存开销；
+仅在右键触发，没有 tick 扫描、持续高亮或 JS 重建。世界文档仍为现有 schema 1，自由坐标与资源输出格式均不改变，
+启用时所有已存跨段按同一规则重新生成选取体积，无数据迁移或旧工具别名。
+例如命中 A→B 的任意吊弦，只删除 A→B 的定义和模型，B→C 及独立柱体保持原样；磁盘失败时 A→B 仍可见且可重试。
+`WireWorldRuntimeTest` 必须覆盖三类线段命中、选取盒坐标、无命中/柱体/旧 ID、带分隔符的真实归属、保存失败重试、
+创建删除顺序、世界替换与保存接受前后退休、多个 close 失败继续清理。`WireWandCommandTest` 同时覆盖模式切换/退出、
+空气/方块射线及实际距离、在途去重、删除成功/未命中/失败后的模式保留，以及旧回调、权限和日志边界。
 
 `DecorationsPlugin` 先发现可选服务，再注册 `decorations:display` provider，检查已有包失败并记录诊断；disable 先关闭注册，再关闭可选服务连接。DisplayPartConfig 严格校验 category/interior/width/height 和可选template，payload schema-version 为 1。template缺省null/省略保持类别默认；显式值必须为有效模板ID，并在validate/open对exact owning-car captured resources校验，未知或缺resources立即拒绝，不能回退掩盖错误。优先级屏幕template > 包类别default；两者均缺保持无生成内容。
 

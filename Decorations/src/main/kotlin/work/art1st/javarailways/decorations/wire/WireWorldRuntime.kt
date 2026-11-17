@@ -7,6 +7,8 @@ import work.art1st.javarailways.bukkit.api.model.ModelPart
 import work.art1st.javarailways.bukkit.api.model.ModelPose
 import work.art1st.javarailways.bukkit.api.model.ModelPresentation
 import work.art1st.javarailways.bukkit.api.model.ModelPresentationService
+import work.art1st.javarailways.bukkit.api.model.ModelRay
+import work.art1st.javarailways.bukkit.api.model.ModelSelectionBox
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CancellationException
@@ -16,7 +18,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.logging.Level
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
 
 /** Static decorations with serialized author edits. Bukkit worlds are only opaque lifetime tokens. */
@@ -103,23 +107,75 @@ internal class WireWorldRuntime(
         end: WirePoint,
     ): CompletionStage<WireSpanDefinition> {
         if (start == end) return CompletableFuture.failedFuture(IllegalArgumentException("Wire endpoints must be different"))
-        val edit = SpanCreation()
+        return enqueueEdit(worldId, worldIdentity) { entry, edit -> createSpan(entry, edit, start, end) }
+    }
+
+    /**
+     * Removes the whole span owning the nearest picked wire leaf, or returns null for no owned span.
+     * Success confirms persistence and handle close requests, not entity or client acknowledgment.
+     * Save acceptance has the same retirement boundary as creation; cleanup failures are reported
+     * separately because a committed deletion must not be rolled back or presented as a failed save.
+     */
+    fun deleteSpan(worldId: UUID, worldIdentity: Any, ray: ModelRay): CompletionStage<WireSpanDefinition?> =
+        enqueueEdit(worldId, worldIdentity) { entry, edit -> deleteSpan(entry, edit, ray) }
+
+    private fun <T> enqueueEdit(
+        worldId: UUID,
+        worldIdentity: Any,
+        action: (WorldEntry, PendingEdit<T>) -> Unit,
+    ): CompletionStage<T> {
+        val edit = PendingEdit<T>()
         val entry = synchronized(lock) {
             worlds[worldId]?.takeIf { it.identity === worldIdentity && isCurrentLocked(it) }?.also {
-                it.creations.add(edit)
+                it.edits.add(edit)
             }
         } ?: return CompletableFuture.failedFuture(IllegalStateException("Wire decorations are unavailable for this world"))
         try {
-            worker.execute { createSpan(entry, edit, start, end) }
+            worker.execute {
+                try { action(entry, edit) }
+                finally { synchronized(lock) { entry.edits.remove(edit) } }
+            }
         } catch (failure: RejectedExecutionException) {
-            synchronized(lock) { entry.creations.remove(edit) }
+            synchronized(lock) { entry.edits.remove(edit) }
             edit.result.completeExceptionally(failure)
         }
         return edit.result
     }
 
-    private fun createSpan(entry: WorldEntry, edit: SpanCreation, start: WirePoint, end: WirePoint) {
-        val acquired = arrayListOf<ModelHandle>()
+    private fun deleteSpan(entry: WorldEntry, edit: PendingEdit<WireSpanDefinition?>, ray: ModelRay) {
+        try {
+            checkCurrent(entry)
+            val previous = checkNotNull(entry.definition) { "Wire definitions have not loaded successfully" }
+            val pick = presentations.pick(owner, entry.worldId, ray).orElse(null)
+            val spanId = synchronized(lock) {
+                checkCurrentLocked(entry)
+                entry.models.firstOrNull { it.id == pick?.objectId() }?.spanId
+            }
+            val selected = previous.spans.firstOrNull { it.id == spanId }
+            if (selected == null) {
+                edit.result.complete(null)
+                return
+            }
+            val candidate = WireWorldDefinition(entry.worldId, previous.spans.filterNot { it.id == selected.id }, previous.poles)
+            synchronized(lock) {
+                checkCurrentLocked(entry)
+                edit.saving = true
+            }
+            saveWorld(candidate)
+            entry.definition = candidate
+            val removed = synchronized(lock) {
+                entry.models.filter { it.spanId == selected.id }.also { entry.models.removeAll(it.toSet()) }
+            }
+            val cleanupFailure = release(RetiredWorld(null, removed.map { it.handle }, emptyList()))
+            edit.result.complete(selected)
+            cleanupFailure?.let { report("Deleted wire span '${selected.id}' in world ${entry.worldId}, but model cleanup failed", it) }
+        } catch (failure: Throwable) {
+            edit.result.completeExceptionally(failure)
+        }
+    }
+
+    private fun createSpan(entry: WorldEntry, edit: PendingEdit<WireSpanDefinition>, start: WirePoint, end: WirePoint) {
+        val acquired = arrayListOf<OwnedModel>()
         try {
             checkCurrent(entry)
             assetFailure?.let { throw IllegalStateException("Wire assets are unavailable", it) }
@@ -138,11 +194,9 @@ internal class WireWorldRuntime(
             entry.definition = candidate
             edit.result.complete(span)
         } catch (failure: Throwable) {
-            val rollback = synchronized(lock) { acquired.filter { entry.handles.remove(it) } }
+            val rollback = synchronized(lock) { acquired.filter { entry.models.remove(it) }.map { it.handle } }
             release(RetiredWorld(null, rollback, emptyList()))?.let(failure::addSuppressed)
             edit.result.completeExceptionally(failure)
-        } finally {
-            synchronized(lock) { entry.creations.remove(edit) }
         }
     }
 
@@ -159,15 +213,16 @@ internal class WireWorldRuntime(
         }
     }
 
-    private fun publishModels(entry: WorldEntry, prepared: List<PreparedModel>, acquired: MutableList<ModelHandle>) {
+    private fun publishModels(entry: WorldEntry, prepared: List<PreparedModel>, acquired: MutableList<OwnedModel>) {
         for (model in prepared) {
             checkCurrent(entry)
             // create allocates no entities. A create that races retirement is closed before submit.
             val handle = presentations.create(owner, entry.worldId, model.id, model.definition)
             val accepted = synchronized(lock) {
                 if (isCurrentLocked(entry)) {
-                    entry.handles.add(handle)
-                    acquired.add(handle)
+                    val owned = OwnedModel(model.id, model.spanId, handle)
+                    entry.models.add(owned)
+                    acquired.add(owned)
                     true
                 } else false
             }
@@ -207,10 +262,17 @@ internal class WireWorldRuntime(
                     if (!isCurrent(entry)) break
                     val items = scripts.generate(span.script, span.start, span.end)
                     items.forEachIndexed { index, item ->
-                        val localItem = ModelPart.Item(ModelPose.IDENTITY, item.scale(), item.appearance(), item.animations())
+                        val scale = item.scale()
+                        val localItem = ModelPart.Item(ModelPose.IDENTITY, scale, item.appearance(), item.animations())
+                        // The centered rod is one block along local Y and 1/16 block across X/Z.
+                        // Widen only its authored edit volume so thin wires remain easy to target.
+                        val halfX = max(0.15, abs(scale.x()) / 32.0)
+                        val halfY = max(0.15, abs(scale.y()) / 2.0)
+                        val halfZ = max(0.15, abs(scale.z()) / 32.0)
                         prepared.add(PreparedModel(
                             "wires:span:${span.id}:leaf:$index",
-                            ModelDefinition(listOf(localItem)),
+                            span.id,
+                            ModelDefinition(listOf(localItem), listOf(ModelSelectionBox(-halfX, -halfY, -halfZ, halfX, halfY, halfZ))),
                             item.pose(),
                             emptyMap(),
                         ))
@@ -237,6 +299,7 @@ internal class WireWorldRuntime(
             val halfYaw = Math.toRadians(pole.yawDegrees) / 2.0
             prepared.add(PreparedModel(
                 "wires:pole:${pole.id}",
+                null,
                 model.definition(),
                 ModelPose(pole.position.x, pole.position.y, pole.position.z, 0.0, sin(halfYaw), 0.0, cos(halfYaw)),
                 model.defaultScenes(),
@@ -307,9 +370,9 @@ internal class WireWorldRuntime(
 
     private fun retireLocked(entry: WorldEntry): RetiredWorld {
         entry.retired = true
-        return RetiredWorld(entry.scripts, entry.handles.toList(), entry.creations.filter { !it.saving }).also {
+        return RetiredWorld(entry.scripts, entry.models.map { it.handle }, entry.edits.filter { !it.saving }).also {
             entry.scripts = null
-            entry.handles.clear()
+            entry.models.clear()
         }
     }
 
@@ -320,7 +383,7 @@ internal class WireWorldRuntime(
                 if (first == null) first = failure else if (first !== failure) first.addSuppressed(failure)
             }
         }
-        world.creations.forEach { it.result.completeExceptionally(CancellationException("Wire world was retired before save acceptance")) }
+        world.edits.forEach { it.result.completeExceptionally(CancellationException("Wire world was retired before save acceptance")) }
         world.scripts?.let { attempt(it::close) }
         world.handles.forEach { attempt(it::close) }
         return first
@@ -329,24 +392,26 @@ internal class WireWorldRuntime(
     private class WorldEntry(val worldId: UUID, val identity: Any, val name: String) {
         var retired = false
         var scripts: WireScriptRuntime? = null
-        val handles = arrayListOf<ModelHandle>()
-        val creations = arrayListOf<SpanCreation>()
+        val models = arrayListOf<OwnedModel>()
+        val edits = arrayListOf<PendingEdit<*>>()
         // Definition is confined to the same worker that loads and serializes edits.
         var definition: WireWorldDefinition? = null
     }
 
-    private class SpanCreation {
-        val result = CompletableFuture<WireSpanDefinition>()
+    private class PendingEdit<T> {
+        val result = CompletableFuture<T>()
         var saving = false // Guarded by the runtime lifetime lock.
     }
 
     private data class RetiredWorld(
         val scripts: WireScriptRuntime?,
         val handles: List<ModelHandle>,
-        val creations: List<SpanCreation>,
+        val edits: List<PendingEdit<*>>,
     )
+    private class OwnedModel(val id: String, val spanId: String?, val handle: ModelHandle)
     private data class PreparedModel(
         val id: String,
+        val spanId: String?,
         val definition: ModelDefinition,
         val pose: ModelPose,
         val scenes: Map<String, String>,

@@ -3,6 +3,7 @@ package work.art1st.javarailways.decorations.wire
 import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
+import org.bukkit.attribute.Attribute
 import org.bukkit.command.Command
 import org.bukkit.command.CommandExecutor
 import org.bukkit.command.CommandSender
@@ -21,6 +22,7 @@ import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.IllegalPluginAccessException
 import org.bukkit.plugin.Plugin
+import work.art1st.javarailways.bukkit.api.model.ModelRay
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -32,15 +34,22 @@ import java.util.logging.Level
 class WireWandCommand internal constructor(
     private val plugin: Plugin,
     private val createSpan: (UUID, Any, WirePoint, WirePoint) -> CompletionStage<WireSpanDefinition>,
+    private val deleteSpan: (UUID, Any, ModelRay) -> CompletionStage<WireSpanDefinition?>,
 ) : CommandExecutor, TabCompleter, Listener, AutoCloseable {
-    internal constructor(plugin: Plugin, runtime: () -> WireWorldRuntime?) : this(plugin, { worldId, identity, start, end ->
-        runtime()?.createSpan(worldId, identity, start, end)
-            ?: CompletableFuture.failedFuture(IllegalStateException("接触网尚未就绪。"))
-    })
+    internal constructor(plugin: Plugin, runtime: () -> WireWorldRuntime?) : this(plugin,
+        { worldId, identity, start, end ->
+            runtime()?.createSpan(worldId, identity, start, end)
+                ?: CompletableFuture.failedFuture(IllegalStateException("接触网尚未就绪。"))
+        },
+        { worldId, identity, ray ->
+            runtime()?.deleteSpan(worldId, identity, ray)
+                ?: CompletableFuture.failedFuture(IllegalStateException("接触网尚未就绪。"))
+        },
+    )
 
     private val marker = NamespacedKey(plugin, "wire_wand")
     private val lock = Any()
-    private val selections = hashMapOf<UUID, Selection>()
+    private val selections = hashMapOf<UUID, ModeState>()
     private var closed = false
 
     override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
@@ -73,7 +82,7 @@ class WireWandCommand internal constructor(
             player.sendMessage("背包已满，无法领取接触网选点工具。")
             return
         }
-        player.sendMessage("已领取接触网选点工具：右键方块连续选点铺设，左键取消选择；选点吸附到方块的垂直棱，高度保持点击位置。")
+        player.sendMessage("已领取接触网选点工具：右键方块连续选点铺设，左键取消选择；选点吸附到方块的垂直棱，高度保持点击位置。潜行右键切换删除模式，右键线缆删除整跨，左键退出删除模式。")
     }
 
     @EventHandler
@@ -82,7 +91,7 @@ class WireWandCommand internal constructor(
         event.setUseInteractedBlock(Event.Result.DENY)
         event.setUseItemInHand(Event.Result.DENY)
         if (event.action != Action.LEFT_CLICK_BLOCK && event.action != Action.LEFT_CLICK_AIR &&
-            event.action != Action.RIGHT_CLICK_BLOCK) return
+            event.action != Action.RIGHT_CLICK_BLOCK && event.action != Action.RIGHT_CLICK_AIR) return
         val player = event.player
         if (!player.hasPermission(PERMISSION)) {
             player.sendMessage("你没有权限使用接触网选点工具。")
@@ -90,19 +99,44 @@ class WireWandCommand internal constructor(
         }
         val id = player.uniqueId
         if (event.action == Action.LEFT_CLICK_BLOCK || event.action == Action.LEFT_CLICK_AIR) {
-            forget(id)
-            player.sendMessage("已取消接触网选择；右键方块开始新的连续铺设。")
-            return
-        }
-        val point = clickedPoint(event) ?: run {
-            player.sendMessage("未能取得方块表面的点击位置，请重新瞄准。")
+            val previous = forget(id)
+            player.sendMessage(if (previous is DeleteSelection) "已退出接触网删除模式；右键方块开始新的连续铺设。"
+                else "已取消接触网选择；右键方块开始新的连续铺设。")
             return
         }
         val world = player.world
         val worldId = world.uid
+        if (player.isSneaking) {
+            val deleting = synchronized(lock) {
+                if (closed) return
+                if (selections[id] is DeleteSelection && selections[id]?.worldIdentity === world) {
+                    selections.remove(id)
+                    false
+                } else {
+                    selections[id] = DeleteSelection(worldId, world)
+                    true
+                }
+            }
+            player.sendMessage(if (deleting) "已切换到接触网删除模式：瞄准线缆右键删除整跨，左键退出；潜行右键切换铺设模式。"
+                else "已切换到接触网铺设模式：右键方块开始新的连续铺设，左键取消选择。")
+            return
+        }
+        val state = synchronized(lock) { if (closed) return else selections[id] }
+        if (state is DeleteSelection) {
+            if (state.worldIdentity !== world) {
+                synchronized(lock) { if (selections[id] === state) selections.remove(id) }
+                player.sendMessage("删除模式不在当前世界，请重新潜行右键切换。")
+            } else delete(event, player, id, state)
+            return
+        }
+        if (event.action != Action.RIGHT_CLICK_BLOCK) return
+        val point = clickedPoint(event) ?: run {
+            player.sendMessage("未能取得方块表面的点击位置，请重新瞄准。")
+            return
+        }
         val selection = synchronized(lock) {
             if (closed) return
-            selections[id].also {
+            (selections[id] as Selection?).also {
                 if (it == null) selections[id] = Selection(worldId, world, point)
             }
         }
@@ -150,6 +184,73 @@ class WireWandCommand internal constructor(
         }
     }
 
+    private fun delete(event: PlayerInteractEvent, player: Player, id: UUID, selection: DeleteSelection) {
+        if (synchronized(lock) { selection.pending }) {
+            player.sendMessage("接触网正在删除，请等待完成。")
+            return
+        }
+        // Capture only player-owned state and the packet's block obstruction, never live block rays.
+        val point = if (event.action == Action.RIGHT_CLICK_BLOCK) event.interactionPoint ?: run {
+            player.sendMessage("未能取得方块表面的点击位置，请重新瞄准。")
+            return
+        } else null
+        val eye = player.eyeLocation
+        val direction = eye.direction.normalize()
+        val reach = player.getAttribute(Attribute.BLOCK_INTERACTION_RANGE)!!.value
+        val limit = if (point == null) reach else minOf(reach, point.distance(eye))
+        if (limit <= 0.0) {
+            player.sendMessage("未选中接触网，请瞄准线缆后右键重试；左键退出删除模式。")
+            return
+        }
+        val ray = ModelRay(eye.x, eye.y, eye.z, direction.x, direction.y, direction.z, limit)
+        val accepted = synchronized(lock) {
+            if (closed || selections[id] !== selection || selection.pending) false
+            else { selection.pending = true; true }
+        }
+        if (!accepted) return
+        val scheduler = player.scheduler
+        val deletion = try {
+            deleteSpan(selection.worldId, selection.worldIdentity, ray)
+        } catch (failure: Throwable) {
+            logDeletionFailure(selection, ray, failure)
+            completeDelete(player, id, selection, null, failure)
+            return
+        }
+        player.sendMessage("正在删除接触网……")
+        deletion.whenComplete { span, failure ->
+            if (failure != null) logDeletionFailure(selection, ray, failure)
+            if (isClosed()) return@whenComplete
+            try {
+                scheduler.run(plugin, { _ ->
+                    if (plugin.isEnabled) completeDelete(player, id, selection, span, failure)
+                }, null)
+            } catch (_: IllegalPluginAccessException) {
+                // Disable can retire the plugin between the closed check and scheduling this completion.
+            }
+        }
+    }
+
+    private fun completeDelete(player: Player, id: UUID, selection: DeleteSelection,
+                               span: WireSpanDefinition?, failure: Throwable?) {
+        val world = player.world
+        val accepted = synchronized(lock) {
+            if (closed || selections[id] !== selection) false
+            else if (world !== selection.worldIdentity) {
+                selections.remove(id)
+                false
+            } else {
+                selection.pending = false
+                true
+            }
+        }
+        if (!accepted) return
+        player.sendMessage(when {
+            failure != null -> "接触网删除失败，请重新右键重试；左键退出删除模式。"
+            span == null -> "未选中接触网，请瞄准线缆后右键重试；左键退出删除模式。"
+            else -> "接触网已删除并保存：${span.id}；右键继续删除，左键退出删除模式。"
+        })
+    }
+
     private fun clickedPoint(event: PlayerInteractEvent): WirePoint? {
         val block = event.clickedBlock ?: return null
         val point = event.interactionPoint ?: return null
@@ -182,12 +283,17 @@ class WireWandCommand internal constructor(
         }
     }
 
-    private fun logCreationFailure(selection: Selection, end: WirePoint, failure: Throwable) {
+    private fun logCreationFailure(selection: Selection, end: WirePoint, failure: Throwable) = logFailure(
+        "Failed to create Decorations wire in world ${selection.worldId} from ${selection.start} to $end", failure)
+
+    private fun logDeletionFailure(selection: DeleteSelection, ray: ModelRay, failure: Throwable) = logFailure(
+        "Failed to delete Decorations wire in world ${selection.worldId} for $ray", failure)
+
+    private fun logFailure(message: String, failure: Throwable) {
         var cause = failure
         while (cause is CompletionException && cause.cause != null) cause = cause.cause!!
         if (cause is CancellationException) return
-        plugin.logger.log(Level.WARNING,
-            "Failed to create Decorations wire in world ${selection.worldId} from ${selection.start} to $end", failure)
+        plugin.logger.log(Level.WARNING, message, failure)
     }
 
     @EventHandler
@@ -201,7 +307,7 @@ class WireWandCommand internal constructor(
     @EventHandler
     fun onWorldChange(event: PlayerChangedWorldEvent) { forget(event.player.uniqueId) }
 
-    private fun forget(id: UUID) { synchronized(lock) { selections.remove(id) } }
+    private fun forget(id: UUID): ModeState? = synchronized(lock) { selections.remove(id) }
 
     private fun isWand(item: ItemStack?): Boolean = item?.type == Material.BLAZE_ROD &&
         item.itemMeta?.persistentDataContainer?.get(marker, PersistentDataType.BYTE) == 1.toByte()
@@ -223,7 +329,9 @@ class WireWandCommand internal constructor(
         }
     }
 
-    private class Selection(val worldId: UUID, val worldIdentity: Any, val start: WirePoint, var pending: Boolean = false)
+    private sealed class ModeState(val worldId: UUID, val worldIdentity: Any, var pending: Boolean = false)
+    private class Selection(worldId: UUID, worldIdentity: Any, val start: WirePoint) : ModeState(worldId, worldIdentity)
+    private class DeleteSelection(worldId: UUID, worldIdentity: Any) : ModeState(worldId, worldIdentity)
 
     companion object { const val PERMISSION = "decorations.wire-wand" }
 }

@@ -69,10 +69,10 @@ bukkitPluginYaml {
     libraries.add('org.graalvm.js:js-language:24.2.2')
     libraries.add('org.graalvm.truffle:truffle-runtime:24.2.2')
     commands.register('decorations') {
-        description.set('Configure train displays and create wire decorations')
+        description.set('Configure train displays and edit wire decorations')
     }
     permissions.register('decorations.wire-wand') {
-        description.set('Allows creating contact wires with the temporary wand')
+        description.set('Allows creating and deleting contact wires with the temporary wand')
         getDefault().set(xyz.jpenilla.resourcefactory.bukkit.Permission.Default.OP)
     }
     permissions.register('decorations.display-style') {

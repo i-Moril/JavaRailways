@@ -132,7 +132,7 @@ class ReferenceStrategyTest {
     @Test fun `pending accepted demand finishes delivery but safety can interrupt`() {
         val fixture = ReferenceEquipmentFixture()
         val pending = TrainDynamics.commandForHandle(fixture.profile, "B3")
-        val devices = fixture.cars.map { TrainDynamics.CarDeviceState(0.0, 0.0, 0.0, .05,
+        val devices = fixture.cars.map { VehicleDeviceState(0.0, 0.0, 0.0, .05,
             -pending.brakeRatio, 0.0, pending.brakeRatio, false) }
         val state = TrainDynamics.State(1.0, 0.0, 0.0, TrainDynamics.DeviceSnapshot.of(devices))
         val input = fixture.input(state, pending, 80.0, .05)
@@ -220,7 +220,7 @@ class ReferenceStrategyTest {
         for (adhesion in listOf(.08, .4)) for ((jerk, upwardJerk) in listOf(.2 to .2, 1.0 to 1.0, .2 to 1.0, 1.0 to .2)) for (grade in listOf(-.01, 0.0, .01)) {
             val fixture = ReferenceEquipmentFixture(jerk, grade, electric = false, upwardJerk = upwardJerk, adhesion = adhesion)
             for (pressure in listOf(0.0, .4, 1.25)) for (follow in listOf(0.0, .125, 1.0)) {
-                val devices = fixture.cars.mapIndexed { index, _ -> TrainDynamics.CarDeviceState(
+                val devices = fixture.cars.mapIndexed { index, _ -> VehicleDeviceState(
                     350.0 * pressure, 0.0, 100.0 * (index + 1), .04, 0.0) }
                 var state = TrainDynamics.State(2.0, -.3, pressure, TrainDynamics.DeviceSnapshot.of(devices))
                 val candidate = TrainDynamics.commandForHandle(fixture.profile, "B3")
@@ -289,7 +289,7 @@ class ReferenceStrategyTest {
 }
 
 internal class ReferenceEquipmentFixture(jerk: Double = 1.0, grade: Double = 0.0, electric: Boolean = true, upwardJerk: Double = jerk, adhesion: Double = .4) {
-    val profile = object : TrainDynamics.TrainProfile {
+    val profile = object : TrainDynamicsProfile {
         override val maxSpeed = 10.0
         override val powerHandles = (1..4).map { "P$it" }
         override val brakeHandles = (1..8).map { "B$it" } + "EB"
@@ -306,7 +306,7 @@ internal class ReferenceEquipmentFixture(jerk: Double = 1.0, grade: Double = 0.0
         }
         override fun resistanceForceAt(speed: Double) = 10.0
     }
-    val cars = (0..1).map { index -> object : TrainDynamics.CarProfile {
+    val cars = (0..1).map { index -> object : CarDynamicsProfile {
         override val mass = 1000.0
         override val effectiveMass = 1000.0
         override val motorAdhesionMassRatio = 1.0
@@ -329,7 +329,7 @@ internal class ReferenceEquipmentFixture(jerk: Double = 1.0, grade: Double = 0.0
 }
 
 internal class ImmediateEquipmentFixture {
-    val profile = object : TrainDynamics.TrainProfile {
+    val profile = object : TrainDynamicsProfile {
         override val maxSpeed = 8.0
         override val powerHandles = listOf("P")
         override val brakeHandles = listOf("B", "EB")
@@ -342,7 +342,7 @@ internal class ImmediateEquipmentFixture {
         override fun normalizedBrakeScale(handle: String) = if (handle == "B" || handle == "EB") 1.0 else 0.0
         override fun resistanceForceAt(speed: Double) = 0.0
     }
-    val car = object : TrainDynamics.CarProfile {
+    val car = object : CarDynamicsProfile {
         override val mass = 1.0
         override val effectiveMass = 1.0
         override val motorAdhesionMassRatio = 1.0

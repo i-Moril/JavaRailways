@@ -19,6 +19,24 @@ fun startService(world: World, timetableId: String, serviceId: String): Timetabl
 
 来源：`SimpleATO/src/main/kotlin/work/art1st/javarailways/simpleato/timetable/TimetableDispatcher.kt`。
 
+运行记录 `ActiveRun.train` 保存公共 `Train` 引用，控制器读取、安装和卸下使用
+[Core 绑定合同](../core/train-controller.md)。候选元数据、目的地位置校验和冻结车体路线的私有方法也只接收
+`Train`，不把具体列车实现类型传播到普通运营状态处理。取车、候选筛选与编组输出入口使用
+公共 `Train`：显式列车查找、Depot/WayPoint 候选、存车点物理占用检查、单元显示和已发布编组输出
+不因实现类型而排除列车。ATO 构造仍要求非空 `publishedFrame`；新控制器构造失败走既有启动失败路径，
+已有 SimpleATO 同样在构造时建立该约束。候选速度检查在原读取位置明确要求帧，不以无帧为静止，
+不静默筛掉无帧列车。运行记录继续遵守 ATO 的持续物理发布合同，公共可空签名处不增加缺帧回退。
+
+`capturePublishedTrainFrame(run)` 每次调用只读取一次当前列车帧；调用位置与原始读取逐一对应，
+不能为这次收敛合并读取或缓存整个 Dispatcher tick 的帧。运行记录内部和冻结车体路线同样在原位置
+读取一次。人工接管后必须继续读取列车当前帧，不能改读已卸下 ATO 的旧发布状态。
+结构换向交接判断仍在原位置读取 `CoreTrain.movementHeld`，该局部实现访问不赋予释放编组保持的权限。
+世界帧间调度、编组结构操作及既有控制器身份检查保留原归属；不引入复合事务或新的失败恢复行为。
+路标查询使用 Basic `World.wayPoints`；完整拓扑方向投影和有界方向快照分别使用
+`operatingDirectionOverlay(topology)` 与 `operatingDirections(topology, railIds)`，不直接访问 BasicWorldData 存储。
+`TimetablePublicTrainAccessTest` 以真实 Core 列车的公共转发视图覆盖显式取车、WayPoint/Depot 候选及单元显示；
+Core 仍拥有真实物理和控制器注册，不把接口准入测试当作另一种物理实现或运动精度验证。
+
 修改controller或运行状态的同步入口在Core world上要求协调器帧间阶段；production宿主的Dispatcher tick已处于该阶段，
 命令将整项操作排队，而不把这些内部方法改成异步setter。隔离simulation启动时的beginTimetable与scheduleInitialCycle也由同一
 帧间作用域包住，不依赖尚未开始的host tick来drain自身请求。完整创建/摆位的发布迁移另见后续批次，不能由入口guard推断其已完成。
@@ -117,10 +135,12 @@ Core占用包含无controller的脱轨列车，其他列车继续通过既有物
 `TimetableDispatcherTest` 的真实双轨环线回归验证欠停不会跳过首个 occurrence；它检查提交的完整
 路线和不瞬移，不把仅安装 Mission 描述为已经完成绕圈行驶。
 
-自动运行接受普通mission或目的地停车后，Dispatcher用既有`stopKey(run)`发布零速限制，保持到下一条行车任务成功安装；
+自动运行完成普通mission或目的地停车后，Dispatcher用既有`stopKey(run)`发布运营停车保持，保持到下一条行车任务成功安装；
 普通`Stop(ticks)`同样保持停车，而不是只倒计时。限制跨停留、等待时刻、换向和非行车动作保留；
 新GoTo/StoreAtDepot安装成功后解除，失败与controller交接沿用既有清理/停车路径。不新增状态字段；正常转换只在入口设置，
-存车完成仍等待台账/资源条件时允许重设同键零速值，不创建新限制或重启动作，不重新扫描路线或修改授权。
+存车完成仍等待台账/资源条件时允许重设同键保持，不创建新限制或重启动作，不重新扫描路线或修改授权。
+运营保持只进入普通控制参考目标，真实ATP授权边界保留；调用、同key替换和清理合同见
+[调度器运营停车保持](controller-runtime.md#调度器运营停车保持)。主动停止服务和编组/联结等待保留原有限速保持语义。
 停车曲线在容差内仍可能许可接近实际目标；不能依赖“已进入容差”隐式保持零速。
 
 `StoreAtDepot` 的物理移动必须调用与 GoTo/GoVia 相同的 `startMovementPlan` 安装入口。存车分支只负责先取得

@@ -8,7 +8,6 @@ import org.bukkit.World as BukkitWorld
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
-import org.bukkit.event.server.ServerLoadEvent
 import org.bukkit.event.world.WorldLoadEvent
 import org.bukkit.event.world.WorldUnloadEvent
 import work.art1st.javarailways.basic.basicWorldData
@@ -22,6 +21,7 @@ import work.art1st.javarailways.bukkit.api.diagnostics.WorldIssueKind
 import work.art1st.javarailways.bukkit.behavior.behaviorRelativeTail
 import work.art1st.javarailways.bukkit.config.model.DriverControlEnd
 import work.art1st.javarailways.bukkit.BukkitPlugin
+import work.art1st.javarailways.bukkit.passenger.PassengerMovementManager
 import work.art1st.javarailways.bukkit.api.internal.DefaultRailwayObservationService
 import work.art1st.javarailways.bukkit.api.internal.DefaultInfrastructureResourceService
 import work.art1st.javarailways.bukkit.api.internal.DefaultSignalEpochSourceService
@@ -128,13 +128,8 @@ class WorldManager internal constructor(
         tick = ::tick
     )
 
-    /** Preparing worlds does not start their fallback timers before server startup completes. */
-    fun start(serverAlreadyStarted: Boolean) = startup.prepare(serverAlreadyStarted)
-
-    @EventHandler(priority = EventPriority.MONITOR)
-    fun onServerLoad(event: ServerLoadEvent) {
-        if (event.type == ServerLoadEvent.LoadType.STARTUP) startup.serverLoaded()
-    }
+    /** The first actual global tick starts physics after plugin composition completes. */
+    fun start() = startup.prepare()
 
     private fun startRegisteredWorldPhysics(railWorld: World) = startup.startWorld {
         (railWorld as? CoreWorld)?.physicsCoordinator?.start()
@@ -753,6 +748,7 @@ class WorldManager internal constructor(
             }
             byCar
         } else emptyMap()
+        val passengers = BukkitPlugin.INSTANCE.passengerMovement?.capture(bukkitWorld).orEmpty()
         consumeTrainRenderFrames(coreWorld, sampleInputs,
             needsClock = { it.carRendererOrNull?.hasDynamicExtensionModel == true }) { train, trainFrame, indices ->
             val trainType = train.rendererOrNull?.modelPackageName()
@@ -772,7 +768,8 @@ class WorldManager internal constructor(
                 )
             }
             trainFrameDispatcher.offer(train.publicationStreamId, PendingTrainFrame(
-                bukkitWorld, train.publicationStreamId, trainFrame.revision, cars
+                bukkitWorld, train.publicationStreamId, trainFrame, cars,
+                passengers[train.publicationStreamId].orEmpty()
             ))
         }
     }
@@ -790,21 +787,17 @@ class WorldManager internal constructor(
             },
             schedule = plugin.platformDispatcher::runAt,
         ) { cars ->
-            plugin.trainPacketBundles.frame {
-                for ((car, frame, partRenderSnapshot) in cars) {
-                    if (stopping || pending.world in unloadingWorlds) break
-                    if (!car.isOwnedByPublicationStream(pending.streamId)) continue
-                    try {
-                        car.carRendererOrNull?.applyPublishedFrame(frame, pending.streamId, pending.revision, partRenderSnapshot)
-                    } catch (failure: Exception) {
-                        plugin.logger.log(Level.SEVERE, "Failed to render car ${car.id} at revision ${pending.revision}", failure)
-                    }
-                }
-            }
+            dispatchTrainPresentation(pending, cars, { plugin.trainPacketBundles.frame(it) },
+                apply = { item -> item.car.carRendererOrNull?.applyPublishedFrame(
+                    item.frame, pending.streamId, pending.frame, item.partRenderSnapshot) },
+                present = { rider, accepted, flushed -> plugin.passengerMovement?.render(rider, accepted, flushed) },
+                isCurrent = { !stopping && pending.world !in unloadingWorlds },
+                failed = { car, failure -> plugin.logger.log(Level.SEVERE,
+                    "Failed to render car ${car.id} at revision ${pending.frame.revision}", failure) })
         }.whenComplete { _, failure ->
             try {
                 if (failure != null) plugin.logger.log(
-                    Level.SEVERE, "Failed to dispatch train render frame ${pending.streamId}/${pending.revision}", failure
+                    Level.SEVERE, "Failed to dispatch train render frame ${pending.streamId}/${pending.frame.revision}", failure
                 )
             } finally {
                 complete()
@@ -914,19 +907,6 @@ class WorldManager internal constructor(
         const val PERIODIC_SNAPSHOT_TICKS = 1_200L
     }
 
-    private data class PendingTrainFrame(
-        val world: BukkitWorld,
-        val streamId: UUID,
-        val revision: Long,
-        val cars: List<CarRenderFrame>
-    )
-
-    private data class CarRenderFrame(
-        val car: CoreCar,
-        val frame: CarFrameSnapshot,
-        val partRenderSnapshot: TrainPartRenderSnapshot?
-    )
-
     private data class PendingPlatformCommit(
         val synchronizable: Synchronizable,
         val location: Location,
@@ -1028,7 +1008,7 @@ internal fun consumeTrainRenderFrames(
     }
 }
 
-/** Owns the one-way server-ready barrier shared by initial worlds and later world loads. */
+/** Owns the first-global-tick barrier shared by initial worlds and later world loads. */
 internal class ServerPhysicsStartup(
     private val scheduleTicks: (() -> Unit) -> ScheduledTask,
     private val startWorlds: () -> Unit,
@@ -1036,29 +1016,17 @@ internal class ServerPhysicsStartup(
 ) {
     private val lock = Any()
     private var prepared = false
-    private var ready = false
     private var stopped = false
     private var task: ScheduledTask? = null
     @Volatile
     var isRunning = false
         private set
 
-    fun prepare(serverAlreadyStarted: Boolean) = synchronized(lock) {
+    fun prepare() = synchronized(lock) {
         check(!prepared && !stopped) { "WorldManager is already started or stopped" }
         prepared = true
-        ready = ready || serverAlreadyStarted
-        armTicksWhenReady()
-    }
-
-    fun serverLoaded() = synchronized(lock) {
-        ready = true
-        armTicksWhenReady()
-    }
-
-    private fun armTicksWhenReady() {
-        if (!prepared || !ready || stopped || task != null) return
-        // First real global tick runs after the complete ServerLoadEvent callback chain.
-        // Starting inside the event would let fallback timers race later plugin callbacks.
+        // Paper and Folia drive the global scheduler after startup callbacks complete.
+        // Scheduling also works on hot enable, without another startup event or a native ready flag.
         task = scheduleTicks {
             if (!isRunning) LiveWorldManagement.run {
                 synchronized(lock) {
@@ -1117,4 +1085,49 @@ internal fun <T> dispatchTrainFrameChunks(
         completion
     }
     return CompletableFuture.allOf(*completions.toTypedArray())
+}
+
+/** Normal carriage rendering carries a once-captured set of player-relative positions. */
+internal data class PendingTrainFrame(
+    val world: BukkitWorld,
+    val streamId: UUID,
+    val frame: TrainFrameSnapshot,
+    val cars: List<CarRenderFrame>,
+    val passengers: List<PassengerMovementManager.Presentation> = emptyList()
+)
+
+internal data class CarRenderFrame(
+    val car: CoreCar,
+    val frame: CarFrameSnapshot,
+    val partRenderSnapshot: TrainPartRenderSnapshot?
+)
+
+/** Uses the accepted car pose and completes the carrier batch only after the outer bundle enqueue. */
+internal fun dispatchTrainPresentation(
+    pending: PendingTrainFrame,
+    cars: List<CarRenderFrame>,
+    bundle: (() -> Unit) -> Unit,
+    apply: (CarRenderFrame) -> TrainFrameSnapshot?,
+    present: (PassengerMovementManager.Presentation, TrainFrameSnapshot, CompletableFuture<Void>) -> Unit,
+    isCurrent: () -> Boolean,
+    failed: (CoreCar, Exception) -> Unit
+) {
+    val flushed = CompletableFuture<Void>()
+    try {
+        bundle {
+            cars.forEach { item ->
+                if (!isCurrent() || !item.car.isOwnedByPublicationStream(pending.streamId)) return@forEach
+                try {
+                    val accepted = apply(item) ?: return@forEach
+                    pending.passengers.filter { it.state.registration.car === item.car }.forEach {
+                        present(it, accepted, flushed)
+                    }
+                } catch (failure: Exception) { failed(item.car, failure) }
+            }
+        }
+        flushed.complete(null)
+    } catch (failure: Throwable) {
+        flushed.completeExceptionally(failure)
+        throw failure
+    }
 }

@@ -22,6 +22,7 @@
 | [屏幕部件定义](./screen-parts.md) | namespaced 扩展部件、缺失插件保留子树、注册生命周期 |
 | [Wand 配置界面](./wand-config.md) | 配置项、注册、会话、动态显示和提交错误 |
 | [交互、渲染与持久化](./interaction-render-persistence.md) | Cloud/Wand/Dialog、backend/model、add-on API、snapshot/sidecar |
+| [列车 platform 乘客移动](./passenger-movement.md) | 乘客脚底接触、视角相对行走、同 carrier 平台交接与 owner 清理 |
 | [一次性离线开发服迁移](./offline-development-migration.md) | 整目录外部归档、旧split转换、受限曲线修复和真实restore；不进入JAR |
 | [独立道岔操作工具](./turnout-wand.md) | 来向/出口选择、安全手动切换、真实连接反馈 |
 | [铁路编辑标记视觉规范](./editor-markers.md) | 点、方向、区间和警告的共用含义；CURRENT临时文字公开API、玩家隔离及关闭完成；不统一业务模型 |
@@ -41,7 +42,13 @@
 
 ## 质量检查
 
+- [ ] 测试优先验证公开行为和实际结果；避免仅检查私有锁、JVM 线程状态，或让等待探针执行额外业务操作。
 - [ ] 运行 `./gradlew :BukkitPlugin:test`。
+- [ ] 隔离模拟等长直轨夹具显式使用 `PrimeCurveGenerator.buildStraight(..., step = 1.0)`，保留长度、分段和业务断言。
+      默认采样为 1 毫米；多轨道及 capture/restore 复制曲线时会使测试 JVM OOM。需要细采样的几何测试单独保留，
+      这类夹具降负载须在 512 MiB 测试堆下验证整个模块，不能只检查首个失败方法。
+- [ ] `PlatformDispatchLifecycleTest` 等用 latch 阻塞并发参与者的测试，显式使用测试自有的平台线程执行器，
+      并在失败时释放 latch、关闭执行器且等待退出；JDK 25 的 2 核公共线程池可能只有一个 worker，不能依赖它启动第二个参与者。
 - [ ] 打包/lifecycle/resource 变更运行 `./gradlew :BukkitPlugin:shadowJar`，检查嵌入 WebUI 与 relocation/service merge。
 - [ ] Basic/Core contract 变更连同 `:Core:test :Basic:test`；WebUI bridge 变更连同 `:WebUI:test` 和 frontend tests。
 - [ ] thread 改动覆盖 owner guard、latest-only/coalescing、retired entity、world unload、plugin disable 和 failure cleanup。

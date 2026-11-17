@@ -8,10 +8,13 @@
 - `onEnable`：绑定独立 PacketEvents、enable 自有 EntityLib/runtime、创建 render backend，安装 ThreadGuard bridge，注册 world/service/listener/control、模型与 Wand/Cloud，最后启动 WebUI sidecar 与逐世界运行器。
 - 自身 PluginDisableEvent 在 enabled=false 前准备关闭；onDisable 幂等兜底。失效服务/入口，停止 dispatcher/physics，按当前逐世界 owner 恢复控制会话并保存，等待 owner cleanup 后释放自有 packet runtime、registry 与日志。独立 PacketEvents 继续运行；不恢复已经删除的领域 Koin owner。
 
-服务器首次启动时，world restore 与 physics start 分离：`ServerLoadEvent.STARTUP` 只解除服务器就绪门禁，
-全部启动回调返回后的第一个正常 global tick 才启动各 World 的 physics coordinator 与 tick bridge。
-在此之前不得启动 fallback timer 或运行 physics/generic tick。已运行服务器中的插件重新启用使用 native server 的真实 ready 状态，
-不猜测 tick 数或固定延时；服务器就绪后新加载的 World 完整注册后再启动。stop 永久关闭本代门禁，迟到事件不能复活 runtime。
+world restore 与 physics start 分离：`onEnable` 完成 composition 后，通过现有 dispatcher 注册 global tick 任务，
+第一次实际回调才启动各 World 的 physics coordinator 与 tick bridge；之后的回调只推进 tick，不重复启动。
+Paper/Folia 在启动回调完成后驱动 global scheduler，因此冷启动和热重载共用这一条路径；不等待热重载不会重发的
+`ServerLoadEvent.STARTUP`，也不读取 `MinecraftServer.isReady()`。已核对 Folia 26.1.2 build 8（62dc0f2）的区域线程补丁
+在原版主循环之前转交 RegionizedServer 并永久休眠，原循环中的 isReady 赋值不执行，该字段不能作为启动依据。
+第一次 global callback 之前不得启动 fallback timer 或运行 physics/generic tick；不猜测 tick 数或固定延时。
+启动后新加载的 World 完整注册后再启动。stop 永久关闭本代门禁，取消任务；迟到回调不能复活 runtime。
 
 `BukkitRailTargetService(plugin)` 构造时立即捕获本代 `plugin.worldManager`，因此 `enablePlugin` 必须先完成 `WorldManager(...)` 赋值，再构造 rail target service，最后向 ServicesManager 发布。不得依靠 lambda 形状推断依赖仍是延迟读取，也不得改回点击时解析下一代全局实例。更晚初始化的 TurnoutWand 可消费已发布服务。
 
@@ -290,7 +293,7 @@ WorldUnloadEvent 的破坏性清理由 MONITOR 且 ignoreCancelled=true 的监�
 
 ### 第三批：时刻表编译与rail visual退休（CURRENT）
 
-时刻表JS与宿主共享JVM，每次单独Graal Context；生产单次预算60秒，同时最多两个执行。sandbox是执行生命周期owner，所有HTTP同步和命令异步入口共用该限制；超时/close调用Context.close(true)实际取消guest，不能只完成等待future。关闭先拒绝新入口，逐项取消已登记执行；finally释放许可，取消的deadline从scheduler队列移除。512KiB源码和8MiB生成结果限制保留，stdout/stderr合计1MiB且只计数丢弃，不积累打印内存；超限即使guest捕获写异常也不能成功。没有独立进程/heap隔离，不宣称限制guest总内存。回归用短内部期限运行真实Graal顶层/main循环，验证取消、输出预算、名额恢复与关闭异步命令。
+时刻表JS与宿主共享JVM，每次单独Graal Context；生产单次预算60秒，同时最多两个执行。sandbox是执行生命周期owner，所有HTTP同步和命令异步入口共用该限制；超时/close调用Context.close(true)实际取消guest，不能只完成等待future。关闭先拒绝新入口，逐项取消已登记执行；finally释放许可，取消的deadline从scheduler队列移除。512KiB源码和8MiB生成结果限制保留，stdout/stderr合计1MiB且只计数丢弃，不积累打印内存；超限即使guest捕获写异常也不能成功。没有独立进程/heap隔离，不宣称限制guest总内存。回归用短内部期限运行真实Graal顶层/main循环，验证取消、输出预算、名额恢复与关闭后拒绝编译。
 
 RailVisualBootstrap索引键为(exact CoreWorld.runtimeId, rail UUID)，不能只按rail UUID定位；复制世界或同持久化world UUID重载仍各有runtime。unregisterRail要求world，RailWorldFactory返回前的构造失败由其资源栈调用retireWorld；WorldManager后续安装失败和卸载均调用retireWorld，按准确条目退休显示owner。清理返回聚合CompletionStage，已有未完成删除仍参与结果；不在world owner等待entity区域操作，失败需观察/报告。移除全局索引仅证明引用退休，不等于后端实体已经删除，Paper/Folia删除需另验。物理轨道及磁盘UUID不改变。
 
@@ -347,7 +350,7 @@ JavaRailways 依赖独立安装的 `packetevents`，EntityLib 仍重定位在主
 
 ### 3. 契约
 
-`paper-plugin.yml` 声明必需的 `dependencies.server.packetevents`，加载顺序为 BEFORE 并开放 classpath；编译基线为 2.12.1。启用时检查外部 API 已初始化、未终止，且版本不低于 2.12.1。禁止对共享 API 调用 `setAPI/load/init/terminate/uninject/clearBuildCache/unregisterAllListeners`。关闭只清理本插件的虚拟实体、motion listener 和状态；不得改变其他 consumer 的 listener、在线玩家协议状态或网络 handler。EntityLib 不启用 ViewerEngine、tickTickables、BStats 或更新检查。
+`paper-plugin.yml` 声明必需的 `dependencies.server.packetevents`，加载顺序为 BEFORE 并开放 classpath；编译基线为 2.13.0。内嵌 EntityLib 为 3.3.7-SNAPSHOT，其 Paper 26.2 ID 分配路径使用 `nextEntityId(World)`，并依赖 PacketEvents 的 `V_26_2` 枚举；不得只更新 EntityLib 而保留缺少该枚举的 2.12.1 基线。启用时检查外部 API 已初始化、未终止，且版本不低于 2.13.0。禁止对共享 API 调用 `setAPI/load/init/terminate/uninject/clearBuildCache/unregisterAllListeners`。关闭只清理本插件的虚拟实体、motion listener 和状态；不得改变其他 consumer 的 listener、在线玩家协议状态或网络 handler。EntityLib 不启用 ViewerEngine、tickTickables、BStats 或更新检查。
 
 ### 4. 校验与错误
 
@@ -483,7 +486,7 @@ WorldUnloadEvent 的破坏性清理由 MONITOR 且 ignoreCancelled=true 的监�
 
 ### 第三批：时刻表编译与rail visual退休（CURRENT）
 
-时刻表JS与宿主共享JVM，每次单独Graal Context；生产单次预算60秒，同时最多两个执行。sandbox是执行生命周期owner，所有HTTP同步和命令异步入口共用该限制；超时/close调用Context.close(true)实际取消guest，不能只完成等待future。关闭先拒绝新入口，逐项取消已登记执行；finally释放许可，取消的deadline从scheduler队列移除。512KiB源码和8MiB生成结果限制保留，stdout/stderr合计1MiB且只计数丢弃，不积累打印内存；超限即使guest捕获写异常也不能成功。没有独立进程/heap隔离，不宣称限制guest总内存。回归用短内部期限运行真实Graal顶层/main循环，验证取消、输出预算、名额恢复与关闭异步命令。
+时刻表JS与宿主共享JVM，每次单独Graal Context；生产单次预算60秒，同时最多两个执行。sandbox是执行生命周期owner，所有HTTP同步和命令异步入口共用该限制；超时/close调用Context.close(true)实际取消guest，不能只完成等待future。关闭先拒绝新入口，逐项取消已登记执行；finally释放许可，取消的deadline从scheduler队列移除。512KiB源码和8MiB生成结果限制保留，stdout/stderr合计1MiB且只计数丢弃，不积累打印内存；超限即使guest捕获写异常也不能成功。没有独立进程/heap隔离，不宣称限制guest总内存。回归用短内部期限运行真实Graal顶层/main循环，验证取消、输出预算、名额恢复与关闭后拒绝编译。
 
 RailVisualBootstrap索引键为(exact CoreWorld.runtimeId, rail UUID)，不能只按rail UUID定位；复制世界或同持久化world UUID重载仍各有runtime。unregisterRail要求world，RailWorldFactory返回前的构造失败由其资源栈调用retireWorld；WorldManager后续安装失败和卸载均调用retireWorld，按准确条目退休显示owner。清理返回聚合CompletionStage，已有未完成删除仍参与结果；不在world owner等待entity区域操作，失败需观察/报告。移除全局索引仅证明引用退休，不等于后端实体已经删除，Paper/Folia删除需另验。物理轨道及磁盘UUID不改变。
 

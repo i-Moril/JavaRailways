@@ -9,7 +9,7 @@ factory facade或转发访问器。
 
 SimpleATO同时拥有`AbstractATO`、mission、constraint与world Stall coordinator；详细机制见
 [ATO policy runtime](./ato-policy-runtime.md)。SimpleATO拥有`AtoSafetyProfile`；Basic只提供actuator、坡度制动包络、
-不可变拓扑、route/perception值对象与world safety interlock，不拥有或转发ATO可写状态。
+不可变拓扑、物理前视查询、route/perception值对象与world safety interlock，不拥有或转发ATO可写状态。
 
 ## 正常流程与内部机制
 
@@ -31,6 +31,34 @@ SimpleATO同时拥有`AbstractATO`、mission、constraint与world Stall coordina
 Mission、constraint和station-call的mutable集合都只存在于该controller实例，不在
 `SimpleATOWorldData`或Basic创建第二份镜像。每列车每tick的route/perception扫描仍为线性；controller只从world-local
 inspection runtime读取编译好的声明及最大提前时间；controller按最高速度转换为保守距离并并入原有horizon。
+
+物理前视经Basic `SelectedTrackAhead`两阶段入口取得：先沿当前选中续接追踪一次路径，
+SimpleATO再按有序rail ID/facing计算原route key并更新revision、构造`RouteSnapshot`，然后观察该路径上的对象。
+路线端点弧长变化本身不改变route revision；对象getter和异常仍在路线revision/快照构造之后发生。
+SimpleATO继续拥有previous/current observation身份比较、ENTER/UPDATE/PASS/EXIT差分、稳定距离排序、
+独立perception epoch和最终`PerceptionSnapshot`，不把这些可写历史转交给Basic。
+
+扫描返回固定区间及位置值，但保留Core API live `RailView`与原`RailObject`实例，
+以便在原阶段读取signal限速、REMOVED状态和`TrainEndRailObject.trainOrNull/isHead`。
+联结目标仍由SimpleATO按现有proof/reversed映射识别；反向前车的相对速度仍采用原零速假设。
+对象回调/inspection之后，路线物理末端仍查询最后view的当前续接；移动前仍逐对检查
+`current.railView.nextActiveRail === next.railView`，选择变化按原消息失败，不能用扫描时捕获的布尔值代替。
+
+线路速度通过Basic公开`nativeRailSpeedLimit`和`OperationalSpeedLimitTransition`消费，不直接识别具体signal或metadata存储。
+当前限速仍在scan及restriction更新后调用`nativeHeadSpeedLimitContext`读取一次live车头rail/facing，
+只在首次或rail/facing变化时同步metadata；不改成先前的perception frame。PASS按既有稳定距离顺序读取原对象的
+方向与nullable转换值，null解除当前转换上限；可见前方限制也按该观察位置的facing执行同一纯方向判断，
+以覆盖generic RailObjectStore中的转换能力对象，之后才读取限速值并使用同一ref及既有约束key。不影响其感知事件。
+人工保护每段继续先取metadata、再处理方向适用的ACTIVE静态转换、最后处理动态车端；第一段当前转换的
+null release不得回退到更早限制。接口仅收口读取，不新增查询阶段或另建感知/控制状态。
+Basic查询的源顺序、容差和重复实例规则归[物理前视契约](../basic/ato-missions-and-perception.md)。
+人工未绑定路线通过Basic `traceBoundedSelectedTrackAhead`取得物理片段，调用方仍选择256段及原horizon，
+保留原手动端点算术；逐段用`staticTrackObjects`读取静态信号并完成限速处理后，才迭代`trackTrainEnds`。
+前者是方向过滤的只读列表，后者是原动态车端集合的只读live视图；不提前观察后续片段，不加入Basic registry对象。
+自身端点按精确Train实例排除、区间双侧包含且无stop tolerance、其余端点按静止零速障碍处理；
+目标key/顺序、当前signal转换、最末已观察零速边界与reference/ATP双目标仍由SimpleATO按原策略构造。
+现有OperationalSpeedLimitSignal和限速metadata作为稳定领域类型继续复用，不为移除import增加包装接口。
+自动与人工的对象来源、去重、自身判断和相对速度语义保持各自既有规则。
 
 结构输出仍由formation hold停车时，Core只调用`AbstractATO.prepareWhileFormationHeld`，不调用正常tick。
 该边界先清零controller speed和上一编组的lastTravelDistance，再消费命令并执行同一个planner/perception/inspection流程，
@@ -62,6 +90,29 @@ signed边界，越界不得clamp为0。普通策略使用扣除明确运营margi
 巡航策略默认0.2s重算，停车末段/目标变化/保持指令不安全时提前；ATP与实际积分每tick执行。不得在在线
 ATO/ATP路径调用未来多tick的真实动力学预演。参考策略见[参考控制](reference-control.md)。
 
+### 调度器运营停车保持
+
+`SimpleATO.setOperatingHold(key: String): Long`用于到达任务停车点、目的地停站、站点程序、独立门操作、
+停站等待和普通首次发车时间等待。调用沿既有revision命令队列提交，在physics边界生效；key要求非空白。
+同一external key的运营保持与`setSpeedLimit`相互替换，后接受的命令生效；既有`removeSpeedLimit(key)`
+清除该key的external约束和`stopAt`目标，也清除运营保持。移交、discard与下一mission沿既有key清理路径执行，
+不能另存一份未随原key清理的保持状态。
+
+运营保持复用`StopConstraint(remainingDistanceMeters=0.0, stoppingMarginMeters=0.0, operatingTarget=true)`。
+它只进入普通控制参考目标；既有停车策略排除牵引，选择通过真实ATP候选检查的最强常用制动并维持压力。
+保持指令不为ATP新增车头当前位置的物理停车边界。真实MA、线路/信号限速和信号限制失效后的保护继续参与ATP，
+保留原始距离与符号；例如车站运营点之后0.3m的实际授权不因停车保持缩为0m。
+
+主动停止服务、任意扩展动作、候选资源等待以及编组/联结等待仍使用原有限速保持路径。
+`CurrentSpeedLimitConstraint(0.0)`和`DepartureHoldConstraint`仍是硬保护，不能按数值为零或owner类型统一排除。
+本修复不修改ATP比较容差、坡度计算、停车曲线或到站/开门确认时序。
+
+外部约束仍由controller唯一拥有；每轮合成成本为O(E)，E为当前external约束数，不增加路线扫描或未来物理预演。
+保持状态沿现有runtime命令生命周期存在，不新增持久化字段或恢复兼容路径。
+`SimpleATOTest`和`TimetableDispatcherTest`验证指令转换、同key替换/删除及停站到下一mission的清理。
+`OperatingHoldProtectionTest`组合真实逐车动力学，验证零气压静止列车在近零负坡度上建立常用制动、
+真实下坡已有制动的持续保持、解除后发车，以及运营保持期间真实授权越界和显式零速/失效保持仍触发ATP。
+
 普通mission和车站终点仍是零速目标；只有通过当前接触证明、mission/MA revision及精确边界校验的重联终点，
 才以准入grant携带的接近速度为目标。接近速度与grant上限必须一致；Core仍夹紧实际接触位移。
 独立停车、红灯、跟车和授权约束不因存在接触动作而删除或放宽。
@@ -88,7 +139,7 @@ observation stamp。下一次physics tick中controller从route绑定携带的wor
 不能用车头所在轨道、转向架落点或旧 ATO 状态代替整车覆盖。SimpleATO 负责把限制接入普通参考控制和 ATP；
 Basic 仍负责 `CURVE/SUBGRADE` 元数据与独立的脱轨监测，见[速度与脱轨安全](../basic/speed-and-derail-safety.md)。
 
-`nativeBodySpeedLimits(train: Train, frame: TrainFrameSnapshot): Map<UUID, Double>` 是本模块内部共享读取函数，
+`basic.api.ato.nativeBodySpeedLimits(train: Train, frame: TrainFrameSnapshot): Map<UUID, Double>` 是 Basic 拥有的公开查询函数，
 返回轨道 ID 到 m/s 上限的本次计算结果，不保留状态。控制周期从已捕获帧枚举车身轨道并按 ID 去重，读取每轨已有
 `speedLimits.effectiveLimitMetersPerSecond()`，将有限限制加入距离零的当前限速目标。
 自动路径与手动路径共用这一小段读取逻辑，各自接入原有控制帧合成，普通参考与硬保护同时收到限制。
@@ -99,6 +150,7 @@ Basic 仍负责 `CURVE/SUBGRADE` 元数据与独立的脱轨监测，见[速度�
 也不改变下文按车头通过终点释放的信号区间限速。无原生限制的轨道不增加目标；缺失物理帧、
 空车体或已不存在的占用轨道是控制输入错误，沿既有异常路径停止，不能从 live bogie 拼回另一份位置。
 
+查询返回本次新建的脱离元数据存储的 map；SimpleATO 不保留第二份查询实现或兼容转发。
 该计算在原有 worker 决策内执行，时间 O(B)、临时空间 O(B+U)，B 为车身遍历片段数，U 为不同轨道数。
 元数据仍是既有静态值；不新建缓存、信号来源、版本或生命周期，物理帧只读且不逐字段重采样。
 无需持久化迁移。只读车头会过早解除限制，依赖独立脱轨监测事后处理也不能补足普通驾驶/ATP的输入。
@@ -136,7 +188,8 @@ Basic 仍负责 `CURVE/SUBGRADE` 元数据与独立的脱轨监测，见[速度�
 新参数表与安全profile均通过Core prepared state update安装。派生失败不改变当前profile、actuator历史或手柄，
 不在成功事件中事后补算。无真实动力学的测试actuator无需实现该capability。
 
-对方参数来源能力由非API具体`SimpleATO`代理给actuator，不给公开`AbstractATO`新增返回Basic内部profile的签名。
+对方参数来源能力由具体`SimpleATO`通过`basic.api.ato.DynamicsProfileSource`代理给actuator；
+来源返回Basic API参数契约与设备值，公开签名不再依赖Basic内部参数类型。
 解编保留侧保持原controller；分离侧不会自动复制mission或controller。联结安装仍须完整碰撞事务验收，
 不以这里的参数准备测试代替接触位置及资源/运营元数据的验证。
 
@@ -186,9 +239,13 @@ git diff --check
 
 ## 配置重载的准备与安装
 
-`AbstractATO.prepareConfigurationChange(trainProfile, carProfiles)`只支持真实`HandleTrainActuator`，
-其他自定义actuator明确拒绝。先准备新profile、实例绑定和手柄表，再按新profile重算
-service deceleration与reaction time，保留其他safety覆盖值。全部成功才返回Core prepared tokens；
+`AbstractATO.prepareConfigurationChange(trainProfile, carProfiles)`只依赖可选的
+`basic.api.ato.ConfigurationDynamicsActuator`，当前真实实现为`HandleTrainActuator`；无此能力仍按原错误拒绝。
+Basic先准备新profile、实例绑定和手柄表，再按新profile重算service deceleration与reaction time，
+通过`PreparedConfigurationDynamicsChange`返回待安装更新与这两个值。结果不新增数值校验，
+ATO仍在原`AtoSafetyProfile.copy`位置验证，仅替换两项并保留其他safety覆盖值。
+编组路径的`PreparedDynamicsChange`保留原Basic结果校验，两者不为统一形状而改变失败位置。
+全部成功才返回Core prepared tokens，依次为原执行器更新和ATO安全profile更新；
 失败保持旧引用，不清mission、route、命令队列、距离历史、手柄或actuator积分状态。
 平台按车型完成所有实例准备后，在排除worker的边界通过Core安装整批tokens。
 

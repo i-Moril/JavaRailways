@@ -14,6 +14,7 @@ import work.art1st.javarailways.core.api.physics.rail.topology.RailEndpointRef
 import work.art1st.javarailways.simplesignals.testing.fixedBlockPolicy
 
 import org.bukkit.plugin.Plugin
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -26,7 +27,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import work.art1st.javarailways.basic.route.OperationalRouteLocation
+import work.art1st.javarailways.basic.api.route.planning.OperationalRouteLocation
 import work.art1st.javarailways.core.api.physics.infrastructure.InfrastructureOwner
 import work.art1st.javarailways.core.api.physics.infrastructure.InfrastructureDependencies
 import work.art1st.javarailways.core.api.physics.infrastructure.InfrastructureDependencyRequest
@@ -75,9 +76,9 @@ import work.art1st.javarailways.core.api.physics.infrastructure.TopologyEditDeci
 import work.art1st.javarailways.core.api.physics.infrastructure.TopologyEditOverlap
 import work.art1st.javarailways.core.api.physics.infrastructure.TopologyEditRequest
 import work.art1st.javarailways.core.api.physics.infrastructure.TopologyEditStatus
-import work.art1st.javarailways.basic.route.TopologyRoutePlanner
-import work.art1st.javarailways.basic.route.TopologyRoutePlanningInput
-import work.art1st.javarailways.basic.route.TopologyRoutePlanningResult
+import work.art1st.javarailways.basic.api.route.planning.TopologyRoutePlanner
+import work.art1st.javarailways.basic.api.route.planning.TopologyRoutePlanningInput
+import work.art1st.javarailways.basic.api.route.planning.TopologyRoutePlanningResult
 import work.art1st.javarailways.bukkit.api.infrastructure.InfrastructureResourceService
 import work.art1st.javarailways.bukkit.api.infrastructure.InfrastructureEditPermit
 import work.art1st.javarailways.bukkit.api.infrastructure.InfrastructureEditPermitResult
@@ -155,11 +156,20 @@ import io.papermc.paper.threadedregions.scheduler.ScheduledTask
 import java.util.function.Consumer
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class SimpleSignalsWorldRuntimeManagerTest {
     @TempDir
     lateinit var directory: Path
+
+    private val concurrentExecutor = Executors.newCachedThreadPool()
+
+    @AfterEach
+    fun closeConcurrentExecutor() {
+        concurrentExecutor.shutdownNow()
+        assertTrue(concurrentExecutor.awaitTermination(5, TimeUnit.SECONDS), "test concurrent tasks must terminate")
+    }
 
     @Test fun `unbound ground devices delete through the atomic transaction without a fabricated rail permit`() {
         for (kind in listOf("fixed", "route", "entry", "indicator", "attached")) {
@@ -1628,12 +1638,13 @@ class SimpleSignalsWorldRuntimeManagerTest {
             signalSources(), railTargets = rails, modelPresentation = models)
         manager.install(fixture.worldId)
         val current = manager.authoringRuntime(fixture.worldId)!!.currentDefinitions()
-        val edits = listOf(1.0, 2.0).map { at -> CompletableFuture.supplyAsync {
+        val edits = listOf(1.0, 2.0).map { at -> CompletableFuture.supplyAsync({
             manager.applyDefinitionPatch(fixture.worldId, 0, definitionDraftPatch(current,
                 deviceModelDefinitions(fixture, "fixed", railModel(fixture.entry, at))))
-        } }
-        assertTrue(entered.await(5, TimeUnit.SECONDS))
-        release.countDown()
+        }, concurrentExecutor) }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+        } finally { release.countDown() }
         assertEquals(setOf(SimpleSignalsDefinitionAuthoringStatus.APPLIED, SimpleSignalsDefinitionAuthoringStatus.REVISION_REJECTED),
             edits.map { it.get(5, TimeUnit.SECONDS).status }.toSet())
         assertEquals(1, infrastructure.permitAcquisitionCount)
@@ -3561,10 +3572,10 @@ class SimpleSignalsWorldRuntimeManagerTest {
         val release = CountDownLatch(1)
         sources.beforeCommitAction = { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) }
         val patch = SimpleSignalsDefinitionPatch(upsertRegions = listOf(fixture.region))
-        val edit = CompletableFuture.supplyAsync { manager.applyDefinitionPatch(fixture.worldId, 0, patch, runtime) }
+        val edit = CompletableFuture.supplyAsync({ manager.applyDefinitionPatch(fixture.worldId, 0, patch, runtime) }, concurrentExecutor)
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
-            val lookup = CompletableFuture.supplyAsync { manager.authoringRuntime(fixture.worldId)!!.authoringPublication() }
+            val lookup = CompletableFuture.supplyAsync({ manager.authoringRuntime(fixture.worldId)!!.authoringPublication() }, concurrentExecutor)
             assertSame(before, lookup.get(1, TimeUnit.SECONDS))
             enabled = false
         } finally { release.countDown() }
@@ -6681,7 +6692,7 @@ class SimpleSignalsWorldRuntimeManagerTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource("false,false", "false,true", "true,true")
-    fun `formal rule execution is independent across real live and simulation worlds`(firstSimulation: Boolean, secondSimulation: Boolean) {
+    fun `formal rule state and teardown are independent across real live and simulation worlds`(firstSimulation: Boolean, secondSimulation: Boolean) {
         initializeDomainPlugins()
         val source = actualSignalWorld()
         val worlds = java.util.concurrent.ConcurrentHashMap<UUID, work.art1st.javarailways.core.physics.CoreWorld>()
@@ -6704,48 +6715,27 @@ class SimpleSignalsWorldRuntimeManagerTest {
             assertEquals(SimpleSignalsWorldInstallStatus.INSTALLED, manager.install(id).status)
             actualLive(other, manager, sources)
         }
-        val executor = java.util.concurrent.Executors.newCachedThreadPool()
-        val locked = java.util.concurrent.CountDownLatch(1)
-        val release = java.util.concurrent.CountDownLatch(1)
-        val logic = actualLogic(first.runtime)
-        val blocker = executor.submit {
-            synchronized(logic) { locked.countDown(); check(release.await(10, java.util.concurrent.TimeUnit.SECONDS)) }
-        }
         try {
-            assertTrue(locked.await(5, java.util.concurrent.TimeUnit.SECONDS))
-            val waiting = executor.submit { first.step() }
-            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
-            var enteredActualMonitor = false
-            while (System.nanoTime() < deadline && !enteredActualMonitor) {
-                enteredActualMonitor = java.lang.management.ManagementFactory.getThreadMXBean().dumpAllThreads(false, false).any {
-                    it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == System.identityHashCode(logic)
-                }
-                if (!enteredActualMonitor) Thread.yield()
-            }
-            assertTrue(enteredActualMonitor, "the real installed source must reach SignalLogicRuntime.evaluate's monitor")
+            first.step()
+            val firstFrame = first.world.latestWorldFrame()
+            val firstSignals = first.runtime.sectionSignalSnapshot()!!
             val headBefore = second.world.allTrains.single().publishedFrame.head.arcLengthInAbMeters
-            executor.submit { second.step() }.get(5, java.util.concurrent.TimeUnit.SECONDS)
-            assertFalse(waiting.isDone)
+            second.step()
+            assertEquals(firstFrame.physicsEpoch, first.world.latestWorldFrame().physicsEpoch)
+            assertEquals(firstSignals.stamp, first.runtime.sectionSignalSnapshot()!!.stamp)
+            assertEquals(firstSignals.states, first.runtime.sectionSignalSnapshot()!!.states)
             assertTrue(second.world.allTrains.single().publishedFrame.head.arcLengthInAbMeters > headBefore)
             assertEquals(listOf("proceed", "slow", "caution", "stop"), actualAspects(second.runtime))
             assertEquals(second.world.latestWorldFrame().physicsEpoch, second.runtime.sectionSignalSnapshot()!!.stamp.physicsEpoch)
             assertEquals(listOf(null, 65.0 / 3.6, 45.0 / 3.6, 0.0), actualLimits(second.runtime))
-            val sameStarted = CountDownLatch(1)
-            val sameWorld = executor.submit { sameStarted.countDown(); first.step() }
-            assertTrue(sameStarted.await(5, TimeUnit.SECONDS))
-            assertFalse(sameWorld.isDone, "the same world cannot bypass its outstanding physics epoch")
-            release.countDown()
-            blocker.get(5, java.util.concurrent.TimeUnit.SECONDS)
-            waiting.get(5, java.util.concurrent.TimeUnit.SECONDS)
-            sameWorld.get(5, java.util.concurrent.TimeUnit.SECONDS)
-            assertEquals(2L, first.world.latestWorldFrame().physicsEpoch)
+            val secondFrame = second.world.latestWorldFrame()
+            first.step()
+            assertEquals(secondFrame.physicsEpoch, second.world.latestWorldFrame().physicsEpoch)
             first.close()
-            executor.submit { second.step() }.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            second.step()
+            assertEquals(secondFrame.physicsEpoch + 1, second.world.latestWorldFrame().physicsEpoch)
             assertEquals(listOf("proceed", "slow", "caution", "stop"), actualAspects(second.runtime))
         } finally {
-            release.countDown()
-            executor.shutdownNow()
-            executor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)
             first.close()
             second.close()
             manager.clearLocal().toCompletableFuture().join()
@@ -6866,8 +6856,8 @@ class SimpleSignalsWorldRuntimeManagerTest {
             val baselineSignal = liveSignal.sectionSignalSnapshot()!!
             assertEquals(source.latestWorldFrame().physicsEpoch, baselineSignal.stamp.physicsEpoch)
             source.onOwnerForTest {
-                domain.basicData.wayPoints.add(work.art1st.javarailways.basic.WayPoint("live-origin", sourceRail.id, 1000.0))
-                domain.basicData.wayPoints.add(work.art1st.javarailways.basic.WayPoint("live-target", sourceRail.id, 1300.0))
+                domain.basicData.wayPoints.add(work.art1st.javarailways.basic.api.route.WayPoint("live-origin", sourceRail.id, 1000.0))
+                domain.basicData.wayPoints.add(work.art1st.javarailways.basic.api.route.WayPoint("live-target", sourceRail.id, 1300.0))
                 domain.data.timetables.add(Timetable("live-preservation", services = listOf(TimetableService("service",
                     TrainSelector.TrainId("actual"), listOf(TimetableStep.Check("live-origin"),
                         TimetableStep.At(1000, TimetableAction.GoTo("live-target")))))))
@@ -6973,14 +6963,14 @@ class SimpleSignalsWorldRuntimeManagerTest {
         sources.beforeCommitAction = {
             if (first.compareAndSet(true, false)) { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) }
         }
-        val edit = CompletableFuture.supplyAsync { manager.applyDefinitionPatch(fixture.worldId, 0,
-            SimpleSignalsDefinitionPatch(upsertRegions = listOf(fixture.region)), runtime) }
+        val edit = CompletableFuture.supplyAsync({ manager.applyDefinitionPatch(fixture.worldId, 0,
+            SimpleSignalsDefinitionPatch(upsertRegions = listOf(fixture.region)), runtime) }, concurrentExecutor)
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertEquals(SimpleSignalsWorldInstallStatus.INSTALLED,
-                CompletableFuture.supplyAsync { manager.install(otherId) }.get(2, TimeUnit.SECONDS).status)
+                CompletableFuture.supplyAsync({ manager.install(otherId) }, concurrentExecutor).get(2, TimeUnit.SECONDS).status)
             // This is the exact owner->capture side of the former AB/BA hazard: capture must not wait for A's management gate.
-            val captured = CompletableFuture.supplyAsync { manager.prepareSimulation(fixture.worldId) }.get(2, TimeUnit.SECONDS)
+            val captured = CompletableFuture.supplyAsync({ manager.prepareSimulation(fixture.worldId) }, concurrentExecutor).get(2, TimeUnit.SECONDS)
             assertEquals("simplesignals", captured.id)
             assertEquals(0L, runtime.currentDefinitions().definitionRevision)
             assertFalse(edit.isDone)
@@ -7124,8 +7114,8 @@ class SimpleSignalsWorldRuntimeManagerTest {
         val source = actualSignalWorld()
         val id = UUID.fromString(source.runtimeId)
         val rail = source.allRails.single()
-        source.basicWorldData.wayPoints.add(work.art1st.javarailways.basic.WayPoint("origin", rail.id, 480.0))
-        source.basicWorldData.wayPoints.add(work.art1st.javarailways.basic.WayPoint("target", rail.id, 1100.0))
+        source.basicWorldData.wayPoints.add(work.art1st.javarailways.basic.api.route.WayPoint("origin", rail.id, 480.0))
+        source.basicWorldData.wayPoints.add(work.art1st.javarailways.basic.api.route.WayPoint("target", rail.id, 1100.0))
         val region = ProtectionRegionDefinition("test:actual-region", 1, listOf(
             ProtectionBoundaryDefinition("test:actual-entry", RailPositionSnapshot(rail.id, ViewDirection.AB, 500.0)),
             ProtectionBoundaryDefinition("test:actual-exit", RailPositionSnapshot(rail.id, ViewDirection.BA, 800.0))))
@@ -7195,57 +7185,6 @@ class SimpleSignalsWorldRuntimeManagerTest {
     }
 
     @Test
-    fun `real definition preparation and waiting model attachment do not capture the manager directory`() {
-        val fixture = Fixture()
-        val manager = runtimeManager(plugin(), MutableTopologyService(fixture.currentTopology).service,
-            CapturingRoutePlanningService(), store(), CapturingSignalEpochSourceService())
-        manager.install(fixture.worldId)
-        val runtime = manager.authoringRuntime(fixture.worldId)!!
-        val candidate = SimpleSignalsWorldDefinitions(fixture.worldId, 1, listOf(fixture.region), emptyList())
-        val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        // Freeze an actual candidate read while prepareDefinitions owns its real publication monitor.
-        // The factory copies lists, so this test-local read-only wrapper is installed by reflection.
-        val regions = SimpleSignalsWorldDefinitions::class.java.getDeclaredField("regions").also { it.isAccessible = true }
-        val original = candidate.regions
-        val once = java.util.concurrent.atomic.AtomicBoolean()
-        regions.set(candidate, object : AbstractList<ProtectionRegionDefinition>() {
-            override val size = original.size
-            override fun get(index: Int): ProtectionRegionDefinition {
-                if (once.compareAndSet(false, true)) { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) }
-                return original[index]
-            }
-        })
-        val preparation = CompletableFuture.supplyAsync { runtime.prepareDefinitions(fixture.currentTopology, candidate) }
-        val models = SimpleSignalsWorldRuntimeManager::class.java.getDeclaredField("modelPackages").also { it.isAccessible = true }
-        models.set(manager, null)
-        val attach = SimpleSignalsWorldRuntimeManager::class.java.getDeclaredMethod("attachModels", SimpleSignalsWorldRuntime::class.java)
-            .also { it.isAccessible = true }
-        var attachment: CompletableFuture<Void>? = null
-        try {
-            assertTrue(entered.await(5, TimeUnit.SECONDS))
-            attachment = CompletableFuture.runAsync { attach.invoke(manager, runtime) }
-            val monitor = SimpleSignalsWorldRuntime::class.java.getDeclaredField("lock").also { it.isAccessible = true }.get(runtime)
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            var waiting = false
-            while (!waiting && System.nanoTime() < deadline) {
-                waiting = java.lang.management.ManagementFactory.getThreadMXBean().dumpAllThreads(false, false).any {
-                    it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == System.identityHashCode(monitor)
-                }
-                if (!waiting) Thread.yield()
-            }
-            assertTrue(waiting, "real attach must wait on the real candidate's publication lock")
-            assertEquals(SimpleSignalsWorldInstallStatus.INSTALLED,
-                CompletableFuture.supplyAsync { manager.install(UUID.randomUUID()) }.get(2, TimeUnit.SECONDS).status)
-            assertFalse(preparation.isDone)
-            assertFalse(attachment.isDone)
-        } finally { release.countDown() }
-        assertTrue(preparation.get(5, TimeUnit.SECONDS) is SimpleSignalsDefinitionPreparationResult.Prepared)
-        attachment!!.get(5, TimeUnit.SECONDS)
-        manager.clearLocal().toCompletableFuture().join()
-    }
-
-    @Test
     fun `subscription retirement failure still closes the owned engine and preserves another simulation`() {
         initializeDomainPlugins()
         val source = actualSignalWorld()
@@ -7285,7 +7224,7 @@ class SimpleSignalsWorldRuntimeManagerTest {
     }
 
     @Test
-    fun `late old removal cannot clear replacement world rule diagnostics`() {
+    fun `same UUID reinstall publishes current rule diagnostics and unload clears them`() {
         val fixture = Fixture()
         val sources = CapturingSignalEpochSourceService()
         val issues = work.art1st.javarailways.bukkit.api.diagnostics.WorldIssueService()
@@ -7293,43 +7232,24 @@ class SimpleSignalsWorldRuntimeManagerTest {
             CapturingRoutePlanningService(), store(), sources, worldIssues = issues)
         manager.install(fixture.worldId)
         val old = manager.authoringRuntime(fixture.worldId)!!
-        val held = CountDownLatch(1)
-        val replace = CountDownLatch(1)
-        val installed = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val replacement = CompletableFuture.runAsync {
-            synchronized(old.managementLock) {
-                held.countDown()
-                check(replace.await(5, TimeUnit.SECONDS))
-                val block = FixedBlockDefinition("test:diagnostic-block", 1,
-                    listOf(FixedBlockTraversal(fixture.entry, ViewDirection.AB, 1.0, 3.0)))
-                store().save(fixture.worldId, SimpleSignalsWorldDefinitions(fixture.worldId, 1, emptyList(), emptyList(), listOf(block),
-                    listOf(FixedBlockSignalDefinition("test:diagnostic-signal", 1, block.blockId, 0.0, "missing:rule"))))
-                assertEquals(SimpleSignalsWorldInstallStatus.INSTALLED, manager.install(fixture.worldId).status)
-                val epoch = SignalEpochRuntime(fixture.worldId.toString(), TrainRestrictionSnapshotStore(fixture.worldId.toString()))
-                epoch.replaceSources(sources.sources.getValue(fixture.worldId))
-                epoch.process(RailwayWorldFrameSnapshot.create(1, fixture.currentTopology.revision, emptyList(),
-                    ActiveRailContinuationsSnapshot.empty(fixture.currentTopology.revision)))
-                installed.countDown()
-                check(release.await(5, TimeUnit.SECONDS))
-            }
-        }
-        var removal: CompletableFuture<Void>? = null
+        manager.remove(fixture.worldId)
+        val block = FixedBlockDefinition("test:diagnostic-block", 1,
+            listOf(FixedBlockTraversal(fixture.entry, ViewDirection.AB, 1.0, 3.0)))
+        store().save(fixture.worldId, SimpleSignalsWorldDefinitions(fixture.worldId, 1, emptyList(), emptyList(), listOf(block),
+            listOf(FixedBlockSignalDefinition("test:diagnostic-signal", 1, block.blockId, 0.0, "missing:rule"))))
         try {
-            assertTrue(held.await(5, TimeUnit.SECONDS))
-            removal = CompletableFuture.runAsync { manager.remove(fixture.worldId) }
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            while (!old.closed && System.nanoTime() < deadline) Thread.yield()
-            assertTrue(old.closed)
-            replace.countDown()
-            assertTrue(installed.await(5, TimeUnit.SECONDS))
+            assertEquals(SimpleSignalsWorldInstallStatus.INSTALLED, manager.install(fixture.worldId).status)
+            assertNotSame(old, manager.authoringRuntime(fixture.worldId))
+            val epoch = SignalEpochRuntime(fixture.worldId.toString(), TrainRestrictionSnapshotStore(fixture.worldId.toString()))
+            epoch.replaceSources(sources.sources.getValue(fixture.worldId))
+            epoch.process(RailwayWorldFrameSnapshot.create(1, fixture.currentTopology.revision, emptyList(),
+                ActiveRailContinuationsSnapshot.empty(fixture.currentTopology.revision)))
             assertTrue(issues.snapshot(fixture.worldId).any { it.objectId == "test:diagnostic-signal" && it.code == "rule-unavailable" })
-        } finally { replace.countDown(); release.countDown() }
-        replacement.get(5, TimeUnit.SECONDS)
-        removal!!.get(5, TimeUnit.SECONDS)
-        assertNotSame(old, manager.authoringRuntime(fixture.worldId))
-        assertTrue(issues.snapshot(fixture.worldId).any { it.objectId == "test:diagnostic-signal" && it.code == "rule-unavailable" })
-        manager.clearLocal().toCompletableFuture().join()
+            manager.remove(fixture.worldId)
+            assertTrue(issues.snapshot(fixture.worldId).isEmpty())
+        } finally {
+            manager.clearLocal().toCompletableFuture().join()
+        }
     }
 
     @Test
@@ -7720,10 +7640,10 @@ class SimpleSignalsWorldRuntimeManagerTest {
             check(release.await(5, TimeUnit.SECONDS))
         }
         val work = queue.removeFirst()
-        val worker = CompletableFuture.runAsync { work() }
+        val worker = CompletableFuture.runAsync({ work() }, concurrentExecutor)
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
-            CompletableFuture.runAsync { infrastructure.commitTopology(fixture.topology(43), setOf(fixture.entry)) }
+            CompletableFuture.runAsync({ infrastructure.commitTopology(fixture.topology(43), setOf(fixture.entry)) }, concurrentExecutor)
                 .get(1, TimeUnit.SECONDS)
             assertSame(before, runtime.authoringPublication())
         } finally { release.countDown() }

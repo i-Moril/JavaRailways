@@ -1329,3 +1329,159 @@ Diagnosed the post-deployment NoSuchMethodError as an old SimpleSignals JAR link
 ### Next Steps
 
 - 用户在实际光影客户端确认默认字体、9/6秒切换、回送规则和刷新无黑屏；未替代玩家操作或自动重置班次。
+
+
+## Session 41: Platform passenger movement implementation
+<!-- trellis-session: v=2 fp=e6556f4cf52fa858 -->
+
+**Date**: 2026-11-13
+**Task**: Platform passenger movement implementation
+**Package**: bukkit-plugin
+**Branch**: `feat/passenger-movement`
+
+### Summary
+
+Implemented view-relative fixed-speed passenger movement and stable carrier handoff. Passenger/Seat 32 tests pass; full suite has one unchanged S100 package baseline failure; runtime acceptance pending.
+
+### Main Changes
+
+- Platform contact, one captured train frame, stable carrier handoff, Shift/jump restrictions, synchronous boundary exit and lifecycle cleanup.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `82130c6d` | feat(bukkit): move passengers with train platforms |
+
+### Testing
+
+- [OK] Final full suite with temporary 2 GiB Test heap: 956 tests, 954 passed, 1 unchanged CarAnimationPlaybackTest:85 failure, 1 skipped. All 20 Passenger and 12 Seat tests passed.
+- [OK] Standalone shadowJar and git diff --check passed; artifact SHA256 8c666c4a1dc826ded68df53b147aff7a1621073ae0437fa8f38197a738af8d3d.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Real Paper/Folia client validation remains pending; no deployment/server startup performed. Keep task in_progress. Existing S100 ZIP/source reference mismatch is outside this task.
+
+
+## Session 42: 乘客移动 PlugManX 热部署
+<!-- trellis-session: v=2 fp=b19707756a2123ce -->
+
+**Date**: 2026-11-13
+**Task**: 乘客移动 PlugManX 热部署
+**Package**: bukkit-plugin
+**Branch**: `feat/passenger-movement`
+
+### Summary
+
+通过 /run/host-ssh-agent/agent.sock 部署乘客移动构建 82130c6d；保留 JVM PID 1081210 和其余 11 个插件 JAR。完整记录首次级联卸载引发的 SimpleSignals/ATO 故障及后续 PlugManX 依赖恢复。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `c9d4679b` | docs: record passenger movement PlugManX deployment |
+
+### Testing
+
+- [OK] JAR/恢复归档哈希、主插件和三个依赖 Enabled、jr help、ATO/Physics RUNNING、世界 0 问题、两个 health HTTP200 和地图 113 rails/31 markers；文档 JSON 解析及 diff check 通过。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真实客户端验证挂载高度、随车移动、视角 WASD、Shift/跳跃限制和连续平台交接；任务保持 in_progress，未归档。
+
+
+## Session 43: 乘客同步与边界停顿反馈修复
+<!-- trellis-session: v=2 fp=d855e0a84d69cf27 -->
+
+**Date**: 2026-11-13
+**Task**: 乘客同步与边界停顿反馈修复
+**Package**: bukkit-plugin
+**Branch**: `feat/passenger-movement`
+
+### Summary
+
+在 feat/passenger-movement 修复实际显示帧与乘客时钟错位、受控越界 DISMOUNT 确认停顿；同步处理 bundle 顺序、session/car 锁重入及 spawn-close 完成屏障。用户询问改动规模，已说明生产8文件+260/-88、测试2文件+307/-14，当前仅本地提交，未部署。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2bbea813` | fix(bukkit): synchronize walking passengers and boundary exit |
+
+### Testing
+
+- [OK] 54项聚焦回归通过；完整Bukkit测试968项：966通过、1项既有S100 ZIP/source失败、1跳过、0errors；编译/打包/diff检查通过。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 任务保留 pending_retest；当前修复未部署，实际Craft/NMS与客户端平滑度、边界连续性仍需实服复验。
+
+
+## Session 44: Passenger movement stationary carrier path
+<!-- trellis-session: v=2 fp=e67b0a9785497718 -->
+
+**Date**: 2026-11-13
+**Task**: Passenger movement stationary carrier path
+**Package**: bukkit-plugin
+**Branch**: `feat/passenger-movement`
+
+### Summary
+
+按用户确认方案完成乘客移动重构：玩家 owner 累计相对状态，行驶随车厢同批呈现，停车只更新变动 carrier；无额外列车缓存、停车整列任务或组合批次等待。源码6文件+233/-234，测试2文件+302/-401。聚焦42项通过；完整963项为961通过、1项既有S100失败、1跳过、0errors；shadowJar成功，独立检查无源码待修项。未部署、未推送；客户端平滑度和下车复验待完成，任务保持in_progress，不归档。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1d13ec5f` | fix(bukkit): simplify passenger movement presentation |
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 45: 曲线限速倍率与加载重算
+<!-- trellis-session: v=2 fp=69862a4f80d95348 -->
+
+**Date**: 2026-11-15
+**Task**: 曲线限速倍率与加载重算
+**Package**: javarailways
+**Branch**: `main`
+
+### Summary
+
+在 main 新增自动曲线速度倍率，加载与几何编辑时刷新派生速度，保留人工输入。
+
+### Main Changes
+
+- physics.yml track.curve-speed-limit-multiplier 默认1.0；世界恢复后刷新自动CURVE与脱轨阈值；拆分合并重算，隔离模拟继承一次。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9b35c816` | feat(rail): refresh automatic curve limits from physics configuration |
+
+### Testing
+
+- [OK] Core599、Basic499、Bukkit970项测试零失败；Bukkit1项既有跳过；Core/Basic Dokka与git diff --check通过。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 未推送或部署；SSH/HTTPS/connector认证限制导致远端最新性未核实。

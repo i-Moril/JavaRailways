@@ -46,6 +46,15 @@ import work.art1st.javarailways.core.api.physics.infrastructure.TopologyEditBloc
 import work.art1st.javarailways.core.api.physics.infrastructure.TopologyEditImpact;
 import work.art1st.javarailways.core.api.physics.infrastructure.TopologyEditRequest;
 import work.art1st.javarailways.core.api.physics.infrastructure.TopologyEditStatus;
+import work.art1st.javarailways.basic.api.ato.TrainDynamicsProfile;
+import work.art1st.javarailways.basic.api.ato.CarDynamicsProfile;
+import work.art1st.javarailways.basic.api.ato.VehicleDeviceEquipment;
+import work.art1st.javarailways.basic.api.ato.VehicleDeviceState;
+import work.art1st.javarailways.basic.api.ato.DynamicsProfileSource;
+import work.art1st.javarailways.basic.api.ato.ConsistDynamicsActuator;
+import work.art1st.javarailways.basic.api.ato.PreparedDynamicsChange;
+import work.art1st.javarailways.basic.api.ato.ConfigurationDynamicsActuator;
+import work.art1st.javarailways.basic.api.ato.PreparedConfigurationDynamicsChange;
 import work.art1st.javarailways.basic.api.ato.snapshot.RouteSegmentSnapshot;
 import work.art1st.javarailways.basic.api.ato.snapshot.RouteSnapshot;
 import work.art1st.javarailways.basic.api.route.ContributedRouteResource;
@@ -64,6 +73,13 @@ import work.art1st.javarailways.basic.api.route.PlannedRoute;
 import work.art1st.javarailways.basic.api.route.RailViewRef;
 import work.art1st.javarailways.basic.api.route.RouteSegment;
 import work.art1st.javarailways.basic.api.route.planning.RoutePlanningRestrictions;
+import work.art1st.javarailways.basic.api.route.planning.OperationalRouteBlocker;
+import work.art1st.javarailways.basic.api.route.planning.OperationalRouteLocation;
+import work.art1st.javarailways.basic.api.route.planning.TopologyRoutePlanner;
+import work.art1st.javarailways.basic.api.route.planning.TopologyRoutePlanningInput;
+import work.art1st.javarailways.basic.api.route.planning.TopologyRoutePlanningRejection;
+import work.art1st.javarailways.basic.api.route.planning.TopologyRoutePlanningResult;
+import work.art1st.javarailways.core.api.physics.rail.topology.TopologyState;
 import work.art1st.javarailways.basic.api.observation.RailwayAreaOccupancyEngine;
 import work.art1st.javarailways.basic.api.observation.RailwayObservation;
 import work.art1st.javarailways.basic.api.observation.RailwayOccupancyAreaDefinition;
@@ -500,6 +516,134 @@ public final class SignalApiConsumerPlugin extends JavaPlugin {
         );
         var plannedRoute = new PlannedRoute("example.signaladdon:route/main", 1L, lineLeg.getRoute());
         return new AtoMissionLeg(0, new AtoMissionPoint.Via(new WayPointRef("destination")), plannedRoute);
+    }
+
+    /** Compile-only visibility coverage for the first-party planning contract, not an add-on compatibility promise. */
+    private static TopologyRoutePlanningResult compileTopologyPlanningApi(
+        TopologyState topology, RoutePlanningRestrictions restrictions, UUID startRailId, UUID endRailId
+    ) {
+        var start = new OperationalRouteLocation(startRailId, 0.0);
+        var end = new OperationalRouteLocation(endRailId, 5.0);
+        var input = new TopologyRoutePlanningInput(
+            topology, restrictions, start, end, "example.signaladdon:planning/main", 1L,
+            ViewDirection.AB, null, false, List.of(new OperationalRouteBlocker(start, null)), 100_000
+        );
+        TopologyRoutePlanner.isValidLocation(topology, start);
+        TopologyRoutePlanner.invalidRestrictionsReason(topology, restrictions);
+        var result = TopologyRoutePlanner.plan(input);
+        if (result instanceof TopologyRoutePlanningResult.Planned planned) {
+            RouteSnapshot route = planned.getRoute();
+            TopologyRoutePlanner.invalidRouteReason(topology, route);
+        } else if (result instanceof TopologyRoutePlanningResult.Rejected rejected) {
+            TopologyRoutePlanningRejection reason = rejected.getReason();
+            String detail = rejected.getDetail();
+        }
+        return result;
+    }
+
+    /** Compile-only first-party dynamics contracts; this does not install the returned updates. */
+    private static List<work.art1st.javarailways.core.api.control.PreparedControllerStateUpdate> compileDynamicsPreparationApi(
+        TrainDynamicsProfile trainProfile, List<CarDynamicsProfile> carProfiles,
+        List<work.art1st.javarailways.core.api.physics.train.Car> cars, DynamicsProfileSource source,
+        ConsistDynamicsActuator consist, ConfigurationDynamicsActuator configuration
+    ) {
+        CarDynamicsProfile carProfile = source.dynamicsProfileFor(cars.getFirst());
+        VehicleDeviceState devices = source.dynamicsDeviceStateFor(cars.getFirst());
+        VehicleDeviceEquipment equipment = carProfiles.getFirst().getEquipment();
+        PreparedDynamicsChange structural = consist.prepareDynamicsChange(cars, source);
+        double structuralDeceleration = structural.getServiceDecelerationMetersPerSecondSquared();
+        double structuralReaction = structural.getReactionTimeSeconds();
+        List<work.art1st.javarailways.core.api.control.PreparedControllerStateUpdate> structuralUpdates = structural.getUpdates();
+        PreparedConfigurationDynamicsChange replacement = configuration.prepareConfigurationChange(trainProfile, carProfiles);
+        double configurationDeceleration = replacement.getServiceDecelerationMetersPerSecondSquared();
+        double configurationReaction = replacement.getReactionTimeSeconds();
+        return replacement.getUpdates();
+    }
+
+    /** Compile-only first-party track queries, with timing/currentness owned by the caller. */
+    private static Map<UUID, Double> compilePhysicalTrackQueries(
+        work.art1st.javarailways.core.api.physics.train.Train train,
+        work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot frame,
+        work.art1st.javarailways.core.api.physics.curve.PrimeCurve orientedCurve
+    ) {
+        work.art1st.javarailways.basic.api.ato.RailGradeBounds.minimumGrade(orientedCurve);
+        work.art1st.javarailways.basic.api.ato.RailGradeBounds.mostAdverseOccupiedGrade(train);
+        return work.art1st.javarailways.basic.api.ato.NativeBodySpeedLimitsKt.nativeBodySpeedLimits(train, frame);
+    }
+
+    /** Compile-only binding calls; the caller must already own the between-frames operation. */
+    private static work.art1st.javarailways.core.api.control.TrainController compileControllerBindingApi(
+        work.art1st.javarailways.core.api.physics.train.Train train,
+        work.art1st.javarailways.core.api.control.TrainController replacement
+    ) {
+        var previous = train.getController();
+        train.setController(replacement);
+        train.setController(null);
+        return previous;
+    }
+
+    /** Compile-only two-phase probing; route/perception policy remains with the caller. */
+    private static void compileSelectedTrackAheadApi(
+        work.art1st.javarailways.core.api.physics.train.Train train,
+        RailPositionSnapshot head,
+        work.art1st.javarailways.basic.api.rail.RailObjectStore objects
+    ) {
+        var limitContext = work.art1st.javarailways.basic.api.ato.NativeRailSpeedLimitsKt
+            .nativeHeadSpeedLimitContext(train);
+        Double nativeLimit = work.art1st.javarailways.basic.api.ato.NativeRailSpeedLimitsKt
+            .nativeRailSpeedLimit(limitContext.getRail());
+        var path = work.art1st.javarailways.basic.api.ato.SelectedTrackAheadKt
+            .traceSelectedTrackAhead(train.getWorld(), head, 100.0);
+        long topologyRevision = path.getTopologyRevision();
+        double coveredLength = path.getCoveredLengthMeters();
+        var segment = path.getSegments().getFirst();
+        work.art1st.javarailways.core.api.physics.rail.RailView liveView = segment.getRailView();
+        double intervalLength = segment.getEndArcLength() - segment.getStartArcLength();
+        var bounded = work.art1st.javarailways.basic.api.ato.SelectedTrackAheadKt
+            .traceBoundedSelectedTrackAhead(train.getWorld(), head, 100.0, 256);
+        List<work.art1st.javarailways.core.api.physics.rail.RailObject> staticObjects =
+            work.art1st.javarailways.basic.api.ato.SelectedTrackAheadKt.staticTrackObjects(liveView);
+        java.util.Collection<work.art1st.javarailways.core.api.physics.train.TrainEndRailObject> liveEnds =
+            work.art1st.javarailways.basic.api.ato.SelectedTrackAheadKt.trackTrainEnds(liveView);
+        var observations = work.art1st.javarailways.basic.api.ato.SelectedTrackAheadKt
+            .observeTrackObjects(train, path, objects, 0.1, 3.0);
+        for (var observation : observations.values()) {
+            var snapshot = observation.getSnapshot();
+            double distance = observation.getDistanceMeters();
+            Double relativeSpeed = observation.getRelativeSpeedMetersPerSecond();
+            if (observation.getRailObject() instanceof
+                work.art1st.javarailways.basic.api.rail.OperationalSpeedLimitTransition transition) {
+                Double speedLimit = transition.getSpeedLimitMetersPerSecond();
+                boolean applies = transition.appliesTo(snapshot.getPosition().getFacing());
+            }
+            if (observation.getRailObject() instanceof
+                work.art1st.javarailways.core.api.physics.train.TrainEndRailObject end) {
+                work.art1st.javarailways.core.api.physics.train.Train owner = end.getTrainOrNull();
+                boolean headEnd = end.isHead();
+            }
+        }
+    }
+
+    /** Compile-only world access; mutations belong to the caller's serialized authoring operation. */
+    private static void compileInfrastructureAccessApi(
+        work.art1st.javarailways.core.api.physics.World world,
+        work.art1st.javarailways.core.api.physics.rail.topology.TopologyState topology,
+        UUID railId
+    ) {
+        var points = work.art1st.javarailways.basic.api.route.WayPointAccessKt.getWayPoints(world);
+        var point = new work.art1st.javarailways.basic.api.route.WayPoint("example:anchor", railId, 1.0);
+        points.add(point);
+        var current = points.get(point.getId());
+        var ordered = points.all();
+        var renamed = points.rename(point.getId(), "example:renamed");
+        points.remove(renamed.getId());
+        var permitted = work.art1st.javarailways.basic.api.route.OperatingDirectionQueriesKt
+            .operatingDirection(world, railId);
+        var directions = work.art1st.javarailways.basic.api.route.OperatingDirectionQueriesKt
+            .operatingDirections(world, topology, List.of(railId));
+        var overlay = work.art1st.javarailways.basic.api.route.planning.OperatingDirectionQueriesKt
+            .operatingDirectionOverlay(world, topology);
+        var objects = work.art1st.javarailways.basic.api.rail.RailObjectAccessorsKt.getRailObjects(world);
     }
 
     private static RouteResourceIntent routeIntentExample(RailwayStateStamp observationStamp) {

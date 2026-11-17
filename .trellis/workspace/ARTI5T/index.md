@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 40
-- **Last Active**: 2026-11-12
+- **Total Sessions**: 45
+- **Last Active**: 2026-11-15
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1331 | Active |
+| `journal-1.md` | ~1487 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,11 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 45 | 2026-11-15 | 曲线限速倍率与加载重算 | `9b35c816` | `main` |
+| 44 | 2026-11-13 | Passenger movement stationary carrier path | `1d13ec5f` | `feat/passenger-movement` |
+| 43 | 2026-11-13 | 乘客同步与边界停顿反馈修复 | `2bbea813` | `feat/passenger-movement` |
+| 42 | 2026-11-13 | 乘客移动 PlugManX 热部署 | `c9d4679b` | `feat/passenger-movement` |
+| 41 | 2026-11-13 | Platform passenger movement implementation | `82130c6d` | `feat/passenger-movement` |
 | 40 | 2026-11-12 | 显示修复数据补齐与测试服部署 | `192a4d00` | `codex/train-display-in-service-refresh` |
 | 39 | 2026-11-12 | 列车显示保帧与运营班次标志 | `61963c90` | `codex/train-display-in-service-refresh` |
 | 38 | 2026-11-07 | Correct SimpleSignals host ABI deployment | `31e4cf17` | `codex/ato-per-car-rebuild` |

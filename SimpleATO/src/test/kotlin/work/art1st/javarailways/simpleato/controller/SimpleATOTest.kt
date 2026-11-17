@@ -32,7 +32,7 @@ import work.art1st.javarailways.simpleato.api.mission.AtoMission
 import work.art1st.javarailways.simpleato.api.mission.AtoMissionLeg
 import work.art1st.javarailways.simpleato.api.mission.AtoMissionOrigin
 import work.art1st.javarailways.basic.BasicWorldData
-import work.art1st.javarailways.basic.WayPoint
+import work.art1st.javarailways.basic.api.route.WayPoint
 import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
 import work.art1st.javarailways.simpleato.api.ato.AtoWorldCoordinator
 import work.art1st.javarailways.simpleato.simpleAtoWorldData
@@ -48,6 +48,8 @@ import work.art1st.javarailways.basic.api.ato.snapshot.RouteSegmentSnapshot
 import work.art1st.javarailways.basic.api.ato.snapshot.RouteSnapshot
 import work.art1st.javarailways.basic.api.observation.RailwayStateStamp
 import work.art1st.javarailways.basic.rail.OperationalSpeedLimitSignal
+import work.art1st.javarailways.basic.api.rail.OperationalSpeedLimitTransition
+import work.art1st.javarailways.basic.api.ato.snapshot.ObservationTransition
 import work.art1st.javarailways.core.physics.rail.RailLocationWithoutFacing
 import work.art1st.javarailways.simpleato.testing.TestSimpleATOWorldDataRegistry
 import work.art1st.javarailways.basic.rail.RailInfrastructureMetadata
@@ -83,6 +85,7 @@ import work.art1st.javarailways.simpleato.routing.RouteAllocationTiming
 import work.art1st.javarailways.simpleato.admission.RollingRouteAuthorityPlanner
 import work.art1st.javarailways.simpleato.admission.RouteAuthorityAdmissionState
 import work.art1st.javarailways.basic.api.route.RouteBoundary
+import work.art1st.javarailways.simpleato.control.AtpDiagnosticContext
 
 class SimpleATOTest {
     private val worldFixtures = mutableListOf<TestWorldFixture>()
@@ -136,6 +139,66 @@ class SimpleATOTest {
         assertEquals(0.0, authority.targetSpeedMetersPerSecond)
         assertEquals(0.0, incident.state.speedMetersPerSecond)
         assertTrue(incident.judgement.status != work.art1st.javarailways.simpleato.api.atp.AtpStatus.SAFE)
+    }
+
+    @Test
+    fun `operating hold reaches only reference targets and retains the issued authority`() {
+        val fixture = fixture("operating-hold-authority")
+        val rail = fixture.train.head.location.rail
+        val head = fixture.train.head.location.arcLength
+        fixture.data.wayPoints.add(WayPoint("hold-origin", rail.id, head - 0.1))
+        fixture.data.wayPoints.add(WayPoint("hold-target", rail.id, head + 40.0))
+        val accepted = fixture.ato.submitMission(AtoMissionRequest("hold-authority", 1L,
+            WayPointRef("hold-origin"), listOf(AtoMissionPoint.Stop(WayPointRef("hold-target")))))
+            as AtoMissionSubmissionResult.Accepted
+        fixture.ato.setMovementAuthority(accepted.mission.revision, 0.0)
+        fixture.ato.setOperatingHold("station-dwell")
+
+        tickAndPublish(fixture.ato, 50.0)
+
+        val incident = requireNotNull(fixture.world.simpleAtoWorldData.controlRuntime.latestIntervention).event
+        val frame = (incident.context as AtpDiagnosticContext).frame
+        val hold = frame.referenceTargets.single { it.id.contains("station-dwell") }
+        assertEquals(0.0, hold.distanceMeters)
+        assertEquals(0.0, hold.targetSpeedMetersPerSecond)
+        assertFalse(frame.protectionTargets.any { it.id == hold.id })
+        val authority = frame.protectionTargets.single { it.id.contains("authority/1") }
+        assertEquals(-0.1, authority.distanceMeters, 1e-9)
+        assertEquals(authority, incident.judgement.witness?.target)
+        assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
+    }
+
+    @Test
+    fun `operating hold and speed limit replace each other and clear through the existing removal command`() {
+        val fixture = fixture("operating-hold-replacement")
+        authorizeMovement(fixture)
+        val key = "station-dwell"
+        fixture.ato.setOperatingHold(key)
+        assertFalse(fixture.ato.runtimeDiagnostics.constraints.any { it.contains(key) },
+            "external commands take effect at the physics boundary")
+        tickAndPublish(fixture.ato, 50.0)
+        assertEquals(0.0, fixture.train.speed)
+        assertTrue(fixture.ato.runtimeDiagnostics.constraints.single { it.contains(key) }
+            .contains("operatingTarget=true"))
+
+        fixture.ato.setSpeedLimit(key, 2.0)
+        tickAndPublish(fixture.ato, 1_000.0)
+        assertTrue(fixture.train.speed > 0.0, "replacing the hold must permit departure")
+        assertTrue(fixture.ato.runtimeDiagnostics.constraints.single { it.contains(key) }
+            .contains("maximumSpeedMetersPerSecond=2.0"))
+
+        fixture.ato.setOperatingHold(key)
+        repeat(40) { tickAndPublish(fixture.ato, 50.0) }
+        assertEquals(0.0, fixture.train.speed)
+        assertTrue(fixture.ato.runtimeDiagnostics.constraints.single { it.contains(key) }
+            .contains("operatingTarget=true"))
+
+        fixture.ato.removeSpeedLimit(key)
+        tickAndPublish(fixture.ato, 1_000.0)
+        assertFalse(fixture.ato.runtimeDiagnostics.constraints.any { it.contains(key) })
+        assertTrue(fixture.train.speed > 0.0, "removal must release the operating hold")
+        assertTrue(fixture.world.simpleAtoWorldData.controlRuntime.incidents.isEmpty())
+        assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
     }
 
     @Test
@@ -651,6 +714,81 @@ class SimpleATOTest {
     }
 
     @Test
+    fun `public speed transitions retain exact observation identity and PASS cap release`() {
+        val fixture = fixture("public-speed-transition")
+        val head = fixture.train.head.location
+        fun transition(id: String, distance: Double, limit: Double?) = object : OperationalSpeedLimitTransition {
+            override val ref = RailObjectRef("test", id)
+            override val lifecycleState = RailObjectLifecycleState.ACTIVE
+            override val location = RailLocationWithFacing(head.railView, head.arcLength + distance)
+            override val speedLimitMetersPerSecond = limit
+            override fun appliesTo(direction: ViewDirection) = direction == head.facing
+        }
+        val entry = transition("speed-entry", 2.0, 5.0)
+        val release = transition("speed-release", 5.0, null)
+        fixture.data.railObjects.register(entry)
+        fixture.data.railObjects.register(release)
+        authorizeMovement(fixture)
+        assertSame(entry, fixture.data.railObjects.get(entry.ref))
+        assertSame(release, fixture.data.railObjects.get(release.ref))
+        var entered = false
+        var released = false
+        repeat(300) {
+            tickAndPublish(fixture.ato, 50.0)
+            assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
+            val published = fixture.ato.publishedState
+            val passed = published.perception!!.observations
+                .filter { it.transition == ObservationTransition.PASS }.map { it.subject.ref }
+            val current = published.runtimeDiagnostics.constraints.filter { it.contains("value=infrastructure-current") }
+            if (entry.ref in passed) {
+                entered = true
+                assertTrue(current.single().contains("maximumSpeedMetersPerSecond=5.0"))
+            }
+            if (release.ref in passed) {
+                released = true
+                assertTrue(entered)
+                assertTrue(current.isEmpty(), current.toString())
+            }
+        }
+        assertTrue(entered, "the entry must become the current cap on PASS")
+        assertTrue(released, "the null transition must release that cap on PASS")
+    }
+
+    @Test
+    fun `opposite facing generic speed transition adds neither forward nor PASS cap`() {
+        val fixture = fixture("opposite-generic-speed-transition")
+        val head = fixture.train.head.location
+        val opposite = if (head.facing == ViewDirection.AB) ViewDirection.BA else ViewDirection.AB
+        val transition = object : OperationalSpeedLimitTransition {
+            override val ref = RailObjectRef("test", "opposite-speed-entry")
+            override val lifecycleState = RailObjectLifecycleState.ACTIVE
+            override val location = RailLocationWithFacing(head.railView, head.arcLength + 2.0)
+            override val speedLimitMetersPerSecond = 0.01
+            override fun appliesTo(direction: ViewDirection) = direction == opposite
+        }
+        // The generic store intentionally keeps the object observable in either direction.
+        fixture.data.railObjects.register(transition)
+        authorizeMovement(fixture)
+        assertTrue(fixture.ato.publishedState.perception!!.observations.any { it.subject.ref == transition.ref })
+        fun assertNoCap() {
+            val constraints = fixture.ato.publishedState.runtimeDiagnostics.constraints
+            assertFalse(constraints.any { it.contains("infrastructure-signal/${transition.ref.id}") }, constraints.toString())
+            assertFalse(constraints.any { it.contains("value=infrastructure-current") }, constraints.toString())
+        }
+        assertNoCap()
+        var passed = false
+        repeat(300) {
+            tickAndPublish(fixture.ato, 50.0)
+            assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
+            assertNoCap()
+            if (fixture.ato.publishedState.perception!!.observations.any {
+                    it.subject.ref == transition.ref && it.transition == ObservationTransition.PASS
+                }) passed = true
+        }
+        assertTrue(passed, "opposite-facing transition must remain observable through PASS without adding a cap")
+    }
+
+    @Test
     fun `following constraint holds behind a nearby stopped train`() {
         val fixture = fixture("following")
         authorizeMovement(fixture)
@@ -784,6 +922,47 @@ class SimpleATOTest {
     }
 
     @Test
+    fun `turnout changed during object observation stalls before movement`() {
+        lateinit var approach: CoreRail
+        lateinit var straight: CoreRail
+        lateinit var branch: CoreRail
+        val fixture = fixture("late-turnout-change", railLengthMeters = 40.0, configureTrack = { world, rail ->
+            approach = rail
+            straight = world.createRailForTest(
+                straightCurve(Vector3d(40.0, 0.0, 0.0), Vector3d(140.0, 0.0, 0.0)))
+            branch = world.createRailForTest(
+                straightCurve(Vector3d(40.0, 0.0, 0.0), Vector3d(140.0, 0.0, 20.0)))
+            configureTurnoutForTest(approach, listOf(straight, branch))
+        })
+        var changeOnRead = false
+        var changed = false
+        val target = object : RailObject {
+            override val ref = RailObjectRef("test", "switch-during-observation")
+            override val lifecycleState = RailObjectLifecycleState.ACTIVE
+            override val location: RailLocationWithFacing get() {
+                if (changeOnRead && !changed) {
+                    changed = true
+                    fixture.world.onOwnerForTest { approach.viewAB.selectNextRail(branch.viewAB) }
+                }
+                return RailLocationWithFacing(approach.viewAB, 25.0)
+            }
+        }
+        fixture.data.railObjects.register(target)
+        val headBefore = fixture.train.publishedFrame.head
+        changeOnRead = true
+
+        tickAndPublish(fixture.ato, 50.0)
+
+        assertTrue(changed)
+        assertSame(branch.viewAB, approach.viewAB.activeRail)
+        assertTrue(fixture.coordinator.isStalled)
+        assertEquals("turnout changed while ATO was planning at rail ${approach.id}",
+            fixture.coordinator.lastStall?.message)
+        assertEquals(headBefore, fixture.train.publishedFrame.head)
+        assertEquals(0.0, fixture.train.speed)
+    }
+
+    @Test
     fun `route end is treated as a stop target`() {
         val fixture = fixture("route-end", railLengthMeters = 30.0)
         authorizeMovement(fixture)
@@ -875,7 +1054,7 @@ class SimpleATOTest {
     }
 
     @Test fun `real equipment releases held brakes and stops at station mark within independent authority`() {
-        val dynamics = object : work.art1st.javarailways.basic.control.TrainDynamics.TrainProfile {
+        val dynamics = object : work.art1st.javarailways.basic.api.ato.TrainDynamicsProfile {
             override val maxSpeed = 8.0
             override val powerHandles = listOf("P1", "P2")
             override val brakeHandles = listOf("B1", "B2", "EB")
@@ -888,7 +1067,7 @@ class SimpleATOTest {
             override fun normalizedBrakeScale(handle: String) = when(handle) { "B1" -> 0.5; "B2", "EB" -> 1.0; else -> 0.0 }
             override fun resistanceForceAt(speed: Double) = 300.0
         }
-        val car = object : work.art1st.javarailways.basic.control.TrainDynamics.CarProfile {
+        val car = object : work.art1st.javarailways.basic.api.ato.CarDynamicsProfile {
             override val mass = 30_000.0
             override val effectiveMass = 32_000.0
             override val motorAdhesionMassRatio = 1.0

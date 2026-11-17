@@ -2,9 +2,9 @@
 // one block tall and 1/16 block wide; scale converts these nominal dimensions.
 function generate(start, end) {
     const ROD_WIDTH = 1 / 16;
-    const CONTACT_DIAMETER = 0.025;
-    const MESSENGER_DIAMETER = 0.025;
-    const DROPPER_DIAMETER = 0.0125;
+    const CONTACT_DIAMETER = 0.04;
+    const MESSENGER_DIAMETER = 0.04;
+    const DROPPER_DIAMETER = 0.02;
     const SUPPORT_HEIGHT = 1.5;
     const SAG = 0.75;
     const MAX_CHORD_ERROR = 0.01;

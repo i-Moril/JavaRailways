@@ -29,8 +29,15 @@ class WireScriptRuntimeTest {
             assertPoint(end, endpoints(parts.first()).second)
             assertEquals(Material.PAPER, parts.first().appearance().material())
             assertTrue(parts.all { it.appearance().itemModelKey() == "javarailways:wire_rod" })
-            // The real client rod is 1/16 block across: this yields a 0.025-block wire.
-            assertEquals(0.025, parts.first().scale().x() / 16, 1e-12)
+            // The real client rod is 1/16 block across: scale must yield the intended diameter.
+            for (part in listOf(parts.first()) + messenger) {
+                assertEquals(0.04, part.scale().x() / 16, 1e-12)
+                assertEquals(0.04, part.scale().z() / 16, 1e-12)
+            }
+            for (dropper in droppers) {
+                assertEquals(0.02, dropper.scale().x() / 16, 1e-12)
+                assertEquals(0.02, dropper.scale().z() / 16, 1e-12)
+            }
             assertTrue(parts.size < ceil(distance(start, end) / 0.5).toInt())
             assertThrows(UnsupportedOperationException::class.java) { (parts as MutableList<ModelPart.Item>).clear() }
 

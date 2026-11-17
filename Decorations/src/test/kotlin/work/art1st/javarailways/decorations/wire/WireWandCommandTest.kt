@@ -5,7 +5,6 @@ import net.kyori.adventure.text.Component
 import net.minecraft.core.RegistryAccess
 import net.minecraft.core.registries.BuiltInRegistries
 import org.bukkit.Bukkit
-import org.bukkit.FluidCollisionMode
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
@@ -30,7 +29,6 @@ import org.bukkit.inventory.ItemStack
 import org.bukkit.inventory.PlayerInventory
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
-import org.bukkit.util.RayTraceResult
 import org.bukkit.util.Vector
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -48,7 +46,7 @@ import java.util.function.Consumer
 import java.util.logging.Level
 import java.util.logging.LogRecord
 import java.util.logging.Logger
-import kotlin.math.sqrt
+import kotlin.math.floor
 
 class WireWandCommandTest {
     @Test fun `root command grants a genuinely PDC marked tool only on the player owner and completes tabs`() = withPaper {
@@ -67,7 +65,9 @@ class WireWandCommandTest {
         assertEquals(Material.BLAZE_ROD, f.tool!!.type)
         assertEquals(1.toByte(), f.tool!!.itemMeta.persistentDataContainer.get(
             NamespacedKey(f.plugin, "wire_wand"), PersistentDataType.BYTE))
-        assertTrue(f.messages.last().contains("左键"))
+        assertTrue(f.messages.last().contains("右键方块连续选点铺设"))
+        assertTrue(f.messages.last().contains("左键取消"))
+        assertTrue(f.messages.last().contains("垂直棱"))
 
         f.allowed = false
         f.grant()
@@ -80,47 +80,104 @@ class WireWandCommandTest {
         assertEquals(2, f.inventoryWrites)
     }
 
-    @Test fun `left block ray and right packet position preserve surface coordinates and pending creation cannot submit twice`() = withPaper {
+    @Test fun `right packet clicks chain A B C D only after each owner completion and pending clicks submit once`() = withPaper {
         val f = Fixture().apply { grant() }
-        val a = WirePoint(0.25, 65.75, 0.0)
-        val b = WirePoint(0.75, 65.25, 0.0)
-        val first = f.click(Action.LEFT_CLICK_BLOCK, a)
-        f.click(Action.RIGHT_CLICK_BLOCK, b, packetPoint = null)
+        val points = listOf(WirePoint(0.0, 65.75, 0.0), WirePoint(1.0, 65.25, 0.0),
+            WirePoint(2.0, 65.5, 0.0), WirePoint(3.0, 65.125, 1.0))
+        val first = f.click(Action.RIGHT_CLICK_BLOCK, points.first())
         assertTrue(f.requests.isEmpty())
-        assertEquals(1, f.rayCalls) // A missing right packet position must not become a new view ray.
-        val second = f.click(Action.RIGHT_CLICK_BLOCK, b, setHit = false)
         assertEquals(Event.Result.DENY, first.useInteractedBlock())
-        assertEquals(Event.Result.DENY, second.useItemInHand())
-        assertEquals(1, f.rayCalls)
-        val request = f.requests.single()
-        assertEquals(a, request.start)
-        assertEquals(b, request.end)
-        assertSame(f.world, request.identity)
-        assertEquals(f.worldId, request.worldId)
-        f.click(Action.RIGHT_CLICK_BLOCK, b)
-        assertEquals(1, f.requests.size)
-        assertTrue(f.messages.last().contains("正在创建"))
-        val messageCount = f.messages.size
-        request.future.complete(WireSpanDefinition("created", "default", a, b))
-        assertEquals(messageCount, f.messages.size) // completion has only queued owner work
-        f.drain()
-        assertTrue(f.messages.last().contains("已创建并保存：created"))
-        f.click(Action.RIGHT_CLICK_BLOCK, b)
-        assertTrue(f.messages.last().contains("先左键"))
+        for (index in 1 until points.size) {
+            val second = f.click(Action.RIGHT_CLICK_BLOCK, points[index])
+            assertEquals(Event.Result.DENY, second.useItemInHand())
+            assertEquals(index, f.requests.size)
+            val request = f.requests.last()
+            assertEquals(points[index - 1], request.start)
+            assertEquals(points[index], request.end)
+            assertSame(f.world, request.identity)
+            assertEquals(f.worldId, request.worldId)
+            f.click(Action.RIGHT_CLICK_BLOCK, points[index])
+            assertEquals(index, f.requests.size)
+            assertTrue(f.messages.last().contains("正在创建"))
+            val messages = f.messages.size
+            request.succeed("created-$index")
+            assertEquals(messages, f.messages.size) // The future only queues player-owner work.
+            f.click(Action.RIGHT_CLICK_BLOCK, points[index])
+            assertEquals(index, f.requests.size) // Even completed futures await their owner callback.
+            f.drain()
+            assertTrue(f.messages.last().contains("已创建并保存：created-$index"))
+            assertTrue(f.messages.last().contains("下一段起点"))
+        }
+        assertEquals(0, f.rayCalls)
     }
 
-    @Test fun `failed creation keeps the first point and a late failure cannot clear a newer first point`() = withPaper {
+    @Test fun `right clicks require their packet point and never trace or substitute a block center`() = withPaper {
         val f = Fixture().apply { grant() }
-        val a = WirePoint(0.2, 65.2, 0.0)
-        val b = WirePoint(0.8, 65.8, 0.0)
-        val c = WirePoint(0.4, 65.6, 0.0)
-        f.click(Action.LEFT_CLICK_BLOCK, a)
+        val a = WirePoint(0.2, 65.125, 0.0)
+        val b = WirePoint(1.8, 65.875, 0.0)
+        f.click(Action.RIGHT_CLICK_BLOCK, a, packetPoint = null)
+        assertTrue(f.messages.last().contains("未能取得"))
         f.click(Action.RIGHT_CLICK_BLOCK, a)
+        f.click(Action.RIGHT_CLICK_BLOCK, b, packetPoint = null)
+        assertTrue(f.requests.isEmpty())
+        f.click(Action.RIGHT_CLICK_BLOCK, b)
+        assertEquals(WirePoint(0.0, a.y, 0.0), f.requests.single().start)
+        assertEquals(WirePoint(2.0, b.y, 0.0), f.requests.single().end)
+        assertEquals(0, f.rayCalls)
+    }
+
+    @Test fun `snapping picks the nearest vertical edge of positive and negative blocks preserving exact packet Y`() = withPaper {
+        val cases = listOf(
+            WirePoint(10.2, 65.125, 20.3) to WirePoint(10.0, 65.125, 20.0),
+            WirePoint(10.8, 65.25, 20.3) to WirePoint(11.0, 65.25, 20.0),
+            WirePoint(10.2, 65.375, 20.7) to WirePoint(10.0, 65.375, 21.0),
+            WirePoint(10.8, 65.625, 20.7) to WirePoint(11.0, 65.625, 21.0),
+            WirePoint(10.5, 65.75, 20.5) to WirePoint(11.0, 65.75, 21.0),
+            WirePoint(-10.8, -3.875, -20.7) to WirePoint(-11.0, -3.875, -21.0),
+            WirePoint(-10.2, -3.75, -20.7) to WirePoint(-10.0, -3.75, -21.0),
+            WirePoint(-10.8, -3.625, -20.3) to WirePoint(-11.0, -3.625, -20.0),
+            WirePoint(-10.2, -3.375, -20.3) to WirePoint(-10.0, -3.375, -20.0),
+            WirePoint(-10.5, -3.25, -20.5) to WirePoint(-10.0, -3.25, -20.0),
+            WirePoint(-10.0, 65.1875, 20.0) to WirePoint(-10.0, 65.1875, 20.0),
+            WirePoint(-1.8, 65.375, 4.9) to WirePoint(-2.0, 65.375, 5.0),
+            WirePoint(-1.5, 65.375, 4.5) to WirePoint(-1.0, 65.375, 5.0),
+        )
+        for ((raw, expected) in cases) {
+            val f = Fixture().apply { grant() }
+            val other = WirePoint(30.0, 66.0625, 40.0)
+            f.click(Action.RIGHT_CLICK_BLOCK, raw)
+            f.click(Action.RIGHT_CLICK_BLOCK, other)
+            assertEquals(expected, f.requests.single().start)
+            assertEquals(other, f.requests.single().end)
+            f.requests.single().succeed("snapped")
+            f.drain()
+            f.click(Action.RIGHT_CLICK_BLOCK, raw)
+            assertEquals(other, f.requests.last().start)
+            assertEquals(expected, f.requests.last().end)
+        }
+    }
+
+    @Test fun `two distinct clicks snapping to one endpoint preserve zero length rejection and selected start`() = withPaper {
+        val f = Fixture().apply { grant() }
+        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(0.1, 65.25, 0.0))
+        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(0.4, 65.25, 0.0))
         assertTrue(f.requests.isEmpty())
         assertTrue(f.messages.last().contains("必须不同"))
+        // The same vertical edge at a different height is a distinct endpoint.
+        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(0.3, 65.75, 0.0))
+        assertEquals(WirePoint(0.0, 65.25, 0.0), f.requests.single().start)
+        assertEquals(WirePoint(0.0, 65.75, 0.0), f.requests.single().end)
+    }
+
+    @Test fun `failed creation logs source errors only on server and retries from the existing chain start`() = withPaper {
+        val f = Fixture().apply { grant() }
+        val a = WirePoint(0.0, 65.25, 0.0)
+        val b = WirePoint(1.0, 65.75, 0.0)
+        val c = WirePoint(2.0, 65.5, 0.0)
+        f.click(Action.RIGHT_CLICK_BLOCK, a)
         f.click(Action.RIGHT_CLICK_BLOCK, b)
         val failure = IllegalStateException("disk failure\nat internal.Trace(source.kt:1)")
-        f.requests[0].future.completeExceptionally(failure)
+        f.requests.single().future.completeExceptionally(failure)
         f.drain()
         assertEquals("接触网创建失败，请重新右键选择终点重试。", f.messages.last())
         assertTrue(f.messages.none { it.contains("disk failure") || it.contains("internal.Trace") || it.contains('\n') })
@@ -131,76 +188,107 @@ class WireWandCommandTest {
         assertTrue(record.message.contains(a.toString()))
         assertTrue(record.message.contains(b.toString()))
         f.click(Action.RIGHT_CLICK_BLOCK, c)
-        assertEquals(a, f.requests[1].start)
-        f.click(Action.LEFT_CLICK_BLOCK, b)
-        val messages = f.messages.size
-        val staleFailure = IllegalStateException("stale generation failed\nprivate details")
-        f.requests[1].future.completeExceptionally(staleFailure)
+        assertEquals(a, f.requests.last().start)
+        assertEquals(c, f.requests.last().end)
+        f.requests.last().succeed("retried")
         f.drain()
-        assertEquals(messages, f.messages.size)
-        assertEquals(2, f.logs.size)
-        assertSame(staleFailure, f.logs.last().thrown)
-        f.click(Action.RIGHT_CLICK_BLOCK, c)
-        assertEquals(b, f.requests[2].start)
-    }
-
-    @Test fun `retired operations still log original failures while unload cancellation is quiet`() = withPaper {
-        val a = WirePoint(0.2, 65.2, 0.0)
-        val b = WirePoint(0.8, 65.8, 0.0)
-        val retirements: List<(Fixture) -> Unit> = listOf(
-            { f -> f.onOwner { f.wand.onQuit(PlayerQuitEvent(f.player, null as Component?, PlayerQuitEvent.QuitReason.DISCONNECTED)) } },
-            { f -> f.wand.close() },
-        )
-        for (retire in retirements) {
-            val f = Fixture().apply { grant() }
-            f.click(Action.LEFT_CLICK_BLOCK, a)
-            f.click(Action.RIGHT_CLICK_BLOCK, b)
-            retire(f)
-            val messages = f.messages.size
-            val failure = CompletionException(IllegalStateException("guest failed\ninternal trace"))
-            f.requests.single().future.completeExceptionally(failure)
-            assertSame(failure, f.logs.single().thrown)
-            f.drain()
-            assertEquals(messages, f.messages.size)
-        }
-        val f = Fixture().apply { grant() }
-        f.click(Action.LEFT_CLICK_BLOCK, a)
         f.click(Action.RIGHT_CLICK_BLOCK, b)
-        f.wand.close()
-        f.requests.single().future.completeExceptionally(CompletionException(CancellationException("Wire world was retired")))
-        f.drain()
-        assertTrue(f.logs.isEmpty())
+        assertEquals(c, f.requests.last().start)
     }
 
-    @Test fun `synchronous creation failure logs once and preserves the start for retry`() = withPaper {
+    @Test fun `synchronous creation failure logs once and preserves the chain start for retry`() = withPaper {
         val f = Fixture().apply { grant() }
-        val a = WirePoint(0.2, 65.2, 0.0)
-        val b = WirePoint(0.8, 65.8, 0.0)
-        f.click(Action.LEFT_CLICK_BLOCK, a)
+        val a = WirePoint(0.0, 65.25, 0.0)
+        val b = WirePoint(1.0, 65.75, 0.0)
+        f.click(Action.RIGHT_CLICK_BLOCK, a)
         val failure = IllegalStateException("immediate failure\ninternal details")
         f.immediateFailure = failure
         f.click(Action.RIGHT_CLICK_BLOCK, b)
         assertSame(failure, f.logs.single().thrown)
         assertEquals("接触网创建失败，请重新右键选择终点重试。", f.messages.last())
+        assertTrue(f.messages.none { it.contains("internal details") || it.contains('\n') })
         f.immediateFailure = null
         f.click(Action.RIGHT_CLICK_BLOCK, b)
         assertEquals(a, f.requests.single().start)
+        assertEquals(b, f.requests.single().end)
     }
 
-    @Test fun `unmarked offhand and permission denied interactions cannot create and tool prevents block breaking`() = withPaper {
+    @Test fun `left block and air cancel without a hit and the next right click starts a fresh chain`() = withPaper {
+        for (action in listOf(Action.LEFT_CLICK_BLOCK, Action.LEFT_CLICK_AIR)) {
+            val f = Fixture().apply { grant() }
+            val a = WirePoint(0.0, 65.25, 0.0)
+            val b = WirePoint(1.0, 65.75, 0.0)
+            val c = WirePoint(2.0, 65.5, 0.0)
+            f.click(Action.RIGHT_CLICK_BLOCK, a)
+            val cancel = f.click(action, if (action == Action.LEFT_CLICK_BLOCK) a else null)
+            assertEquals(Event.Result.DENY, cancel.useInteractedBlock())
+            assertEquals(Event.Result.DENY, cancel.useItemInHand())
+            assertTrue(f.messages.last().contains("已取消"))
+            assertEquals(0, f.rayCalls)
+            f.click(Action.RIGHT_CLICK_BLOCK, b)
+            assertTrue(f.requests.isEmpty())
+            f.click(Action.RIGHT_CLICK_BLOCK, c)
+            assertEquals(b, f.requests.single().start)
+            assertEquals(c, f.requests.single().end)
+        }
+    }
+
+    @Test fun `cancelled pending success and failure cannot revive selections or replace a newer chain`() = withPaper {
+        for (success in listOf(false, true)) for (queuedBeforeCancel in listOf(false, true)) {
+            for (restartBeforeCompletion in listOf(false, true)) {
+                val f = Fixture().apply { grant() }
+                val a = WirePoint(0.0, 65.25, 0.0)
+                val b = WirePoint(1.0, 65.75, 0.0)
+                val c = WirePoint(2.0, 65.5, 0.0)
+                val d = WirePoint(3.0, 65.125, 0.0)
+                f.click(Action.RIGHT_CLICK_BLOCK, a)
+                f.click(Action.RIGHT_CLICK_BLOCK, b)
+                val old = f.requests.single()
+                fun finishOld() {
+                    if (success) old.succeed("stale")
+                    else old.future.completeExceptionally(IllegalStateException("stale failure\nprivate details"))
+                }
+                if (queuedBeforeCancel) finishOld()
+                f.click(Action.LEFT_CLICK_AIR)
+                assertFalse(old.future.isCancelled) // Clearing selection does not cancel a submitted span.
+                if (restartBeforeCompletion) f.click(Action.RIGHT_CLICK_BLOCK, c)
+                val messages = f.messages.size
+                if (!queuedBeforeCancel) finishOld()
+                f.drain()
+                assertEquals(messages, f.messages.size)
+                assertEquals(if (success) 0 else 1, f.logs.size)
+                if (!restartBeforeCompletion) {
+                    f.click(Action.RIGHT_CLICK_BLOCK, c)
+                    assertEquals(1, f.requests.size)
+                }
+                f.click(Action.RIGHT_CLICK_BLOCK, d)
+                assertEquals(2, f.requests.size)
+                assertEquals(c, f.requests.last().start)
+                assertEquals(d, f.requests.last().end)
+            }
+        }
+    }
+
+    @Test fun `unmarked offhand and denied interactions cannot select or cancel and wand prevents block breaking`() = withPaper {
         val f = Fixture().apply { grant() }
-        val point = WirePoint(0.3, 65.3, 0.0)
-        val marked = f.tool
+        val a = WirePoint(0.0, 65.25, 0.0)
+        val b = WirePoint(1.0, 65.75, 0.0)
         val normal = ItemStack(Material.BLAZE_ROD)
-        assertEquals(Event.Result.ALLOW, f.click(Action.LEFT_CLICK_BLOCK, point, normal).useInteractedBlock())
-        assertEquals(Event.Result.ALLOW, f.click(Action.LEFT_CLICK_BLOCK, point, f.tool, EquipmentSlot.OFF_HAND).useInteractedBlock())
-        assertEquals(0, f.rayCalls)
+        assertEquals(Event.Result.ALLOW, f.click(Action.RIGHT_CLICK_BLOCK, b, normal).useInteractedBlock())
+        assertEquals(Event.Result.ALLOW, f.click(Action.RIGHT_CLICK_BLOCK, b, f.tool, EquipmentSlot.OFF_HAND).useInteractedBlock())
         f.allowed = false
-        f.click(Action.LEFT_CLICK_BLOCK, point)
-        assertEquals(0, f.rayCalls)
+        f.click(Action.RIGHT_CLICK_BLOCK, b)
+        assertTrue(f.messages.last().contains("没有权限"))
         f.allowed = true
-        f.click(Action.RIGHT_CLICK_BLOCK, point)
+        f.click(Action.RIGHT_CLICK_BLOCK, a)
         assertTrue(f.requests.isEmpty())
+        f.click(Action.LEFT_CLICK_AIR, item = normal)
+        f.click(Action.LEFT_CLICK_AIR, hand = EquipmentSlot.OFF_HAND)
+        f.allowed = false
+        f.click(Action.LEFT_CLICK_AIR)
+        f.allowed = true
+        f.click(Action.RIGHT_CLICK_BLOCK, b)
+        assertEquals(a, f.requests.single().start)
         val breakEvent = BlockBreakEvent(f.block, f.player)
         f.onOwner { f.wand.onBlockBreak(breakEvent) }
         assertTrue(breakEvent.isCancelled)
@@ -208,39 +296,56 @@ class WireWandCommandTest {
         val ordinaryBreak = BlockBreakEvent(f.block, f.player)
         f.onOwner { f.wand.onBlockBreak(ordinaryBreak) }
         assertFalse(ordinaryBreak.isCancelled)
-        f.hit = null
-        f.click(Action.LEFT_CLICK_BLOCK, point, marked, setHit = false)
-        assertTrue(f.messages.last().contains("未能取得"))
-        assertTrue(f.requests.isEmpty())
     }
 
-    @Test fun `quit world change same UUID world replacement and disable retire selections and completion messages`() = withPaper {
-        val a = WirePoint(0.2, 65.2, 0.0)
-        val b = WirePoint(0.8, 65.8, 0.0)
-        fun verifyRetirement(retire: (Fixture) -> Unit) {
+    @Test fun `quit world change exact world replacement and disable suppress late completion state and feedback`() = withPaper {
+        val a = WirePoint(0.0, 65.25, 0.0)
+        val b = WirePoint(1.0, 65.75, 0.0)
+        val c = WirePoint(2.0, 65.5, 0.0)
+        val d = WirePoint(3.0, 65.125, 0.0)
+        val retirements: List<(Fixture) -> Unit> = listOf(
+            { f -> f.onOwner { f.wand.onQuit(PlayerQuitEvent(f.player, null as Component?, PlayerQuitEvent.QuitReason.DISCONNECTED)) } },
+            { f ->
+                val previous = f.world
+                f.world = f.worldProxy()
+                f.onOwner { f.wand.onWorldChange(PlayerChangedWorldEvent(f.player, previous)) }
+            },
+            { f -> f.world = f.worldProxy() }, // Same UUID, different World instance.
+            { f -> f.wand.close() },
+        )
+        for ((index, retire) in retirements.withIndex()) for (success in listOf(false, true)) {
             val f = Fixture().apply { grant() }
-            f.click(Action.LEFT_CLICK_BLOCK, a)
+            f.click(Action.RIGHT_CLICK_BLOCK, a)
             f.click(Action.RIGHT_CLICK_BLOCK, b)
             retire(f)
             val messages = f.messages.size
-            f.requests.single().future.complete(WireSpanDefinition("retired", "default", a, b))
+            if (success) f.requests.single().succeed("retired")
+            else f.requests.single().future.completeExceptionally(CompletionException(IllegalStateException("guest failed\ninternal trace")))
             f.drain()
             assertEquals(messages, f.messages.size)
+            assertEquals(if (success) 0 else 1, f.logs.size)
+            f.click(Action.RIGHT_CLICK_BLOCK, c)
+            assertEquals(1, f.requests.size)
+            f.click(Action.RIGHT_CLICK_BLOCK, d)
+            if (index == retirements.lastIndex) {
+                assertEquals(1, f.requests.size)
+                assertEquals(messages, f.messages.size) // Closed wand ignores interactions.
+            } else {
+                assertEquals(2, f.requests.size)
+                assertEquals(c, f.requests.last().start)
+                assertEquals(d, f.requests.last().end)
+            }
         }
-        verifyRetirement { f -> f.onOwner { f.wand.onQuit(PlayerQuitEvent(f.player, null as Component?, PlayerQuitEvent.QuitReason.DISCONNECTED)) } }
-        verifyRetirement { f ->
-            val previous = f.world
-            f.world = f.worldProxy()
-            f.onOwner { f.wand.onWorldChange(PlayerChangedWorldEvent(f.player, previous)) }
-        }
-        verifyRetirement { f -> f.world = f.worldProxy() } // exact World identity gate, UUID unchanged
-        verifyRetirement { f -> f.wand.close() }
+    }
 
+    @Test fun `world retirement cancellation remains quiet after selection is cleared`() = withPaper {
         val f = Fixture().apply { grant() }
-        f.click(Action.LEFT_CLICK_BLOCK, a)
-        f.onOwner { f.wand.onQuit(PlayerQuitEvent(f.player, null as Component?, PlayerQuitEvent.QuitReason.DISCONNECTED)) }
-        f.click(Action.RIGHT_CLICK_BLOCK, b)
-        assertTrue(f.requests.isEmpty())
+        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(0.0, 65.25, 0.0))
+        f.click(Action.RIGHT_CLICK_BLOCK, WirePoint(1.0, 65.75, 0.0))
+        f.wand.close()
+        f.requests.single().future.completeExceptionally(CompletionException(CancellationException("Wire world was retired")))
+        f.drain()
+        assertTrue(f.logs.isEmpty())
     }
 
     private class Fixture {
@@ -250,7 +355,9 @@ class WireWandCommandTest {
         var allowed = true
         var full = false
         var tool: ItemStack? = null
-        var hit: WirePoint? = null
+        private var blockX = 0
+        private var blockY = 65
+        private var blockZ = 0
         var world: World = worldProxy()
         val messages = mutableListOf<String>()
         val requests = mutableListOf<Request>()
@@ -292,24 +399,20 @@ class WireWandCommandTest {
             "getScheduler" -> scheduler
             "getUniqueId" -> { assertTrue(owner); playerId }
             "getWorld" -> { assertTrue(owner); world }
-            "getEyeLocation" -> { assertTrue(owner); Location(world, 0.5, 65.5, -2.0) }
+            "getEyeLocation" -> error("Wire selection must use the event packet, not a view ray")
             "getInventory" -> { assertTrue(owner); inventory }
             "hasPermission" -> { assertTrue(owner); assertEquals(WireWandCommand.PERMISSION, args!![0]); allowed }
             "sendMessage" -> { assertTrue(owner); messages.add(args!![0].toString()); null }
             else -> null
         } }
-        val block = proxy<Block> { name, args ->
+        val block = proxy<Block> { name, _ ->
             assertTrue(owner)
             when (name) {
-                "getX", "getZ" -> 0
-                "getY" -> 65
-                "getLocation" -> Location(world, 0.0, 65.0, 0.0)
-                "rayTrace" -> {
-                    rayCalls++
-                    assertEquals(FluidCollisionMode.NEVER, args!![3])
-                    assertTrue((args[2] as Double) >= sqrt(0.5 * 0.5 + 0.5 * 0.5 + 3.0 * 3.0))
-                    hit?.let { RayTraceResult(Vector(it.x, it.y, it.z)) }
-                }
+                "getX" -> blockX
+                "getY" -> blockY
+                "getZ" -> blockZ
+                "getLocation" -> Location(world, blockX.toDouble(), blockY.toDouble(), blockZ.toDouble())
+                "rayTrace" -> { rayCalls++; error("Wire selection must not trace a replacement ray") }
                 else -> null
             }
         }
@@ -323,18 +426,28 @@ class WireWandCommandTest {
         fun onOwner(action: () -> Unit) { owner = true; try { action() } finally { owner = false } }
         fun drain() { while (tasks.isNotEmpty()) onOwner { tasks.removeFirst().accept(null) } }
         fun grant() { wand.onCommand(player, command, "decorations", arrayOf("wand", "wire")); drain() }
-        fun click(action: Action, point: WirePoint, item: ItemStack? = tool, hand: EquipmentSlot = EquipmentSlot.HAND,
-                  setHit: Boolean = true, packetPoint: WirePoint? = point): PlayerInteractEvent {
-            if (setHit) hit = point
-            val relative = if (action == Action.RIGHT_CLICK_BLOCK) packetPoint?.let { Vector(it.x, it.y - 65, it.z) } else null
-            val event = PlayerInteractEvent(player, action, item, block, BlockFace.NORTH, hand, relative)
+        fun click(action: Action, point: WirePoint? = null, item: ItemStack? = tool, hand: EquipmentSlot = EquipmentSlot.HAND,
+                  packetPoint: WirePoint? = point): PlayerInteractEvent {
+            val clickedBlock = if (action == Action.LEFT_CLICK_BLOCK || action == Action.RIGHT_CLICK_BLOCK) {
+                checkNotNull(point)
+                blockX = floor(point.x).toInt()
+                blockY = floor(point.y).toInt()
+                blockZ = floor(point.z).toInt()
+                block
+            } else null
+            val relative = if (action == Action.RIGHT_CLICK_BLOCK) packetPoint?.let {
+                Vector(it.x - blockX, it.y - blockY, it.z - blockZ)
+            } else null
+            val event = PlayerInteractEvent(player, action, item, clickedBlock, BlockFace.NORTH, hand, relative)
             onOwner { wand.onInteract(event) }
             return event
         }
     }
 
     private data class Request(val worldId: UUID, val identity: Any, val start: WirePoint, val end: WirePoint,
-                               val future: CompletableFuture<WireSpanDefinition>)
+                               val future: CompletableFuture<WireSpanDefinition>) {
+        fun succeed(id: String) { future.complete(WireSpanDefinition(id, "default", start, end)) }
+    }
 
     companion object {
         private val command = object : Command("decorations") {

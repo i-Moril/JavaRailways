@@ -1,7 +1,6 @@
 package work.art1st.javarailways.decorations.wire
 
 import net.kyori.adventure.text.Component
-import org.bukkit.FluidCollisionMode
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.command.Command
@@ -28,11 +27,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.CompletionStage
 import java.util.logging.Level
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.sqrt
 
-/** Temporary two-point tool. Player state is read only by command/event/entity-owner callbacks. */
+/** Temporary continuous wire tool. Player state is read only by command/event/entity-owner callbacks. */
 class WireWandCommand internal constructor(
     private val plugin: Plugin,
     private val createSpan: (UUID, Any, WirePoint, WirePoint) -> CompletionStage<WireSpanDefinition>,
@@ -77,7 +73,7 @@ class WireWandCommand internal constructor(
             player.sendMessage("背包已满，无法领取接触网选点工具。")
             return
         }
-        player.sendMessage("已领取接触网选点工具：左键方块选起点，右键方块选终点并创建。")
+        player.sendMessage("已领取接触网选点工具：右键方块连续选点铺设，左键取消选择；选点吸附到方块的垂直棱，高度保持点击位置。")
     }
 
     @EventHandler
@@ -85,35 +81,38 @@ class WireWandCommand internal constructor(
         if (isClosed() || event.hand != EquipmentSlot.HAND || !isWand(event.item)) return
         event.setUseInteractedBlock(Event.Result.DENY)
         event.setUseItemInHand(Event.Result.DENY)
-        if (event.action != Action.LEFT_CLICK_BLOCK && event.action != Action.RIGHT_CLICK_BLOCK) return
+        if (event.action != Action.LEFT_CLICK_BLOCK && event.action != Action.LEFT_CLICK_AIR &&
+            event.action != Action.RIGHT_CLICK_BLOCK) return
         val player = event.player
         if (!player.hasPermission(PERMISSION)) {
             player.sendMessage("你没有权限使用接触网选点工具。")
+            return
+        }
+        val id = player.uniqueId
+        if (event.action == Action.LEFT_CLICK_BLOCK || event.action == Action.LEFT_CLICK_AIR) {
+            forget(id)
+            player.sendMessage("已取消接触网选择；右键方块开始新的连续铺设。")
             return
         }
         val point = clickedPoint(event) ?: run {
             player.sendMessage("未能取得方块表面的点击位置，请重新瞄准。")
             return
         }
-        val id = player.uniqueId
         val world = player.world
         val worldId = world.uid
-        if (event.action == Action.LEFT_CLICK_BLOCK) {
-            synchronized(lock) {
-                if (closed) return
-                selections[id] = Selection(worldId, world, point)
+        val selection = synchronized(lock) {
+            if (closed) return
+            selections[id].also {
+                if (it == null) selections[id] = Selection(worldId, world, point)
             }
-            player.sendMessage("接触网起点：(${point.x}, ${point.y}, ${point.z})；右键选终点并创建。")
-            return
         }
-        val selection = synchronized(lock) { if (closed) null else selections[id] }
         if (selection == null) {
-            player.sendMessage("请先左键方块选择接触网起点。")
+            player.sendMessage("接触网起点：(${point.x}, ${point.y}, ${point.z})；已吸附到方块的垂直棱，右键继续铺设，左键取消。")
             return
         }
         if (selection.worldIdentity !== world) {
             synchronized(lock) { if (selections[id] === selection) selections.remove(id) }
-            player.sendMessage("起点不在当前世界，请重新左键选择。")
+            player.sendMessage("起点不在当前世界，请重新右键选择。")
             return
         }
         if (selection.start == point) {
@@ -134,7 +133,7 @@ class WireWandCommand internal constructor(
             createSpan(selection.worldId, selection.worldIdentity, selection.start, point)
         } catch (failure: Throwable) {
             logCreationFailure(selection, point, failure)
-            complete(player, id, selection, null, failure)
+            complete(player, id, selection, point, null, failure)
             return
         }
         player.sendMessage("正在创建接触网……")
@@ -143,7 +142,7 @@ class WireWandCommand internal constructor(
             if (isClosed()) return@whenComplete
             try {
                 scheduler.run(plugin, { _ ->
-                    if (plugin.isEnabled) complete(player, id, selection, span, failure)
+                    if (plugin.isEnabled) complete(player, id, selection, point, span, failure)
                 }, null)
             } catch (_: IllegalPluginAccessException) {
                 // Disable can retire the plugin between the closed check and scheduling this completion.
@@ -153,23 +152,16 @@ class WireWandCommand internal constructor(
 
     private fun clickedPoint(event: PlayerInteractEvent): WirePoint? {
         val block = event.clickedBlock ?: return null
-        if (event.action == Action.RIGHT_CLICK_BLOCK) {
-            val point = event.interactionPoint ?: return null
-            return WirePoint(point.x, point.y, point.z)
-        }
-        val eye = event.player.eyeLocation
-        // LEFT_CLICK_BLOCK has no packet interactionPoint. Trace only its event block and precise shape.
-        // The farthest cube corner bounds this block's ray interval without imposing a separate reach limit.
-        fun furthest(axis: Double, blockAxis: Int) = max(abs(axis - blockAxis), abs(axis - (blockAxis + 1.0)))
-        val dx = furthest(eye.x, block.x)
-        val dy = furthest(eye.y, block.y)
-        val dz = furthest(eye.z, block.z)
-        val distance = Math.nextUp(sqrt(dx * dx + dy * dy + dz * dz))
-        val hit = block.rayTrace(eye, eye.direction, distance, FluidCollisionMode.NEVER)?.hitPosition ?: return null
-        return WirePoint(hit.x, hit.y, hit.z)
+        val point = event.interactionPoint ?: return null
+        // The nearest of this block's four vertical edges keeps the packet's exact height.
+        val x = block.x.toDouble()
+        val z = block.z.toDouble()
+        return WirePoint(x + if (point.x - x >= 0.5) 1.0 else 0.0, point.y,
+            z + if (point.z - z >= 0.5) 1.0 else 0.0)
     }
 
-    private fun complete(player: Player, id: UUID, selection: Selection, span: WireSpanDefinition?, failure: Throwable?) {
+    private fun complete(player: Player, id: UUID, selection: Selection, end: WirePoint,
+                         span: WireSpanDefinition?, failure: Throwable?) {
         val world = player.world
         val accepted = synchronized(lock) {
             if (closed || selections[id] !== selection) false
@@ -177,13 +169,14 @@ class WireWandCommand internal constructor(
                 selections.remove(id)
                 false
             } else {
-                if (failure == null) selections.remove(id) else selection.pending = false
+                if (failure == null) selections[id] = Selection(selection.worldId, selection.worldIdentity, end)
+                else selection.pending = false
                 true
             }
         }
         if (!accepted) return
         if (failure == null) {
-            player.sendMessage("接触网已创建并保存：${checkNotNull(span).id}")
+            player.sendMessage("接触网已创建并保存：${checkNotNull(span).id}；终点已作为下一段起点，右键继续铺设，左键取消。")
         } else {
             player.sendMessage("接触网创建失败，请重新右键选择终点重试。")
         }

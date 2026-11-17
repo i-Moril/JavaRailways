@@ -14,7 +14,7 @@ yaw 为绕世界 +Y 的角度。字段严格完整，未知版本/字段、非�
 Codec 复用公开 `Json.Default`；字段由手工 JSON tree 与严格 decoder 管理，不调用跨插件 Kotlin
 `Function1` 的 Json builder。SimpleDisplays 的 Kotlin library 与宿主 serialization 可来自不同 classloader，
 即便字节相同也不能把该 callback 传给宿主。独立 classloader fixture 必须覆盖真实 codec/store。
-临时两点 wand 通过此 store 保存新增跨段；没有完整编辑 GUI、修改/删除或撤销。
+临时连续铺设 wand 通过此 store 保存新增跨段；没有完整编辑 GUI、修改/删除或撤销。
 
 启用时独立 worker 安装缺失的 `wires/scripts/default.js`、`wires/poles/default.yml`，捕获目录中的
 UTF-8 普通文件；文件名去后缀为资源 ID。柱体复用公开 `api.model.asset.ModelAssetYamlCompiler`
@@ -35,17 +35,35 @@ UTF-8 普通文件；文件名去后缀为资源 ID。柱体复用公开 `api.mo
 owned worker 最后调用并异步观察 closeOwner，不能在 region/event 线程 join。
 接触网失败不阻断原有 display provider。游戏内外观、视距裁剪和客户端帧时间需单独验收。
 
-### 临时两点 wand
+### 临时连续铺设 wand（CURRENT）
 
+Decorations 的 `WireWandCommand` 负责临时选点与连续铺设状态，复用现有 `WireWorldRuntime.createSpan`。
 `/decorations wand wire` 发放带 `wire_wand` BYTE 标记的 BLAZE_ROD，权限 `decorations.wire-wand` 默认 OP。
-仅主手标记物品处理交互；普通物品不受影响。左键记录起点，右键记录终点并创建 default 跨段。
-右键使用事件自带的 `interactionPoint`，保留实际点击坐标；左键事件没有该数据，
-对 clickedBlock 使用公开 `Block.rayTrace` 得到表面点。右键缺少坐标或左键射线未命中时报告选点失败，
-不得改用方块中心或用当前视角覆盖右键的原始点击位置。取消 wand 的方块/物品动作及破坏事件，保证选点不破坏挂点。
+仅主手标记物品处理交互；普通物品不受影响。右键方块首次记录起点，再次右键提交 default 跨段。
+创建与保存成功后，用该终点建立新的选点状态，后续右键从此处继续；例如依次点击 A/B/C 形成 A→B、B→C。
+失败保留原起点并解除在途标记，允许重新右键重试；在途重复右键不得再次提交。
+
+右键只读取事件自带的世界坐标 `interactionPoint`，再吸附到 clickedBlock 的最近一条竖直网格棱。
+分别比较 X/Z 到该方块低/高边界的距离，局部坐标 `< 0.5` 取低边界，`>= 0.5` 取高边界；Y 原样保留。
+方块坐标来自 clickedBlock，负坐标同样按它的边界计算，不能用整数截断世界坐标。
+例如方块 (-2,65,4) 上的点击 (-1.8,65.375,4.9) 得到 (-2,65.375,5)；
+中线点击 (-1.5,65.375,4.5) 得到 (-1,65.375,5)。不得将 Y 取整、移到棱中点或选取水平棱。
+右键缺少点击方块或点击坐标时不能提交；缺少坐标报告选点失败，不改用方块中心或当前视线射线。
+两次点击吸附为同一点时仍按既有零长度规则拒绝，保留当前起点。
+
+左键方块或空气清除当前选点，不需要方块表面坐标，也不调用 `Block.rayTrace`。
+左键清除选择后，已提交的跨段创建照常完成；旧完成回调不能恢复已清除的选择，或覆盖后来新选的起点。
+取消 wand 的方块/物品动作及破坏事件，保证选点不破坏挂点。
 选点为每玩家内存状态，quit/world change/disable 清除；异步完成必须回 entity scheduler，
-并核对 exact selection/world，不能清除新选点。重复右键在途仅提交一次，失败保留起点供重试。
+并核对 exact selection/world；相同 UUID 的替换 World 同样不能接受旧回调。
 创建失败的原始异常连同 world UUID/start/end 只记录到服务端日志；玩家只收到固定简短重试提示。
 退休回调仍保留真实失败诊断，世界退休的正常 CancellationException 不记警告。
+
+每次点击的坐标吸附和状态处理为 O(1)，选点内存随有选择的玩家数增长；生成与保存仍走原有 worker，
+不增加 tick 轮询。持久化仍为自由坐标和既有 schema 1；只对新选点吸附，不改写已保存端点，资源与标记无迁移。
+`WireWandCommandTest` 必须覆盖 A→B→C 连续铺设、保存成功前不能推进、在途重复点击、同步/异步失败重试、
+左键方块/空气取消、取消后重选与旧成功/失败回调、生命周期清除、正负坐标和中线吸附、保留小数 Y、
+已在竖棱上的点与吸附后同点拒绝，并保持主手/权限、线程归属及仅服务端记录原始错误的断言。
 
 `WireWorldRuntime.createSpan` 在既有 worker 上与初始 load 和其他追加串行化，复用 default JS、
 prepareModels 和公开模型句柄，只生成新跨段。成功保留全部旧 spans/poles/handles，并用既有 schema 1 保存；

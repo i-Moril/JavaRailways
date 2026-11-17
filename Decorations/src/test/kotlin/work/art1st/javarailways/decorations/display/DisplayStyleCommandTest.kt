@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import work.art1st.javarailways.decorations.api.display.DisplayStyleSelection
 import work.art1st.javarailways.decorations.api.display.DisplayStyleService
+import work.art1st.javarailways.decorations.wire.WireWandCommand
 import java.lang.reflect.Proxy
 import java.util.UUID
 import java.util.function.Consumer
@@ -38,7 +39,7 @@ class DisplayStyleCommandTest {
             "sendMessage" -> { assertTrue(owner); messages.add(args!![0].toString()); null }
             else -> null
         } }
-        val plugin = proxy<Plugin> { name, _ -> if (name == "isEnabled") true else null }
+        val plugin = proxy<Plugin> { name, _ -> when (name) { "isEnabled" -> true; "getName" -> "Decorations"; "namespace" -> "decorations"; else -> null } }
         val operations = mutableListOf<String>()
         val styles = object : DisplayStyleService {
             private var selectedOverride: String? = null
@@ -63,7 +64,7 @@ class DisplayStyleCommandTest {
             }
         }
         val style = DisplayStyleCommand(plugin, styles)
-        val router = DecorationsCommand(DisplayDistanceCommand(plugin, DisplayDistanceSettings()) {}, style)
+        val router = DecorationsCommand(DisplayDistanceCommand(plugin, DisplayDistanceSettings()) {}, style, WireWandCommand(plugin) { null })
         val command = object : Command("decorations") {
             override fun execute(sender: CommandSender, label: String, args: Array<out String>) = true
         }

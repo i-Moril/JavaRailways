@@ -22,6 +22,7 @@ import work.art1st.javarailways.decorations.display.DisplayDistanceConfig
 import work.art1st.javarailways.decorations.display.DisplayDistanceSettings
 import work.art1st.javarailways.decorations.display.DisplayStyleBundles
 import work.art1st.javarailways.decorations.integration.simpledisplays.OptionalSimpleDisplays
+import work.art1st.javarailways.decorations.wire.WireWandCommand
 import work.art1st.javarailways.decorations.wire.WireWorldLifecycleListener
 import work.art1st.javarailways.decorations.wire.WireWorldRuntime
 import java.util.logging.Level
@@ -32,6 +33,7 @@ class DecorationsPlugin : JavaPlugin() {
     private var distanceSettings: DisplayDistanceSettings? = null
     private var displayStyles: RuntimeDisplayStyles? = null
     private var wires: WireWorldRuntime? = null
+    private var wireWand: WireWandCommand? = null
 
     override fun onEnable() {
         saveDefaultConfig()
@@ -61,9 +63,13 @@ class DecorationsPlugin : JavaPlugin() {
                 logger.warning("Existing package '$name' has invalid ${DisplayPartProvider.TYPE_ID} definitions: $reason")
             }
             val activeRegistration = checkNotNull(registration)
+            val wand = WireWandCommand(this) { wires }
+            wireWand = wand
+            server.pluginManager.registerEvents(wand, this)
             val commands = DecorationsCommand(
                 DisplayDistanceCommand(this, distances, activeRegistration::refreshAudience),
                 DisplayStyleCommand(this, styles),
+                wand,
             )
             checkNotNull(getCommand("decorations")) { "Decorations command is missing from plugin.yml" }.apply {
                 setExecutor(commands)
@@ -78,6 +84,7 @@ class DecorationsPlugin : JavaPlugin() {
             }, this)
         } catch (failure: Throwable) {
             clearDistanceInputs()
+            closeWireWand()
             try { clearStyleInputs() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
             try {
                 registration?.closeAsync()?.whenComplete { _, cleanup ->
@@ -94,6 +101,7 @@ class DecorationsPlugin : JavaPlugin() {
 
     override fun onDisable() {
         clearDistanceInputs()
+        closeWireWand()
         closeWires()
         try { clearStyleInputs() } catch (failure: Exception) {
             logger.log(Level.WARNING, "Failed to close Decorations display styles", failure)
@@ -130,6 +138,11 @@ class DecorationsPlugin : JavaPlugin() {
             logger.log(Level.WARNING, "Failed to start Decorations wire decorations", failure)
             closeWires()
         }
+    }
+
+    private fun closeWireWand() {
+        wireWand?.close()
+        wireWand = null
     }
 
     private fun closeWires() {

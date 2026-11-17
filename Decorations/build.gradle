@@ -69,7 +69,11 @@ bukkitPluginYaml {
     libraries.add('org.graalvm.js:js-language:24.2.2')
     libraries.add('org.graalvm.truffle:truffle-runtime:24.2.2')
     commands.register('decorations') {
-        description.set('Configure train display viewing distance and fixed-unit styles')
+        description.set('Configure train displays and create wire decorations')
+    }
+    permissions.register('decorations.wire-wand') {
+        description.set('Allows creating contact wires with the temporary wand')
+        getDefault().set(xyz.jpenilla.resourcefactory.bukkit.Permission.Default.OP)
     }
     permissions.register('decorations.display-style') {
         description.set('Allows changing fixed-unit train display styles')
@@ -94,7 +98,7 @@ def verifyPluginJar = tasks.register('verifyPluginJar') {
         def descriptor = jarTree.matching { include('plugin.yml') }.singleFile.getText('UTF-8')
         ['name: Decorations', 'main: work.art1st.javarailways.decorations.DecorationsPlugin',
          'api-version: 1.21.11', 'JavaRailways', 'SimpleDisplays', 'folia-supported: true',
-         'decorations:', 'decorations.display-distance:', 'decorations.display-style:',
+         'decorations:', 'decorations.display-distance:', 'decorations.display-style:', 'decorations.wire-wand:',
          'org.graalvm.polyglot:polyglot:24.2.2', 'org.graalvm.js:js-language:24.2.2',
          'org.graalvm.truffle:truffle-runtime:24.2.2'].each { text ->
             if (!descriptor.contains(text)) throw new GradleException("Decorations plugin.yml is missing: ${text}")

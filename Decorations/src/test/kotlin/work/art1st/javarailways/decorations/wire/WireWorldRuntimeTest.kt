@@ -34,6 +34,7 @@ import java.nio.file.Path
 import java.util.Optional
 import java.util.UUID
 import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.CopyOnWriteArrayList
@@ -362,13 +363,270 @@ class WireWorldRuntimeTest {
         assertEquals(1, models.ownerCloseCalls.get())
     }
 
+    @Test fun `queued creations append to worker definition and leave existing spans poles and handles intact`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        val originalSpan = span()
+        val pole = WirePoleDefinition("pole", "default", WirePoint(3.0, 60.0, 0.0), 90.0)
+        val saved = arrayListOf<WireWorldDefinition>()
+        val runtime = runtime(worker, models,
+            loadWorld = { WireWorldDefinition(worldId, listOf(originalSpan), listOf(pole)) },
+            loadAssets = { WireAssets(mapOf("default" to SCRIPT), mapOf("default" to poleAsset())) },
+            saveWorld = { assertTrue(worker.running); saved.add(it) },
+        )
+        try {
+            runtime.start()
+            runtime.install(worldId, identity, "world")
+            worker.drain()
+            val originalHandles = models.created.toList()
+            val first = runtime.createSpan(worldId, identity, WirePoint(5.0, 70.0, 0.0), WirePoint(15.0, 71.0, 0.0)).toCompletableFuture()
+            val second = runtime.createSpan(worldId, identity, WirePoint(15.0, 71.0, 0.0), WirePoint(25.0, 72.0, 0.0)).toCompletableFuture()
+            assertFalse(first.isDone)
+            assertFalse(second.isDone)
+            worker.drain()
+            assertEquals(listOf(2, 3), saved.map { it.spans.size })
+            assertEquals(listOf(originalSpan, first.join(), second.join()), saved.last().spans)
+            assertEquals(listOf(pole), saved.last().poles)
+            assertNotEquals(first.join().id, second.join().id)
+            listOf(first.join(), second.join()).forEach { assertEquals(it.id, UUID.fromString(it.id).toString()); assertEquals("default", it.script) }
+            assertEquals(7, models.created.size)
+            assertTrue(originalHandles.all { !it.closed && it.presentations.size == 1 })
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `creation queued behind absent load writes the existing current schema store`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val store = WireWorldStore(folder)
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        val runtime = runtime(worker, models, store::load, saveWorld = store::save)
+        try {
+            runtime.start()
+            runtime.install(worldId, identity, "empty")
+            val result = runtime.createSpan(worldId, identity, WirePoint(0.0, 70.0, 0.0), WirePoint(40.0, 70.0, 0.0)).toCompletableFuture()
+            worker.drain()
+            assertEquals(listOf(result.join()), store.load(worldId)!!.spans)
+            assertTrue(store.load(worldId)!!.poles.isEmpty())
+            assertEquals(2, models.created.size)
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `save failure rolls back only new handles and next edit retains original definition`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        val original = span()
+        val diskFailure = IOException("cannot replace author file")
+        val attempted = arrayListOf<WireWorldDefinition>()
+        val runtime = runtime(worker, models, { WireWorldDefinition(worldId, listOf(original), emptyList()) },
+            saveWorld = { attempted.add(it); if (attempted.size == 1) throw diskFailure },
+        )
+        try {
+            runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+            val failed = runtime.createSpan(worldId, identity, WirePoint(0.0, 75.0, 0.0), WirePoint(40.0, 75.0, 0.0)).toCompletableFuture()
+            worker.drain()
+            assertSame(diskFailure, assertThrows(java.util.concurrent.CompletionException::class.java) { failed.join() }.cause)
+            assertTrue(models.created.take(2).none { it.closed })
+            assertTrue(models.created.drop(2).all { it.closed })
+            val successful = runtime.createSpan(worldId, identity, WirePoint(0.0, 80.0, 0.0), WirePoint(40.0, 80.0, 0.0)).toCompletableFuture()
+            worker.drain()
+            assertEquals(listOf(original, successful.join()), attempted.last().spans)
+            assertFalse(attempted.last().spans.contains(attempted.first().spans.last()))
+            assertEquals(6, models.created.size)
+            assertTrue(models.created.takeLast(2).none { it.closed })
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `generation create and submit failures preserve prior world and never save`() {
+        for (phase in listOf("generation", "create", "submit")) {
+            val worker = ControlledWorker()
+            val models = RecordingModels()
+            val worldId = UUID.randomUUID()
+            val identity = Any()
+            val script = "function generate(start, end) { if (start.x < 0) throw new Error('author generator failure'); return output(start, end); }\n" +
+                SCRIPT.replace("function generate", "function output")
+            var saves = 0
+            val runtime = runtime(worker, models, { WireWorldDefinition(worldId, listOf(span()), emptyList()) },
+                loadAssets = { WireAssets(mapOf("default" to script), emptyMap()) }, saveWorld = { saves++ })
+            try {
+                runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+                if (phase == "create") models.failCreateAt = 4
+                if (phase == "submit") models.beforeCreateReturns = { if (models.created.size == 4) it.submitFailure = IOException("submit refused") }
+                val result = runtime.createSpan(worldId, identity, WirePoint(if (phase == "generation") -1.0 else 1.0, 75.0, 0.0), WirePoint(40.0, 75.0, 0.0)).toCompletableFuture()
+                worker.drain()
+                assertTrue(result.isCompletedExceptionally, phase)
+                assertEquals(0, saves, phase)
+                assertTrue(models.created.take(2).none { it.closed }, phase)
+                assertTrue(models.created.drop(2).all { it.closed }, phase)
+                assertTrue(failures.isEmpty())
+            } finally { runtime.closeAsync(); worker.drain() }
+        }
+    }
+
+    @Test fun `equal endpoints and wrong world identity do not queue edits or save`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        var saves = 0
+        val runtime = runtime(worker, models, { null }, saveWorld = { saves++ })
+        try {
+            runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+            val point = WirePoint(1.0, 70.0, 2.0)
+            val equal = runtime.createSpan(worldId, identity, point, point).toCompletableFuture()
+            val wrongWorld = runtime.createSpan(worldId, Any(), point, WirePoint(2.0, 70.0, 2.0)).toCompletableFuture()
+            assertTrue(equal.isCompletedExceptionally)
+            assertTrue(wrongWorld.isCompletedExceptionally)
+            worker.drain()
+            assertEquals(0, saves)
+            assertTrue(models.created.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `failed initial load never becomes an editable empty world`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        var saves = 0
+        val runtime = runtime(worker, models, { throw IOException("damaged document") }, saveWorld = { saves++ })
+        try {
+            runtime.start(); runtime.install(worldId, identity, "damaged")
+            val queued = runtime.createSpan(worldId, identity, WirePoint(0.0, 70.0, 0.0), WirePoint(40.0, 70.0, 0.0)).toCompletableFuture()
+            worker.drain()
+            assertTrue(queued.isCompletedExceptionally)
+            assertTrue(runtime.createSpan(worldId, identity, WirePoint(0.0, 70.0, 0.0), WirePoint(40.0, 70.0, 0.0)).toCompletableFuture().isCompletedExceptionally)
+            assertEquals(0, saves)
+            assertTrue(models.created.isEmpty())
+            assertEquals(1, failures.size)
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `retirement fails queued edit immediately and new world instance receives no stale creation`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val oldWorld = Any()
+        val newWorld = Any()
+        var saves = 0
+        val runtime = runtime(worker, models, { null }, saveWorld = { saves++ })
+        try {
+            runtime.start(); runtime.install(worldId, oldWorld, "old"); worker.drain()
+            val result = runtime.createSpan(worldId, oldWorld, WirePoint(0.0, 70.0, 0.0), WirePoint(40.0, 70.0, 0.0)).toCompletableFuture()
+            runtime.remove(worldId, oldWorld)
+            assertThrows(CancellationException::class.java) { result.join() }
+            runtime.install(worldId, newWorld, "new")
+            worker.drain()
+            assertEquals(0, saves)
+            assertTrue(models.created.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `retirement before create returns closes new handle and does not persist`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val oldWorld = Any()
+        val newWorld = Any()
+        var saves = 0
+        val runtime = runtime(worker, models, { null }, saveWorld = { saves++ })
+        models.beforeCreateReturns = {
+            runtime.remove(worldId, oldWorld)
+            runtime.install(worldId, newWorld, "new")
+        }
+        try {
+            runtime.start(); runtime.install(worldId, oldWorld, "old"); worker.drain()
+            val result = runtime.createSpan(worldId, oldWorld, WirePoint(0.0, 70.0, 0.0), WirePoint(40.0, 70.0, 0.0)).toCompletableFuture()
+            worker.drain()
+            assertThrows(CancellationException::class.java) { result.join() }
+            assertEquals(0, saves)
+            assertTrue(models.created.single().closed)
+            assertTrue(models.created.single().presentations.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `retirement cancels an active creation guest and lets queued world work finish`() {
+        val worker = Executors.newSingleThreadExecutor()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        var saves = 0
+        val runtime = runtime(worker, models, { null },
+            loadAssets = { WireAssets(mapOf("default" to "function generate() { while (true) {} }"), emptyMap()) },
+            saveWorld = { saves++ },
+        )
+        try {
+            runtime.start(); runtime.install(worldId, identity, "world")
+            worker.submit {}.get(20, TimeUnit.SECONDS)
+            val result = runtime.createSpan(worldId, identity, WirePoint(0.0, 70.0, 0.0), WirePoint(40.0, 70.0, 0.0)).toCompletableFuture()
+            assertThrows(java.util.concurrent.TimeoutException::class.java) { result.get(1, TimeUnit.SECONDS) }
+            runtime.remove(worldId, identity)
+            assertThrows(CancellationException::class.java) { result.join() }
+            worker.submit {}.get(20, TimeUnit.SECONDS)
+            assertEquals(0, saves)
+            assertTrue(models.created.isEmpty())
+            assertTrue(failures.isEmpty())
+        } finally {
+            runtime.closeAsync().toCompletableFuture().get(20, TimeUnit.SECONDS)
+            assertTrue(worker.awaitTermination(20, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun `accepted save stays outside lifecycle lock and restores after unload during IO`() {
+        val worker = Executors.newSingleThreadExecutor()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val oldWorld = Any()
+        val newWorld = Any()
+        val enteredSave = CountDownLatch(1)
+        val finishSave = CountDownLatch(1)
+        var persisted: WireWorldDefinition? = null
+        val runtime = runtime(worker, models, { persisted }, saveWorld = {
+            enteredSave.countDown()
+            check(finishSave.await(20, TimeUnit.SECONDS))
+            persisted = it
+        })
+        try {
+            runtime.start(); runtime.install(worldId, oldWorld, "old")
+            worker.submit {}.get(20, TimeUnit.SECONDS)
+            val result = runtime.createSpan(worldId, oldWorld, WirePoint(0.0, 70.0, 0.0), WirePoint(40.0, 70.0, 0.0)).toCompletableFuture()
+            assertTrue(enteredSave.await(20, TimeUnit.SECONDS))
+            CompletableFuture.runAsync {
+                runtime.remove(worldId, oldWorld)
+                runtime.install(worldId, newWorld, "new")
+            }.get(5, TimeUnit.SECONDS)
+            assertTrue(models.created.all { it.closed })
+            assertFalse(result.isDone) // Already accepted saves are not reported complete before IO ends.
+            finishSave.countDown()
+            val savedSpan = result.get(20, TimeUnit.SECONDS)
+            worker.submit {}.get(20, TimeUnit.SECONDS)
+            assertEquals(listOf(savedSpan), persisted!!.spans)
+            assertEquals(4, models.created.size)
+            assertTrue(models.created.take(2).all { it.closed && it.presentations.size == 1 })
+            assertTrue(models.created.takeLast(2).none { it.closed })
+            assertTrue(failures.isEmpty())
+        } finally {
+            finishSave.countDown()
+            runtime.closeAsync().toCompletableFuture().get(20, TimeUnit.SECONDS)
+            assertTrue(worker.awaitTermination(20, TimeUnit.SECONDS))
+        }
+    }
+
     private fun runtime(
         worker: ExecutorService,
         models: RecordingModels,
         loadWorld: (UUID) -> WireWorldDefinition?,
         installDefaults: () -> Unit = {},
         loadAssets: () -> WireAssets = { WireAssets(mapOf("default" to SCRIPT), emptyMap()) },
-    ) = WireWorldRuntime(owner, folder, models, installDefaults, worker, loadAssets, loadWorld) { message, failure ->
+        saveWorld: (WireWorldDefinition) -> Unit = {},
+    ) = WireWorldRuntime(owner, folder, models, installDefaults, worker, loadAssets, loadWorld, saveWorld) { message, failure ->
         failures.add(message to failure)
     }
 

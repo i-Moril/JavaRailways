@@ -11,7 +11,7 @@ CURRENT：Decorations hard-depend JavaRailways，soft-depend SimpleDisplays。�
 id/model/position/yawDegrees，不保存展示实体、生成几何、轨道或柱体挂点引用。每个坐标为世界格数；
 yaw 为绕世界 +Y 的角度。字段严格完整，未知版本/字段、非有限坐标、同类重复 ID 拒绝；不存在文档表示空，
 损坏或不可读文档报错并保留。save 用同目录临时文件和原子替换，先确认原文档可读，不写入损坏源。
-本批没有编辑命令、工具、GUI、撤销或自动保存；以后编辑功能复用此 store。
+临时两点 wand 通过此 store 保存新增跨段；没有完整编辑 GUI、修改/删除或撤销。
 
 启用时独立 worker 安装缺失的 `wires/scripts/default.js`、`wires/poles/default.yml`，捕获目录中的
 UTF-8 普通文件；文件名去后缀为资源 ID。柱体复用公开 `api.model.asset.ModelAssetYamlCompiler`
@@ -27,10 +27,27 @@ UTF-8 普通文件；文件名去后缀为资源 ID。柱体复用公开 `api.mo
 柱体单独模型、自由位置和 yaw；不得把 selectionBoxes 当作客户端裁剪边界。
 
 已加载世界和后续 WorldLoad 均安装；accepted WorldUnload、替换和 disable 先退休 token 再清理。
-相同 UUID 的旧 World 实例、旧任务结果不能影响新实例。create/submit 失败关闭该世界所有已取得的句柄；
+相同 UUID 的旧 World 实例、旧任务结果不能影响新实例。初始加载 create/submit 失败关闭该世界所有已取得的句柄；
 宿主未注册世界时公开 create 拒绝并诊断，不私查 WorldManager、不轮询重试。disable 取消活动 guest，
 owned worker 最后调用并异步观察 closeOwner，不能在 region/event 线程 join。
 接触网失败不阻断原有 display provider。游戏内外观、视距裁剪和客户端帧时间需单独验收。
+
+### 临时两点 wand
+
+`/decorations wand wire` 发放带 `wire_wand` BYTE 标记的 BLAZE_ROD，权限 `decorations.wire-wand` 默认 OP。
+仅主手标记物品处理交互；普通物品不受影响。左键记录起点，右键记录终点并创建 default 跨段。
+右键使用事件自带的 `interactionPoint`，保留实际点击坐标；左键事件没有该数据，
+对 clickedBlock 使用公开 `Block.rayTrace` 得到表面点。右键缺少坐标或左键射线未命中时报告选点失败，
+不得改用方块中心或用当前视角覆盖右键的原始点击位置。取消 wand 的方块/物品动作及破坏事件，保证选点不破坏挂点。
+选点为每玩家内存状态，quit/world change/disable 清除；异步完成必须回 entity scheduler，
+并核对 exact selection/world，不能清除新选点。重复右键在途仅提交一次，失败保留起点供重试。
+
+`WireWorldRuntime.createSpan` 在既有 worker 上与初始 load 和其他追加串行化，复用 default JS、
+prepareModels 和公开模型句柄，只生成新跨段。成功保留全部旧 spans/poles/handles，并用既有 schema 1 保存；
+存档形状和版本不变。生成/create/submit/save 失败仅回滚新句柄；损坏初始文档不能当作空世界编辑。
+生命周期锁内检查 exact world 并接受保存，磁盘 IO 在锁外执行。接受前退休立即使 pending future 失败，
+并取消活动 guest；接受保存后即使卸载也允许该存档操作完成，替换世界在同 worker 后续加载中恢复，
+但旧任务不能向新实例提交句柄。future 成功仅证明保存及公开 submit 接受，不证明实际实体已生成或客户端已显示。
 
 `DecorationsPlugin` 先发现可选服务，再注册 `decorations:display` provider，检查已有包失败并记录诊断；disable 先关闭注册，再关闭可选服务连接。DisplayPartConfig 严格校验 category/interior/width/height 和可选template，payload schema-version 为 1。template缺省null/省略保持类别默认；显式值必须为有效模板ID，并在validate/open对exact owning-car captured resources校验，未知或缺resources立即拒绝，不能回退掩盖错误。优先级屏幕template > 包类别default；两者均缺保持无生成内容。
 

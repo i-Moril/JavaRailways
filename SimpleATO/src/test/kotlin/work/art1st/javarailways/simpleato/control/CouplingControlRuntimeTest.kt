@@ -27,6 +27,8 @@ import work.art1st.javarailways.core.physics.rail.RailLocationWithoutFacing
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.physics.train.*
 import work.art1st.javarailways.core.util.AsyncTickTestSupport
+import work.art1st.javarailways.simpleato.api.ato.MotionReferenceConstraint
+import work.art1st.javarailways.simpleato.api.ato.TrainControlFrame
 import work.art1st.javarailways.simpleato.api.atp.AtpReason
 import work.art1st.javarailways.simpleato.api.atp.AtpTarget
 

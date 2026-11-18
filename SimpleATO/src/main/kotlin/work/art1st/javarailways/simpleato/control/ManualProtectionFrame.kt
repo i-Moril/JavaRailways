@@ -11,6 +11,8 @@ import work.art1st.javarailways.basic.api.rail.OperationalSpeedLimitTransition
 import work.art1st.javarailways.core.api.physics.train.Train
 import work.art1st.javarailways.core.api.physics.train.TrainEndSide
 import work.art1st.javarailways.basic.api.route.CouplingContactAuthority
+import work.art1st.javarailways.simpleato.api.ato.MotionReferenceConstraint
+import work.art1st.javarailways.simpleato.api.ato.TrainControlFrame
 import work.art1st.javarailways.simpleato.api.atp.AtpTarget
 
 /** Unrouted manual driving supervises visible physical track, obstacles and native speed limits. */

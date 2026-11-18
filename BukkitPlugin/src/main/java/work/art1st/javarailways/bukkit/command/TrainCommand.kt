@@ -4,6 +4,8 @@ import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import org.joml.Vector3d
 import org.joml.Vector3dc
+import work.art1st.javarailways.simpleato.api.atp.acknowledgeAtp
+import work.art1st.javarailways.simpleato.api.atp.isAtpAcknowledgementRequired
 import work.art1st.javarailways.simpleato.controller.SimpleATO
 import work.art1st.javarailways.simpleato.simpleAtoWorldDataOrNull
 import work.art1st.javarailways.simpleato.api.coupling.CouplingModeEntryResult
@@ -136,9 +138,9 @@ object TrainCommand {
         val train = findDrivenTrain(sender, world as? CoreWorld ?: return true) ?: run {
             sender.sendMessage("请先坐在驾驶座上"); return true
         }
-        val runtime = world.simpleAtoWorldDataOrNull?.controlRuntime ?: return true
+        world.simpleAtoWorldDataOrNull ?: return true
         when (args.firstOrNull()?.lowercase() ?: "status") {
-            "status" -> sender.sendMessage(if (runtime.isAcknowledgementRequired(train)) "ATP 制动保持中" else "ATP 正常")
+            "status" -> sender.sendMessage(if (train.isAtpAcknowledgementRequired()) "ATP 制动保持中" else "ATP 正常")
             "release" -> {
                 val manager = BukkitPlugin.INSTANCE.trainControlManager
                 val session = manager.sessionFor(sender)
@@ -156,7 +158,7 @@ object TrainCommand {
                             world.getTrain(train.id) === train && train.controller === controller &&
                             (if (session != null) manager.sessionFor(train) === session && session.playerId == playerId
                              else playerControllers[playerId] === controller)) { "驾驶员或控制器已变化，请重新请求" }
-                        if (runtime.acknowledge(train)) listOf("已请求解除 ATP；下一次安全检查通过且停车后解除")
+                        if (train.acknowledgeAtp()) listOf("已请求解除 ATP；下一次安全检查通过且停车后解除")
                         else listOf("没有可解除的 ATP 干预")
                     } finally { pendingAtpAcknowledgements.remove(playerId, request) }
                 })

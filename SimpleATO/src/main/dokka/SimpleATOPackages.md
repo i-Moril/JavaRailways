@@ -1,10 +1,14 @@
 # Package work.art1st.javarailways.simpleato.api.ato
 
-SimpleATO安全参数、controller skeleton、planner、world-local Stall coordinator 与结构化诊断。Coordinator 同时驱动 Basic 的通用物理 safety interlock。
+SimpleATO 安全参数、控制器基类、控制输入及世界级 Stall 协调。子类可通过 `plan` 提供运行速度需求，也可通过 `motionControlFrame` 替换整份控制输入，包括运行目标、ATP 目标、坡度和输入不可用的原因。
 
 # Package work.art1st.javarailways.simpleato.api.constraint
 
-owner-scoped 的速度、停车、跟车和移动授权约束，以及取最严格限制的 manager。
+按来源标识的速度、停车、跟车和移动授权约束。
+
+# Package work.art1st.javarailways.simpleato.api.atp
+
+ATP 防护目标与判定值，以及查询列车 ATP 干预状态和请求确认的接口。
 
 # Package work.art1st.javarailways.simpleato.api.mission
 

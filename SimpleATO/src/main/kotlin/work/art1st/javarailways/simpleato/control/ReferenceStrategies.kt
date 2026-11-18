@@ -1,19 +1,21 @@
 package work.art1st.javarailways.simpleato.control
 
+import work.art1st.javarailways.simpleato.api.ato.MotionReferenceConstraint
+import work.art1st.javarailways.simpleato.api.ato.OperatingPrecisionStatus
 import work.art1st.javarailways.basic.api.ato.VehicleControlCommand
 import work.art1st.javarailways.basic.api.ato.VehicleControlCapabilities
 import work.art1st.javarailways.basic.api.ato.VehicleControlState
 import work.art1st.javarailways.basic.api.ato.VehicleHandleCapability
 import kotlin.math.*
 
-class DrivingReferenceStrategy {
+internal class DrivingReferenceStrategy {
     fun select(reference: NominalMotionReference, input: MotionReferenceInput,
         admissible: (VehicleControlCommand) -> Boolean = { true }): ReferenceControlDecision =
         decide(reference, input, null, admissible, false).first
 }
 
 /** Worker-owned strategy state; reset when the executor changes mission or leaves stopping. */
-class StoppingReferenceStrategy {
+internal class StoppingReferenceStrategy {
     private var releaseTarget: String? = null
     private var previousDistance = Double.POSITIVE_INFINITY
 

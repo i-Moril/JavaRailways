@@ -14,15 +14,17 @@
 
 ## 2. SimpleATO / Basic · ATO 继承与动力学
 
-等待确认第三方保护能力。现有 protected motionControlFrame 允许替换整份参考目标、ATP 目标及坡度输入。保留完整替换只需整理现有值契约。仅允许追加限制则需要区分内置控制器与第三方的扩展入口，并保留由宿主提供的基础保护目标。
+已完成。第三方子类可继续完整替换 motionControlFrame，本批公开现有控制帧的值契约，保留执行器对该值的处理。Core 632 项、Basic 526 项、SimpleATO 917 项和 BukkitPlugin 976 项常规测试通过。另用仓库当前 S100 示例启用停车精度实验，三种停车方式在两个方向的六个场景均通过。旧冻结模型因部件动画格式过期在加载阶段被拒绝。Basic 和 SimpleATO 的 Dokka、Java 子类示例编译及模块边界检查均通过。离线验证跳过 WebUI 前端安装和构建。
 
 - 原样保留：TrainController.prepareConsistChange、ControllerConsistState、PreparedControllerStateUpdate、TrainActuator、ControlDemand 及车辆控制数据。
-- 简化后公开：AbstractATO 继续支持外部继承，普通子类用 plan 提供需求，保护目标以必要的值契约提供；停靠和手动接管时机保留。
+- 简化后公开：AbstractATO 子类用 plan 提供需求，或通过 motionControlFrame 替换完整的 TrainControlFrame。ATP 确认状态查询及请求通过 Train 操作访问。停靠和手动接管时机保留。
 - 转 Internal：RailwayControlRuntime、内置规划与可变约束管理。PreparedDynamicsChange 与 PreparedConfigurationDynamicsChange 成为 Basic、SimpleATO 和宿主之间的第一方配置接口。
 - 迁移：AbstractATO.kt:29 和 SimpleATO.kt:784 附近的 motionControlFrame 扩展，以及 SimpleATO.kt:821、:873 的来源注册和联挂授权读取。Bukkit TrainResourceReloader.kt:174 迁到配置热换入口。保留现有状态更新安装。
 - 校验：:Core:test :Basic:test :SimpleATO:test :BukkitPlugin:test。编译一个外部 AbstractATO 子类。覆盖控制器接管、编组变更、热换。
 
 ## 3. Core · 统一世界快照发布
+
+待确定公开的 TrainController.onPhysicsStatePublished 扩展回调时机。现有回调读到本轮单车帧，且异常会使本轮世界帧提交失败。统一发布后，公开的 Train 查询仅在世界帧提交后见到本轮结果。
 
 - 原样保留：RailwayWorldFrameSnapshot、TrainFrameSnapshot、CarFrameSnapshot、RailwayOccupancySnapshot 的值用途与世界 Pre/Post 时序。
 - 简化后公开：World 完整世界快照查询。Train.publishedFrame 保留签名，从相同世界快照按车取值。多车查询捕获一次。

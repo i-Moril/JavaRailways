@@ -23,6 +23,7 @@ import work.art1st.javarailways.core.physics.rail.RailLocationWithFacing
 import work.art1st.javarailways.core.physics.train.*
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.util.AsyncTickTestSupport
+import work.art1st.javarailways.simpleato.api.ato.TrainControlFrame
 import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
 import work.art1st.javarailways.simpleato.api.mission.*
 import work.art1st.javarailways.simpleato.controller.SimpleATO

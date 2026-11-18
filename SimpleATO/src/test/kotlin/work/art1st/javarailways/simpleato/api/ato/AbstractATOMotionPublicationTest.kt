@@ -3,20 +3,29 @@ package work.art1st.javarailways.simpleato.api.ato
 import work.art1st.javarailways.core.physics.train.setControllerForTest
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import work.art1st.javarailways.core.util.AsyncTickTestSupport
 import work.art1st.javarailways.basic.BasicWorldData
 import work.art1st.javarailways.basic.api.ato.ControlDemand
+import work.art1st.javarailways.basic.api.ato.VehicleControlCommand
 import work.art1st.javarailways.core.api.physics.World
+import work.art1st.javarailways.core.api.physics.WorldExecutionMode
 import work.art1st.javarailways.core.api.physics.train.Train
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
+import work.art1st.javarailways.core.physics.train.TestWorldFixture
 import work.art1st.javarailways.core.physics.train.createStraightRailFromSegments
 import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
+import work.art1st.javarailways.simpleato.api.atp.AtpReason
+import work.art1st.javarailways.simpleato.api.atp.AtpTarget
+import work.art1st.javarailways.simpleato.control.AtpDiagnosticContext
+import work.art1st.javarailways.simpleato.control.VehicleExecutionMode
 import work.art1st.javarailways.simpleato.testing.KinematicTrainActuator
 import work.art1st.javarailways.simpleato.testing.TestSimpleATOWorldDataRegistry
 
@@ -27,6 +36,56 @@ class AbstractATOMotionPublicationTest {
         reactionTimeSeconds = 0.0,
         safetyDistanceMeters = 2.0
     )
+
+    @ParameterizedTest
+    @EnumSource(WorldExecutionMode::class)
+    fun `controller can replace the entire control input`(mode: WorldExecutionMode) {
+        PhysicsCoordinator(1, automaticFallback = false).use { physics ->
+            TestWorldFixture.create(physics, mode).use { fixture ->
+                val world = fixture.world
+                val coordinator = AtoWorldCoordinator("custom-control-input", reportSink = {})
+                TestSimpleATOWorldDataRegistry.register(
+                    world, BasicWorldData(safetyInterlock = coordinator.safetyInterlock), coordinator
+                )
+                try {
+                    val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(200.0))
+                    val train = createTrainWithConfig("custom-control-input", rail, world, listOf(10.0))
+                    val actuator = KinematicTrainActuator(10.0, profile)
+                    val customFrame = TrainControlFrame(
+                        referenceTargets = listOf(MotionReferenceConstraint("custom/operating-stop", 12.0, 0.0)),
+                        protectionTargets = listOf(AtpTarget("custom/authority-end", 15.0, 0.0)),
+                        mostAdverseGrade = -0.01,
+                        unavailableReason = "custom input unavailable"
+                    )
+                    val ato = object : AbstractATO(train, world, actuator, profile, coordinator) {
+                        override fun plan(deltaTimeSeconds: Double) = ControlDemand(10.0)
+
+                        override fun motionControlFrame(demand: ControlDemand) = customFrame
+                    }
+                    train.setControllerForTest(ato)
+                    physics.start()
+                    physics.stepSimulation(50.0).await()
+
+                    val event = checkNotNull(coordinator.controlRuntime.latestIntervention).event
+                    assertSame(customFrame, (event.context as AtpDiagnosticContext).frame)
+                    assertEquals(customFrame.protectionTargets, event.targets)
+                    assertEquals(customFrame.mostAdverseGrade, event.mostAdverseGrade)
+                    assertEquals(AtpReason.INPUT_UNAVAILABLE, event.judgement.reason)
+                    assertEquals(customFrame.unavailableReason, event.judgement.detail)
+                    if (mode == WorldExecutionMode.SIMULATION) {
+                        assertEquals(VehicleExecutionMode.SIMULATION, event.mode)
+                        assertTrue(coordinator.lastStall?.message?.contains("custom input unavailable") == true)
+                    } else {
+                        assertEquals(VehicleExecutionMode.AUTO, event.mode)
+                        assertEquals(VehicleControlCommand.EMERGENCY_BRAKE, actuator.controlState(0.0).lastCommand)
+                        assertFalse(coordinator.isStalled)
+                    }
+                } finally {
+                    TestSimpleATOWorldDataRegistry.unregister(world)
+                }
+            }
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])

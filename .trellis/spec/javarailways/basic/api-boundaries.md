@@ -19,6 +19,8 @@
 - `basic.api.ato`中的逐车设备状态、设备参数与纯设备计算是第一方控制模块契约，不暴露`TrainDynamics`内部类型，
   不承诺独立第三方插件的长期二进制兼容。`TrainDynamicsProfile`、`CarDynamicsProfile`、精确实例参数来源及
   可选编组/配置准备能力同属该第一方契约；准备结果只交付Core待安装更新和派生制动值，SimpleATO不识别具体执行器。
+  宿主通过`TrainConfigurationController`向当前支持该能力的控制器提交新列车profile及按当前编组顺序排列的车辆profiles，
+  取得未安装的`PreparedControllerStateUpdate`列表。准备和Core安装都在原仿真owner排除物理worker的范围内执行。
   设备状态所有权、采样对应、失败与安装顺序见[列车纵向动力学](./train-longitudinal-dynamics.md)。
 - `basic.api.ato.nativeBodySpeedLimits`与`RailGradeBounds`是第一方物理查询和纯计算入口，不要求额外service或可替换interface。
   输入使用Core公开Train/frame/PrimeCurve；查询在调用方的物理worker内同步执行，不注册owner或授予资源。

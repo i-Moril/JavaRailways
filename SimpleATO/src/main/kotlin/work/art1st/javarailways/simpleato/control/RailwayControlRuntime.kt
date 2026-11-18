@@ -6,12 +6,15 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.logging.Logger
 import work.art1st.javarailways.basic.api.ato.*
 import work.art1st.javarailways.basic.api.route.CouplingContactAuthority
+import work.art1st.javarailways.core.api.physics.WorldExecutionMode
+import work.art1st.javarailways.simpleato.api.ato.MotionReferenceConstraint
+import work.art1st.javarailways.simpleato.api.ato.TrainControlFrame
 import work.art1st.javarailways.simpleato.api.atp.AtpTarget
 import work.art1st.javarailways.core.api.physics.train.Train
 import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 
 /** Captured before intervention; no mutable controller or dynamics workspace escapes. */
-data class AtpDiagnosticContext(val worldId: String, val train: TrainFrameSnapshot,
+internal data class AtpDiagnosticContext(val worldId: String, val train: TrainFrameSnapshot,
     val topologyRevision: Long, val missionRevision: Long?, val frame: TrainControlFrame,
     val capabilities: VehicleControlCapabilities) {
     override fun toString(): String = "AtpDiagnosticContext(worldId=$worldId, trainId=${train.trainId}, " +
@@ -19,10 +22,10 @@ data class AtpDiagnosticContext(val worldId: String, val train: TrainFrameSnapsh
         "speed=${train.speedMetersPerSecond}, topologyRevision=$topologyRevision, " +
         "missionRevision=$missionRevision, frame=$frame, capabilities=$capabilities)"
 }
-data class AtpIncident(val sequence: Long, val event: AtpControlEvent)
+internal data class AtpIncident(val sequence: Long, val event: AtpControlEvent)
 
 /** One latch per physical train, retained when its driver/controller changes. */
-class RailwayControlRuntime(private val worldId: String) : VehicleCommandSupervisor {
+internal class RailwayControlRuntime(private val worldId: String) : VehicleCommandSupervisor {
     private class Entry(val train: Train, val executor: VehicleControlExecutor) {
         @Volatile var routedSource: ((Double) -> TrainControlFrame)? = null
         @Volatile var couplingAuthority: CouplingContactAuthority? = null
@@ -31,7 +34,6 @@ class RailwayControlRuntime(private val worldId: String) : VehicleCommandSupervi
     private val entries = ConcurrentHashMap<String, Entry>()
     private val history = ConcurrentLinkedDeque<AtpIncident>()
     private val sequence = AtomicLong()
-    @Volatile var simulation = false
     val incidents: List<AtpIncident> get() = history.toList()
     val latestIntervention: AtpIncident? get() = history.lastOrNull { it.event.kind == AtpEventKind.TRIGGERED }
 
@@ -110,7 +112,8 @@ class RailwayControlRuntime(private val worldId: String) : VehicleCommandSupervi
     fun automatic(train: Train, state: VehicleControlState, capabilities: VehicleControlCapabilities,
         frame: TrainControlFrame, deltaSeconds: Double, missionRevision: Long? = null): VehicleControlCommand =
         decide(train, state, capabilities, withCouplingStop(train, withCouplingSpeedLimit(train, frame)), deltaSeconds,
-            if (simulation) VehicleExecutionMode.SIMULATION else VehicleExecutionMode.AUTO, null, missionRevision)
+            if (train.world.executionMode == WorldExecutionMode.SIMULATION) VehicleExecutionMode.SIMULATION
+            else VehicleExecutionMode.AUTO, null, missionRevision)
 
     override fun supervise(train: Train, state: VehicleControlState, capabilities: VehicleControlCapabilities,
         command: VehicleControlCommand, deltaTimeSeconds: Double): VehicleControlCommand {
@@ -127,8 +130,11 @@ class RailwayControlRuntime(private val worldId: String) : VehicleCommandSupervi
         if (isMovementHeld(train)) return VehicleControlCommand.COAST
         val stopping = hasCouplingHold(train)
         return decide(train, state, capabilities, withCouplingStop(train, frame), deltaTimeSeconds,
-            if (simulation) VehicleExecutionMode.SIMULATION else if (stopping) VehicleExecutionMode.AUTO
-                else VehicleExecutionMode.MANUAL, if (stopping) null else command, null)
+            when {
+                train.world.executionMode == WorldExecutionMode.SIMULATION -> VehicleExecutionMode.SIMULATION
+                stopping -> VehicleExecutionMode.AUTO
+                else -> VehicleExecutionMode.MANUAL
+            }, if (stopping) null else command, null)
     }
     private fun withCouplingSpeedLimit(train: Train, frame: TrainControlFrame): TrainControlFrame {
         val authority = couplingAuthority(train) ?: return frame

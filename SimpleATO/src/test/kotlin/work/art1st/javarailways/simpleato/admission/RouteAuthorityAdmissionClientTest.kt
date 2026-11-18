@@ -7,9 +7,9 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import work.art1st.javarailways.simpleato.control.ConstraintManager
 import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintKey
-import work.art1st.javarailways.simpleato.api.constraint.ConstraintManager
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwner
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwnerType
 import work.art1st.javarailways.simpleato.api.constraint.FollowConstraint

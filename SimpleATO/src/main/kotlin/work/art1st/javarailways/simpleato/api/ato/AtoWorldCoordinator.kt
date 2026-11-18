@@ -6,6 +6,7 @@ import work.art1st.javarailways.basic.api.ato.snapshot.RouteSnapshot
 import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import work.art1st.javarailways.simpleato.api.constraint.AtoConstraint
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwner
+import work.art1st.javarailways.simpleato.control.RailwayControlRuntime
 import java.util.concurrent.atomic.AtomicReference
 
 enum class AtoWorldState {
@@ -50,6 +51,8 @@ class AtoWorldCoordinator(
     private val reportSink: (AtoStallReport) -> Unit = { System.err.println(it.format()) }
 ) {
     private val stallReport = AtomicReference<AtoStallReport?>(null)
+    @get:JvmSynthetic
+    internal val controlRuntime = RailwayControlRuntime(worldId)
 
     val lastStall: AtoStallReport?
         get() = stallReport.get()

@@ -2,6 +2,7 @@ package work.art1st.javarailways.basic.control
 
 import work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
 import work.art1st.javarailways.basic.api.ato.CarDynamicsProfile
+import work.art1st.javarailways.basic.api.ato.TrainConfigurationController
 import work.art1st.javarailways.basic.api.ato.TrainDynamicsProfile
 import work.art1st.javarailways.basic.api.ato.VehicleDeviceState
 import work.art1st.javarailways.basic.basicWorldData
@@ -29,7 +30,7 @@ class RealisticManualController(
     initialSpeedMetersPerSecond: Double = train.speed,
     profileResolver: ((Car) -> CarDynamicsProfile?)? = null,
     initialDeviceSource: DynamicsProfileSource? = null
-) : TrainController(train), DynamicsProfileSource {
+) : TrainController(train), DynamicsProfileSource, TrainConfigurationController {
     private val dynamics = TrainDynamicsExecutor(
         train,
         controlProfile,
@@ -68,7 +69,7 @@ class RealisticManualController(
     override fun prepareConsistChange(cars: List<Car>, counterpart: TrainController?): List<PreparedControllerStateUpdate> =
         listOf(dynamics.prepareConsistChange(cars, counterpart as? DynamicsProfileSource).update)
 
-    fun prepareConfigurationChange(
+    override fun prepareConfigurationChange(
         trainProfile: TrainDynamicsProfile,
         carProfiles: List<CarDynamicsProfile>
     ): List<PreparedControllerStateUpdate> {

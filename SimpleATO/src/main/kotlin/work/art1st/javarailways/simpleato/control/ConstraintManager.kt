@@ -1,10 +1,12 @@
-package work.art1st.javarailways.simpleato.api.constraint
+package work.art1st.javarailways.simpleato.control
 
 import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
 import work.art1st.javarailways.basic.api.ato.GradeAwareBrakingEnvelope
+import work.art1st.javarailways.simpleato.api.constraint.AtoConstraint
+import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwner
 
 /** Owner-scoped constraint storage. Each [replace] is atomic. */
-class ConstraintManager {
+internal class ConstraintManager {
     private val lock = Any()
     private val constraints = LinkedHashMap<ConstraintOwner, List<AtoConstraint>>()
 

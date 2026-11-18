@@ -4,8 +4,9 @@ import work.art1st.javarailways.basic.api.ato.CarDynamicsProfile
 import work.art1st.javarailways.basic.api.ato.TrainDynamicsProfile
 import work.art1st.javarailways.basic.api.ato.ControlDemand
 import work.art1st.javarailways.basic.api.ato.TrainActuator
+import work.art1st.javarailways.basic.api.ato.TrainConfigurationController
 import work.art1st.javarailways.basic.api.ato.VehicleControlCommand
-import work.art1st.javarailways.simpleato.control.*
+import work.art1st.javarailways.simpleato.control.RailwayControlRuntime
 import work.art1st.javarailways.simpleato.api.atp.AtpTarget
 import work.art1st.javarailways.simpleato.simpleAtoWorldDataOrNull
 import work.art1st.javarailways.basic.api.ato.snapshot.PerceptionSnapshot
@@ -20,7 +21,6 @@ import work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
 import work.art1st.javarailways.core.api.physics.World
 import work.art1st.javarailways.core.api.physics.train.Train
 import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
-import work.art1st.javarailways.core.physics.rail.RailLocationWithFacing
 import work.art1st.javarailways.simpleato.api.constraint.AtoConstraint
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwner
 
@@ -31,10 +31,11 @@ abstract class AbstractATO(
     protected val actuator: TrainActuator,
     safetyProfile: AtoSafetyProfile,
     protected val atoCoordinator: AtoWorldCoordinator
-) : TrainController(train) {
+) : TrainController(train), TrainConfigurationController {
     private val consistSafety = ControllerConsistState(safetyProfile)
     private val unboundControlRuntime by lazy { RailwayControlRuntime(atoCoordinator.worldId) }
-    protected val railwayControlRuntime: RailwayControlRuntime
+    @get:JvmSynthetic
+    internal val railwayControlRuntime: RailwayControlRuntime
         get() = world.simpleAtoWorldDataOrNull?.controlRuntime ?: unboundControlRuntime
     protected val safetyProfile: AtoSafetyProfile get() = consistSafety.value
 
@@ -65,7 +66,7 @@ abstract class AbstractATO(
      * @throws IllegalStateException if the actuator does not support configuration replacement.
      * @throws IllegalArgumentException if configuration preparation or safety validation rejects.
      */
-    fun prepareConfigurationChange(
+    final override fun prepareConfigurationChange(
         trainProfile: TrainDynamicsProfile,
         carProfiles: List<CarDynamicsProfile>
     ): List<PreparedControllerStateUpdate> {
@@ -211,7 +212,11 @@ abstract class AbstractATO(
 
     protected abstract fun plan(deltaTimeSeconds: Double): ControlDemand
 
-    /** Adapters with route semantics override this; the generic controller owns only its demand. */
+    /**
+     * Supply the complete control input for this step. The default maps [demand] to a speed
+     * reference and uses a separate vehicle maximum speed target for ATP. An override can replace
+     * both target lists, the gradient and the unavailable reason by returning its own frame.
+     */
     protected open fun motionControlFrame(demand: ControlDemand): TrainControlFrame = TrainControlFrame(
         listOf(MotionReferenceConstraint("planner/demand", 0.0, demand.targetSpeedMetersPerSecond)),
         listOf(AtpTarget("vehicle/maximum", 0.0, actuator.maximumSpeedMetersPerSecond)),
@@ -220,7 +225,8 @@ abstract class AbstractATO(
     protected open fun controlMissionRevision(): Long? = null
 
     /** Refresh a routed manual transfer using current geometry, without integrating motion. */
-    protected fun refreshTransferredProtection(deltaSeconds: Double): TrainControlFrame {
+    @JvmSynthetic
+    internal fun refreshTransferredProtection(deltaSeconds: Double): TrainControlFrame {
         speed = train.speed
         lastTravelDistanceMeters = 0.0
         processPendingCommands()

@@ -29,8 +29,8 @@
 
 ## 控制器、插件扩展与宿主装配
 
-- 保留第三方 AbstractATO 继承、TrainActuator、控制需求、制动及车辆控制值。具体 RailwayControlRuntime 由基类和模块内部管理。内置控制器对保护来源和联挂授权的访问转到现有职责边界。保护目标如需让子类提供，公开必要的值而不暴露可写运行时。
-- 保留 TrainController.prepareConsistChange、ControllerConsistState、PreparedControllerStateUpdate 的现有支持。配置热换的准备对象走第一方接口，保留 Basic 的设备历史及已有安装顺序。
+- 保留第三方 AbstractATO 继承、TrainActuator、控制需求、制动及车辆控制值。子类通过 motionControlFrame 提供整份控制帧，并可自行决定是否复用默认参考目标、ATP 目标、坡度和输入不可用原因。基类把返回值交给 SimpleATO 内部的 RailwayControlRuntime 执行。内置控制器仍可在模块内部管理保护来源和联挂授权。
+- 保留 TrainController.prepareConsistChange、ControllerConsistState、PreparedControllerStateUpdate 的现有支持。配置热换通过第一方 TrainConfigurationController 准备更新，保留 Basic 的设备历史及已有安装顺序。
 - 检查回调以一个替换快照表达现有结果。站点解析让调用方提出允许的变更，由宿主保管已验证路径。公开注册及插件策略，隐藏注册表、站台登记、轮询和聚合对象。
 - 运行图动作与 Basic 平台动作只在完成、取消、身份和失败语义一致时共享契约。隔离模拟保留先捕获定义、再创建目标世界独立状态的能力。保留 SimpleSignals 实际依赖的 SimulationDomainTarget 方法。
 - Core 的轨道构建计划、摆位准备及精确停驶车体几何保留为第一方能力。宿主的线程桥接不扩散到业务代码。插件扩展注册和读取保留，可变槽位列表收回实现层。

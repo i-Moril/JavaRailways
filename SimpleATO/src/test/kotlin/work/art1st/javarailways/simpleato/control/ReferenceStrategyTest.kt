@@ -1,5 +1,7 @@
 package work.art1st.javarailways.simpleato.control
 
+import work.art1st.javarailways.simpleato.api.ato.MotionReferenceConstraint
+import work.art1st.javarailways.simpleato.api.ato.OperatingPrecisionStatus
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.*
 import work.art1st.javarailways.basic.api.ato.*

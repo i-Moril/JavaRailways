@@ -1,7 +1,7 @@
 package work.art1st.javarailways.bukkit.logic
 
+import work.art1st.javarailways.basic.api.ato.TrainConfigurationController
 import work.art1st.javarailways.basic.basicWorldData
-import work.art1st.javarailways.basic.control.RealisticManualController
 import work.art1st.javarailways.basic.safety.TrainSpeedProfile
 import work.art1st.javarailways.bukkit.BukkitPlugin
 import work.art1st.javarailways.bukkit.config.TrainModelUpdatePolicy
@@ -17,7 +17,6 @@ import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.physics.CoreWorld
 import work.art1st.javarailways.core.physics.train.CoreCar
 import work.art1st.javarailways.core.physics.train.CoreTrain
-import work.art1st.javarailways.simpleato.api.ato.AbstractATO
 import java.util.concurrent.CompletableFuture
 import java.util.logging.Level
 
@@ -171,8 +170,7 @@ internal fun prepareTrainConfiguration(
     val controller = train.controller
     val updates = when (controller) {
         null -> emptyList()
-        is RealisticManualController -> controller.prepareConfigurationChange(control, carControls)
-        is AbstractATO -> controller.prepareConfigurationChange(control, carControls)
+        is TrainConfigurationController -> controller.prepareConfigurationChange(control, carControls)
         else -> error("Controller '${controller.javaClass.name}' cannot replace its train configuration")
     }
     return PreparedTrainConfiguration(controller, updates, TrainSpeedProfile(control.curveSpeedLimitOffset))

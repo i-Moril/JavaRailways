@@ -11,6 +11,18 @@ SimpleATO同时拥有`AbstractATO`、mission、constraint与world Stall coordina
 [ATO policy runtime](./ato-policy-runtime.md)。SimpleATO拥有`AtoSafetyProfile`；Basic只提供actuator、坡度制动包络、
 不可变拓扑、物理前视查询、route/perception值对象与world safety interlock，不拥有或转发ATO可写状态。
 
+## 第三方控制器扩展
+
+`AbstractATO.plan(deltaTimeSeconds)`返回Basic的`ControlDemand`。基类默认把目标速度转成当前车头处的参考目标，
+并以执行器最高速度作为ATP目标。子类可以覆盖`motionControlFrame(demand)`，返回整份
+`simpleato.api.ato.TrainControlFrame`。值包括`MotionReferenceConstraint`参考目标、`AtpTarget`保护目标、
+以有符号升高比表达的保守坡度及输入不可用的原因。目标位置以当前物理车头为原点，单位米，向前为正。调用返回后目标列表须保持稳定。
+基类把该帧送入内部执行器，执行器继续应用实际占用轨道和车辆能力给出的坡度下界以及已登记的联挂运动约束。
+
+`RailwayControlRuntime`、内置规划器和可变约束管理由SimpleATO持有。控制器换绑继续复用同一精确列车的ATP状态。
+宿主可通过`Train.isAtpAcknowledgementRequired()`读取该状态，通过`Train.acknowledgeAtp()`从帧间操作提交确认请求。
+确认由后续物理安全检查消费。Bukkit在原驾驶员和控制器身份检查通过后才提交请求。
+
 ## 正常流程与内部机制
 
 一次控制周期按以下顺序运行：
@@ -287,6 +299,8 @@ ATO仍在原`AtoSafetyProfile.copy`位置验证，仅替换两项并保留其他
 全部成功才返回Core prepared tokens，依次为原执行器更新和ATO安全profile更新；
 失败保持旧引用，不清mission、route、命令队列、距离历史、手柄或actuator积分状态。
 平台按车型完成所有实例准备后，在排除worker的边界通过Core安装整批tokens。
+热换调用方通过第一方`TrainConfigurationController`选择支持准备的当前控制器。手动和ATO控制器各自准备更新，
+Core沿用已有顺序安装。无控制器时准备列表为空，无此能力的已绑控制器沿用原拒绝行为。
 
 Formation output installation retires the consumed source mission with `SimpleATO.retireMissionForFormation(): Long`, not reverse preparation. Enqueue requires the current controller under an actual Core structural hold, a stopped published frame and no active/queued StationCall. The serialized command removes only consumed mission/layout/progress/authority constraints, preserving controller identity and external restrictions. A later accepted mission revision survives retirement even when submitted before consumption. See the fixed-formation handoff contract in `../basic/route-resource-admission.md`.
 

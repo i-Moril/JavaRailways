@@ -14,6 +14,7 @@ import work.art1st.javarailways.simpleato.api.station.StationStore
 import work.art1st.javarailways.simpleato.api.station.StationCallResolverRegistry
 import work.art1st.javarailways.simpleato.api.timetable.TimetableExtensionRegistry
 import work.art1st.javarailways.simpleato.api.ato.AtoWorldCoordinator
+import work.art1st.javarailways.simpleato.control.RailwayControlRuntime
 import work.art1st.javarailways.simpleato.inspection.InspectionRuntime
 import work.art1st.javarailways.simpleato.restriction.TrainRestrictionSnapshotStore
 import work.art1st.javarailways.simpleato.routing.RoutePlanningRestrictionRuntime
@@ -42,10 +43,11 @@ data class SimpleATOWorldData(
     val routePlanningRestrictions: RoutePlanningRestrictionRuntime = RoutePlanningRestrictionRuntime(),
     val stationCallResolvers: StationCallResolverRegistry = StationCallResolverRegistry(),
     val operationalRuntime: OperationalWorldRuntime? = null,
-    val couplingModes: work.art1st.javarailways.simpleato.api.coupling.CouplingModeService? = null,
-    val controlRuntime: work.art1st.javarailways.simpleato.control.RailwayControlRuntime =
-        work.art1st.javarailways.simpleato.control.RailwayControlRuntime(atoCoordinator.worldId)
+    val couplingModes: work.art1st.javarailways.simpleato.api.coupling.CouplingModeService? = null
 ) {
+    @get:JvmSynthetic
+    internal val controlRuntime: RailwayControlRuntime get() = atoCoordinator.controlRuntime
+
     // Capabilities are process-local. Saved event identities, never saved tokens, rebuild these.
     private val formationRecoveryMovementHolds = LinkedHashMap<String, List<FormationMovementHold>>()
     private val heldFormationMovementHolds = LinkedHashMap<String, FormationMovementHold>()

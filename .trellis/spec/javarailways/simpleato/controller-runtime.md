@@ -38,7 +38,7 @@ SimpleATO同时拥有`AbstractATO`、mission、constraint与world Stall coordina
 5. `AbstractATO`先验证不变量，将实际设备状态和 `TrainControlFrame` 交给 world-local `RailwayControlRuntime`。
    `VehicleControlExecutor`每物理tick检查ATP，按行车/停车参考策略选择数字牵引/制动指令；Basic actuator只执行该指令，
    由现有逐车 `TrainDynamicsExecutor`积分一次，再经protected seam移动Core train；
-6. Core先发布本轮完整train frame，然后`AbstractATO`原子发布该frame引用、累计距离和controller value state。Dispatcher读取这份控制状态，并在owner阶段一次捕获当前Core帧用于物理判断，不从旧ATO副本补物理字段。
+6. Core 暂存本轮单车候选。物理 worker 在单车处理阶段使用该候选准备 ATO 累计距离、控制状态及停站通知。完整世界帧成功提交后，Dispatcher 可读取这些结果，并在原 owner 阶段读取当前 Core 帧用于物理判断。
 
 Mission、constraint和station-call的mutable集合都只存在于该controller实例，不在
 `SimpleATOWorldData`或Basic创建第二份镜像。每列车每tick的route/perception扫描仍为线性；controller只从world-local
@@ -231,13 +231,14 @@ Basic 仍负责 `CURVE/SUBGRADE` 元数据与独立的脱轨监测，见[速度�
 解编保留侧保持原controller；分离侧不会自动复制mission或controller。联结安装仍须完整碰撞事务验收，
 不以这里的参数准备测试代替接触位置及资源/运营元数据的验证。
 
-`AbstractATO`把一次publication表示为protected immutable `PublishedAtoState`，并通过一次volatile reference
-读取返回完整快照。SimpleATO必须只调用一次reader，再从该对象读取trainFrame、累计距离和controller state；
-不得把字段拆成多次volatile读取，否则并发publication可能产生跨epoch混合。Dispatcher不能读取worker正在修改的
-active字段，也不能改写controller内部publication reference。
+`AbstractATO`在 `preparePhysicsStepPublication(frame)` 中取得以本轮候选为参照的不可变 `PublishedAtoState`。
+一个 volatile 引用同时保存上次已提交状态和本轮准备值，读取按承载该控制器的世界当前已提交物理编号选择结果。
+例如第 101 步已准备而世界仍在第 100 步时，返回第 100 步的完整 ATO 状态。第 101 步提交或超时恢复发布成功后，
+才返回本轮状态。一次读取取得同一个对象中的物理帧引用、里程和控制状态。
 
-`SimpleAtoPublishedState`把这三个值和immutable controller state组合成Dispatcher可读取的快照。tick完成但
-Core尚未调用commit/publication时，旧快照必须保持不变；publication成功后所有字段一起前进。
+`SimpleAtoPublishedState`将该控制结果组合为 Dispatcher 查询。停站通知使用按物理编号排列的不可变批次，
+帧间 drain 只交付截至当前已提交编号的队首批次，同一通知交付一次。未成功提交的候选保持不可读。
+内部允许保留上一成功状态供控制器解绑后读取。没有协调线程逐控制器发布循环。
 `TrainSnapshot`摘取类型已删除；`trainFrame`引用Core原始不可变值，不覆盖其speed，也不再保存第二份head/tail。
 感知使用本轮开始时捕获的已提交帧，发布状态使用本轮结束的新帧，二者采样阶段不同是正常情况；
 不能拿感知/ATO旧车头和当前车头相等当作同一epoch的证明。人工接管后旧ATO不再发布，

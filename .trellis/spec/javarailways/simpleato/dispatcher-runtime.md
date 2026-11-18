@@ -31,6 +31,9 @@ fun startService(world: World, timetableId: String, serviceId: String): Timetabl
 不能为这次收敛合并读取或缓存整个 Dispatcher tick 的帧。运行记录内部和冻结车体路线同样在原位置
 读取一次。人工接管后必须继续读取列车当前帧，不能改读已卸下 ATO 的旧发布状态。
 结构换向交接判断仍在原位置读取 `CoreTrain.movementHeld`，该局部实现访问不赋予释放编组保持的权限。
+
+联挂消费的旧列车可以退出世界，已完成的车次仍保留运行记录。状态查询将其车头轨道和弧长留空。
+已释放运营资源的终态记录可正常清理。仍受保持的真实列车在交接及停车判定中使用当前世界帧。
 世界帧间调度、编组结构操作及既有控制器身份检查保留原归属；不引入复合事务或新的失败恢复行为。
 路标查询使用 Basic `World.wayPoints`；完整拓扑方向投影和有界方向快照分别使用
 `operatingDirectionOverlay(topology)` 与 `operatingDirections(topology, railIds)`，不直接访问 BasicWorldData 存储。

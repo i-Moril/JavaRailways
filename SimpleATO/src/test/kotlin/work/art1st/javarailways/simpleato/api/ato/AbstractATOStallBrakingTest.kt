@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.api.ato
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -45,14 +46,14 @@ class AbstractATOStallBrakingTest {
         val report = requireNotNull(f.coordinator.lastStall)
         assertEquals(bad.trainId, report.trainId)
         assertEquals(0.0, bad.currentTrainFrame.speedMetersPerSecond)
-        val before = train.publishedFrame
-        val manualBefore = manualTrain.publishedFrame
+        val before = train.publishedFrameForTest
+        val manualBefore = manualTrain.publishedFrameForTest
         val distanceBefore = healthy.lifetimeTravelDistanceMeters
         val plans = healthy.plans
         val commands = healthy.commands
         val faultyPlans = bad.plans
         f.step()
-        val after = train.publishedFrame
+        val after = train.publishedFrameForTest
         assertEquals(PhysicsCoordinatorStatus.RUNNING, f.physics.status)
         assertTrue(after.physicsEpoch > before.physicsEpoch)
         assertEquals(VehicleControlCommand.EMERGENCY_BRAKE, actuator.commands.last())
@@ -64,7 +65,7 @@ class AbstractATOStallBrakingTest {
         assertFrameVelocity(train)
         assertEquals("EB", manual.handle)
         assertTrue(manualTrain.speed > 0.0, "moving manual peer must not be frozen")
-        assertTrue(manualTrain.publishedFrame.head.arcLengthInAbMeters > manualBefore.head.arcLengthInAbMeters)
+        assertTrue(manualTrain.publishedFrameForTest.head.arcLengthInAbMeters > manualBefore.head.arcLengthInAbMeters)
         assertFrameVelocity(manualTrain)
         var stopped = false
         for (tick in 0 until 400) {
@@ -81,7 +82,7 @@ class AbstractATOStallBrakingTest {
         assertEquals(faultyPlans, bad.plans)
         assertSame(report, f.coordinator.lastStall)
         assertTrue(real.lastDynamicsResult.state.devices.toList().all { it.pressureKpa > 0.0 })
-        assertEquals(train.publishedFrame.head.arcLengthInAbMeters - before.head.arcLengthInAbMeters,
+        assertEquals(train.publishedFrameForTest.head.arcLengthInAbMeters - before.head.arcLengthInAbMeters,
             healthy.lifetimeTravelDistanceMeters - distanceBefore, 1e-9)
         assertEquals(0, actuator.freezes, "healthy train must execute EB instead of freeze")
     }
@@ -95,7 +96,7 @@ class AbstractATOStallBrakingTest {
             val ato = f.controller(train, actuator)
             f.physics.start()
             repeat(40) { f.step() }
-            val before = train.publishedFrame
+            val before = train.publishedFrameForTest
             val plans = ato.plans
             val commands = ato.commands
             // A dispatcher report may name a perfectly healthy controller's train.
@@ -110,7 +111,7 @@ class AbstractATOStallBrakingTest {
             assertEquals(VehicleControlCommand.EMERGENCY_BRAKE, actuator.commands.last())
             assertTrue(train.speed in 0.0..<before.speedMetersPerSecond)
             assertTrue(train.speed > 0.0)
-            assertTrue(train.publishedFrame.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
+            assertTrue(train.publishedFrameForTest.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
             assertEquals(plans + if (cause == "during-plan") 1 else 0, ato.plans)
             assertEquals(commands + if (cause == "during-plan") 1 else 0, ato.commands)
             assertEquals(0, actuator.freezes)
@@ -125,7 +126,7 @@ class AbstractATOStallBrakingTest {
         f.physics.start()
         repeat(40) { f.step() }
         f.coordinator.stall(f.report(train.id))
-        val frame = train.publishedFrame
+        val frame = train.publishedFrameForTest
         val steps = actuator.commands.size
         IsolatedSimulationThreadMarker.run {
             f.world.withPhysicsStalled {
@@ -138,7 +139,7 @@ class AbstractATOStallBrakingTest {
         f.step()
         assertEquals(steps + 1, actuator.commands.size)
         assertEquals(VehicleControlCommand.EMERGENCY_BRAKE, actuator.commands.last())
-        assertTrue(train.publishedFrame.head.arcLengthInAbMeters > frame.head.arcLengthInAbMeters)
+        assertTrue(train.publishedFrameForTest.head.arcLengthInAbMeters > frame.head.arcLengthInAbMeters)
     }
 
     @Test
@@ -182,7 +183,7 @@ class AbstractATOStallBrakingTest {
             val ato = f.controller(train, actuator)
             f.physics.start()
             repeat(20) { f.step() }
-            val frame = train.publishedFrame
+            val frame = train.publishedFrameForTest
             val lifetime = ato.lifetimeTravelDistanceMeters
             f.coordinator.stall(f.report(train.id))
             if (failure == "actuator") actuator.failStep = true else ato.failBoundary = true

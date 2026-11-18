@@ -51,7 +51,7 @@ class PhysOvalConnectionTest {
             train.commit()
         }
         train.moveTrainForward(1.0)
-        train.commit()
+        train.world.onOwnerForTest { train.commit() }
 
         assertFalse(train.isDerailed)
         assertSame(rails[1], train.head.location.rail)

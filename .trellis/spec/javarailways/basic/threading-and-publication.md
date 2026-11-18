@@ -15,8 +15,9 @@ physics Tick boundary
 → drain strict-monotonic revisions并激活
 worker
 → SimpleATO plan/constraints → Basic actuator/move/invariant
-Core complete train frames
-→ onPhysicsStatePublished写volatile value state/notifications
+Core staged train frames
+→ worker按本轮候选准备ATO结果和超速检查
+→ 世界提交后可查询同一轮物理与ATO结果
 main owner await exact PhysicsTicket success
 → publish RailwayObservation
 → 显式驱动world-local route-grant tail release（stable owner order，首个Stall即停止）
@@ -84,20 +85,7 @@ fail-closed controller触发SimpleATO `AtoWorldCoordinator` Stall；该coordinat
 
 ## 项目内正确示例
 
-SimpleATO `AbstractATO`只在publication callback构造对外state：
-
-```kotlin
-final override fun onPhysicsStatePublished() {
-    publishedState = PublishedAtoState(
-        trainFrame = requireNotNull(train.publishedFrame),
-        lifetimeTravelDistanceMeters = activeLifetimeTravelDistanceMeters,
-        controllerState = capturePublishedControllerState()
-    )
-    afterPhysicsStatePublished()
-}
-```
-
-来源：`SimpleATO/src/main/kotlin/work/art1st/javarailways/simpleato/api/ato/AbstractATO.kt`。Core先发布完整train frame，再通知该hook；这里只持有该帧，不复制物理字段或用controller speed覆盖frame速度。它避免Dispatcher在worker计算中看到mission与geometry的混合版本。人工接管后的实时位置由Core当前帧提供，不能继续读已经脱离列车的旧ATO publication。
+Core 以本轮单车候选驱动 Basic 超速检查。候选可能先于公开快照一个物理步，检查器使用传入的完整物理值。等待成功票据后，宿主才向运行图和平台交付本轮状态及安全请求。ATO 的结果准备与读取详见[控制器规范](../simpleato/controller-runtime.md)。
 
 ## 必需测试与验证
 

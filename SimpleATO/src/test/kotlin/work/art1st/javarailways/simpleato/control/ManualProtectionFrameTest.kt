@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.control
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import org.joml.Vector3d
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -58,7 +59,7 @@ class ManualProtectionFrameTest {
 
                 assertTrue(approach.viewAB.nextRails.isEmpty())
                 val stop = frame.protectionTargets.single { it.id == "manual/observed-boundary" }
-                assertEquals(150.0 - train.publishedFrame.head.arcLengthInAbMeters, stop.distanceMeters, 1e-9)
+                assertEquals(150.0 - train.publishedFrameForTest.head.arcLengthInAbMeters, stop.distanceMeters, 1e-9)
                 assertEquals(0.0, stop.targetSpeedMetersPerSecond)
                 assertTrue(frame.referenceTargets.any { it.id == stop.id && it.targetSpeedMetersPerSecond == 0.0 })
                 assertFalse(train.isDerailed)
@@ -87,7 +88,7 @@ class ManualProtectionFrameTest {
                 // while this one-metre rail lies strictly inside the leading car body.
                 val train = createTrainWithConfig("manual-body-speed", before, world, listOf(10.0, 10.0))
                 assertFalse(train.isDerailed)
-                val published = train.publishedFrame
+                val published = train.publishedFrameForTest
                 assertTrue(published.bodyTraversal.any { it.railId == short.id })
                 assertTrue(train.cars.flatMap { it.bogies }.none { it.location.rail === short })
                 assertSame(after, train.headLocation.rail, "the short rail is behind the forward scan")
@@ -151,7 +152,7 @@ class ManualProtectionFrameTest {
 
                 val stop = frame.protectionTargets.single { it.id == "manual/observed-boundary" }
                 val expected = 128.0 * (first.curve.totalArcLength + second.curve.totalArcLength) -
-                    train.publishedFrame.head.arcLengthInAbMeters
+                    train.publishedFrameForTest.head.arcLengthInAbMeters
                 assertEquals(expected, stop.distanceMeters, 1e-7)
                 assertTrue(stop.distanceMeters < caps.maximumSpeedMetersPerSecond * 30.0)
                 assertEquals(0.0, stop.targetSpeedMetersPerSecond)

@@ -37,14 +37,14 @@ class CoreTrainDerailEventTest {
             coordinator.start()
             val ticket = coordinator.stepSimulation(50.0)
             ticket.completion.get(5, TimeUnit.SECONDS)
-            val previous = train.publishedFrame
+            val previous = train.publishedFrameForTest
             val previousWorld = world.latestWorldFrame()
             assertTrue(previous.cars.single().state.velocityX > 0.0)
 
             val request = train.derailAsync("external request")
             assertFalse(request.isDone)
             assertFalse(train.isDerailed)
-            assertSame(previous, train.publishedFrame)
+            assertSame(previous, train.publishedFrameForTest)
             assertSame(previousWorld, world.latestWorldFrame())
             world.onOwnerForTest { coordinator.drainBetweenFramesOperations() }
             request.get(5, TimeUnit.SECONDS)
@@ -63,7 +63,7 @@ class CoreTrainDerailEventTest {
             coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
             IsolatedSimulationThreadMarker.run { world.publishPendingDerailEvents() }
             assertEquals(1, listener.count)
-            assertTrue(train.publishedFrame.cars.all { it.state.velocityX == 0.0 })
+            assertTrue(train.publishedFrameForTest.cars.all { it.state.velocityX == 0.0 })
         } finally {
             registration.close()
             coordinator.close()
@@ -81,7 +81,7 @@ class CoreTrainDerailEventTest {
             assertThrows(IllegalStateException::class.java) { train.derail("wrong thread") }
 
             assertFalse(train.isDerailed)
-            assertFalse(train.publishedFrame.derailed)
+            assertFalse(train.publishedFrameForTest.derailed)
             assertEquals(null, train.derailReason)
         } finally {
             world.physicsCoordinator.close()
@@ -112,7 +112,7 @@ class CoreTrainDerailEventTest {
                 ticket.completion.get(5, TimeUnit.SECONDS)
 
                 assertTrue(train.isDerailed)
-                assertTrue(train.publishedFrame.derailed)
+                assertTrue(train.publishedFrameForTest.derailed)
                 val reason = requireNotNull(train.derailReason)
                 assertTrue(reason.contains("train=${train.id}"), reason)
                 assertTrue(reason.contains("deltaSMeters=100.0"), reason)
@@ -120,7 +120,7 @@ class CoreTrainDerailEventTest {
                 assertTrue(reason.contains("published rail=${rail.id}"), reason)
                 assertTrue(reason.contains("facing=${initialBogieLocation.facing}"), reason)
                 assertTrue(reason.contains("arcLengthMeters=${initialBogieLocation.arcLength}"), reason)
-                assertEquals(ticket.epoch, train.publishedFrame.physicsEpoch)
+                assertEquals(ticket.epoch, train.publishedFrameForTest.physicsEpoch)
                 assertEquals(initialHead, train.headLocation)
                 assertEquals(initialTail, train.tailLocation)
                 assertEquals(null, train.controller)
@@ -160,7 +160,7 @@ class CoreTrainDerailEventTest {
         fun onDerail(event: DerailEvent) {
             count++
             reason = event.msg
-            val frame = event.train.publishedFrame
+            val frame = event.train.publishedFrameForTest
             publishedEpoch = frame?.physicsEpoch
             publishedDerailed = frame?.derailed == true
             publicDerailed = event.train.isDerailed

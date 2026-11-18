@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import work.art1st.javarailways.bukkit.util.LatestAffinityTaskDispatcher
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.physics.train.*
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import java.util.UUID
 
 class TrainPartRenderSampleCacheTest {
@@ -14,7 +15,7 @@ class TrainPartRenderSampleCacheTest {
         TestWorldFixture.create().use { fixture ->
             val rail = createStraightRailFromSegments(fixture.world, PrimeCurveGenerator.buildStraight(500.0))
             val train = createTrainWithConfig("source", rail, fixture.world, listOf(10.0))
-            val frame = train.publishedFrame
+            val frame = train.publishedFrameForTest
             val stream = train.publicationStreamId
             val cache = TrainPartRenderSampleCache()
             val delivered = mutableListOf<Pair<Int, TrainPartRenderSnapshot?>>()

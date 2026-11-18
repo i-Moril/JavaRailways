@@ -2,6 +2,8 @@
 
 SimpleATO 安全参数、控制器基类、控制输入及世界级 Stall 协调。子类可通过 `plan` 提供运行速度需求，也可通过 `motionControlFrame` 替换整份控制输入，包括运行目标、ATP 目标、坡度和输入不可用的原因。
 
+控制器可在物理 worker 内通过 `captureControllerStateForPublication` 准备本步不可变结果。世界帧提交后，才可读取与该步物理快照配对的控制器状态。
+
 # Package work.art1st.javarailways.simpleato.api.constraint
 
 按来源标识的速度、停车、跟车和移动授权约束。

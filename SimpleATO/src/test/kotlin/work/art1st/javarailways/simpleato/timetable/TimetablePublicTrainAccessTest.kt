@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -49,12 +50,12 @@ class TimetablePublicTrainAccessTest {
                 val origin = if (acquisition == "depot") "depot@one" else "origin"
                 if (acquisition == "depot") {
                     OperationalDestinationService(physicalWorld).register(OperationalDestination(origin,
-                        rail.id, physicalTrain.publishedFrame.head.arcLengthInAbMeters, ViewDirection.AB,
+                        rail.id, physicalTrain.publishedFrameForTest.head.arcLengthInAbMeters, ViewDirection.AB,
                         DestinationRole.DepotStablingPointRole("depot", "one")))
                 } else {
-                    data.wayPoints.add(WayPoint(origin, rail.id, physicalTrain.publishedFrame.head.arcLengthInAbMeters))
+                    data.wayPoints.add(WayPoint(origin, rail.id, physicalTrain.publishedFrameForTest.head.arcLengthInAbMeters))
                 }
-                data.wayPoints.add(WayPoint("target", rail.id, physicalTrain.publishedFrame.head.arcLengthInAbMeters + 30.0))
+                data.wayPoints.add(WayPoint("target", rail.id, physicalTrain.publishedFrameForTest.head.arcLengthInAbMeters + 30.0))
                 val first = when (acquisition) {
                     "id" -> TimetableStep.Check(origin)
                     "waypoint" -> TimetableStep.At(0L, TimetableAction.TakeFromWaypoint(listOf(origin)))
@@ -114,8 +115,8 @@ class TimetablePublicTrainAccessTest {
                     override val publishedFrame get() = null
                 }
                 val world = PublicTrainWorld(physicalWorld, physicalTrain, publicTrain)
-                data.wayPoints.add(WayPoint("origin", rail.id, physicalTrain.publishedFrame.head.arcLengthInAbMeters))
-                data.wayPoints.add(WayPoint("target", rail.id, physicalTrain.publishedFrame.head.arcLengthInAbMeters + 30.0))
+                data.wayPoints.add(WayPoint("origin", rail.id, physicalTrain.publishedFrameForTest.head.arcLengthInAbMeters))
+                data.wayPoints.add(WayPoint("target", rail.id, physicalTrain.publishedFrameForTest.head.arcLengthInAbMeters + 30.0))
                 world.simpleAtoWorldData.timetables.add(Timetable("no-frame", services = listOf(
                     TimetableService("service", TrainSelector.TrainId(publicTrain.id), listOf(
                         TimetableStep.Check("origin"), TimetableStep.At(0L, TimetableAction.GoTo("target")))))))

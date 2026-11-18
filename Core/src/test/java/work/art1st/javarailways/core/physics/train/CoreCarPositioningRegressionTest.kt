@@ -51,15 +51,15 @@ class CoreCarPositioningRegressionTest {
                     val initialSeatPosition = Vector3d(seat.position)
 
                     assertEquals(0.0, initialSeatPosition.distance(Vector3d(12.5, 0.5, 0.0)), 1e-6)
-                    assertEquals(15.0, train.publishedFrame.cars.single().state.positionX, 1e-6)
+                    assertEquals(15.0, train.publishedFrameForTest.cars.single().state.positionX, 1e-6)
                     train.setControllerForTest(MockTrainController(train, 10.0))
                     coordinator.start()
 
                     val ticket = coordinator.stepSimulation(50.0)
                     ticket.completion.get(5, TimeUnit.SECONDS)
 
-                    assertEquals(ticket.epoch, train.publishedFrame.physicsEpoch)
-                    assertEquals(15.5, train.publishedFrame.cars.single().state.positionX, 1e-6)
+                    assertEquals(ticket.epoch, train.publishedFrameForTest.physicsEpoch)
+                    assertEquals(15.5, train.publishedFrameForTest.cars.single().state.positionX, 1e-6)
                     assertEquals(0.0, seat.position.distance(Vector3d(13.0, 0.5, 0.0)), 1e-6)
                     assertEquals(12.5, initialSeatPosition.x, 1e-6, "an earlier position is not mutated")
                 }

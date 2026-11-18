@@ -2,13 +2,13 @@ package work.art1st.javarailways.basic.safety
 
 import work.art1st.javarailways.basic.basicWorldData
 import work.art1st.javarailways.basic.rail.SpeedLimitType
-import work.art1st.javarailways.core.physics.CoreWorld
+import work.art1st.javarailways.core.api.physics.World
+import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import work.art1st.javarailways.core.physics.tick.PublishedTrainFrameProcessor
-import work.art1st.javarailways.core.physics.train.CoreTrain
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
-/** A physics-owned derail request derived from one published physics epoch. */
+/** A physics-owned derail request applied after its physics epoch commits. */
 data class DerailRequest(
     val trainId: String,
     val reason: String,
@@ -21,9 +21,9 @@ data class DerailRequest(
     }
 }
 
-/** Evaluates immutable published train frames on physics workers; callers only apply requests. */
+/** Evaluates this epoch's immutable candidate train frames on physics workers. */
 class SpeedSafetyMonitor(
-    private val world: CoreWorld,
+    private val world: World,
     private val config: Config
 ) : PublishedTrainFrameProcessor {
     data class Config(
@@ -42,11 +42,11 @@ class SpeedSafetyMonitor(
     private val trainStates = ConcurrentHashMap<String, TrainState>()
     private val requests = ConcurrentLinkedQueue<DerailRequest>()
 
-    override fun process(train: CoreTrain, physicsEpoch: Long) {
-        require(physicsEpoch >= 0L)
-        trainStates.compute(train.id) { _, previous ->
+    override fun process(frame: TrainFrameSnapshot) {
+        val physicsEpoch = frame.physicsEpoch
+        trainStates.compute(frame.trainId) { _, previous ->
             if (previous != null && physicsEpoch <= previous.lastEpoch) return@compute previous
-            evaluate(train, physicsEpoch, previous?.consecutiveOverspeedEpochs ?: 0)
+            evaluate(frame, previous?.consecutiveOverspeedEpochs ?: 0)
         }
     }
 
@@ -65,11 +65,11 @@ class SpeedSafetyMonitor(
         return ready
     }
 
-    private fun evaluate(train: CoreTrain, epoch: Long, previousCount: Int): TrainState {
-        val frame = train.publishedFrame
+    private fun evaluate(frame: TrainFrameSnapshot, previousCount: Int): TrainState {
+        val epoch = frame.physicsEpoch
         if (!config.derailEnabled || frame.derailed) return TrainState(epoch, 0)
         val derailSpeed = frame.sweptSpans.asSequence()
-            .mapNotNull { span -> effectiveCurveDerailSpeed(train.id, span.railId) }
+            .mapNotNull { span -> effectiveCurveDerailSpeed(frame.trainId, span.railId) }
             .minOrNull()
             ?: return TrainState(epoch, 0)
         if (frame.speedMetersPerSecond <= derailSpeed + config.toleranceMetersPerSecond) {
@@ -78,7 +78,7 @@ class SpeedSafetyMonitor(
         val count = previousCount + 1
         if (count < config.graceTicks) return TrainState(epoch, count)
         requests += DerailRequest(
-            trainId = train.id,
+            trainId = frame.trainId,
             reason = "Derail speed exceeded: %.2f m/s > %.2f m/s".format(
                 frame.speedMetersPerSecond,
                 derailSpeed

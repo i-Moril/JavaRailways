@@ -730,7 +730,7 @@ class CarExtension : TrainComponentExtension<Car>() {
         latestFrame?.let { return it }
         // Pin the complete initial scene before exposing a lazily built model. Later physics
         // publication cannot advance the passenger before this carriage accepts that frame.
-        val trainFrame = (self.train as CoreTrain).publishedFrame
+        val trainFrame = checkNotNull(self.train?.publishedFrame)
         latestTrainFrame = trainFrame
         return trainFrame.cars.first { it.carId == self.id }.also { latestFrame = it }
     }

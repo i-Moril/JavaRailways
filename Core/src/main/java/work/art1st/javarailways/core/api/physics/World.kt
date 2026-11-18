@@ -32,6 +32,13 @@ interface World : Extendable<Any> {
     val allTrains: Collection<Train>
 
     /**
+     * The latest complete immutable physics publication. Reads never wait for a running step.
+     * Keep one returned frame for queries involving multiple trains. A world implementation
+     * without frame publication returns null.
+     */
+    fun latestWorldFrame(): RailwayWorldFrameSnapshot? = null
+
+    /**
      * Current immutable physical-topology root.
      *
      * This non-blocking getter is safe from any thread. The returned value never changes, but it

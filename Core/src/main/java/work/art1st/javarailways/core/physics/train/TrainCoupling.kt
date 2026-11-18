@@ -56,7 +56,7 @@ internal object TrainCoupling {
         if (approachingTrainId == stationaryTrainId) return rejected("coupling requires two different trains")
         val moving = world.getTrain(approachingTrainId) ?: return rejected("approaching train is absent")
         val fixed = world.getTrain(stationaryTrainId) ?: return rejected("stationary train is absent")
-        if (!moving.publishedFrame.isStationary() || !fixed.publishedFrame.isStationary())
+        if (moving.publishedFrame?.isStationary() != true || fixed.publishedFrame?.isStationary() != true)
             return rejected("both trains must be stopped before entering coupling mode")
         val request = CouplingApproachRequest(moving.id,
             if (moving.isReversed) TrainEndSide.B else TrainEndSide.A,
@@ -133,7 +133,7 @@ internal object TrainCoupling {
 
     fun validateApproachGeometry(world: CoreWorld, proof: CouplingApproachProof): Boolean {
         val evidence = proof.hostEvidence as? ApproachEvidence ?: return false
-        val targetFrame = evidence.stationary.publishedFrame
+        val targetFrame = evidence.stationary.publishedFrame ?: return false
         return evidence.world === world && world.getTrain(evidence.approaching.id) === evidence.approaching &&
             world.getTrain(evidence.stationary.id) === evidence.stationary &&
             targetFrame.head == proof.stationaryFrame.head && targetFrame.tail == proof.stationaryFrame.tail &&
@@ -237,7 +237,7 @@ internal object TrainCoupling {
         val stationary = beforeCollision.isStationary()
         val otherStationary = otherBeforeCollision.isStationary()
         admitCoupling(stationary || otherStationary) { "coupling requires a stationary participant before collision" }
-        check(publishedFrame.physicsEpoch == other.publishedFrame.physicsEpoch) { "coupling frames disagree" }
+        check(stagedFrame.physicsEpoch == other.stagedFrame.physicsEpoch) { "coupling frames disagree" }
         check((cars + other.cars).map { it.id }.toSet().size == cars.size + other.cars.size) {
             "coupling would duplicate a stable car identity"
         }
@@ -315,6 +315,7 @@ internal object TrainCoupling {
             if (decision.holdResultMovement) movementHold = master.installFormationMovementHold()
             world.applyPreparedOccupancy(occupancy)
             world.publishWorldFrame(prepared.structure.frame.physicsEpoch)
+            world.publishTrainFrame(prepared.structure.frame)
         } catch (failure: Throwable) {
             throw world.physicsCoordinator.stall("Collision coupling publication failed: train=${master.id}", failure)
         }

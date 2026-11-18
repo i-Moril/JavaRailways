@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -44,7 +45,7 @@ class FixedUnitCouplePlanTest {
             }
             fun grant(train: CoreTrain) = RouteGrantSnapshot(RouteAdmissionTestFixtures.grantId(),
                 InfrastructureOwner("test:${train.id}", 1), train.id, "route-${train.id}", 1,
-                RailwayStateStamp("world", train.publishedFrame.physicsEpoch, world.topologyState.revision), RouteBoundary(100.0))
+                RailwayStateStamp("world", train.publishedFrameForTest.physicsEpoch, world.topologyState.revision), RouteBoundary(100.0))
             val movingGrant = grant(moving)
             val stationaryGrant = grant(stationary)
             val end = FormationStationaryEnd.TAIL

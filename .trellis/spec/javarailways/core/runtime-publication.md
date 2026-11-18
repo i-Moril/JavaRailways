@@ -53,7 +53,7 @@ Wall-clock delta首 epoch 50 ms，默认 clamp 200 ms；drop计入 `droppedDelta
 仅本 World 的 overload STALL 可恢复；已有进程级 `RailwaySimulationHalt`、shutdown 和 CLOSED 保护继续生效。
 正常 RUNNING 返回 false；实际恢复返回 true。调用方异步消费结果，不经拒绝 STALLED 的帧间提交入口。
 
-超时发生于 controller/processor 已完成、train frame 已发布而 world frame 尚未提交时，保留该完整候选。
+超时发生于控制器与处理器已完成、世界帧尚未提交时。协调器保留完整世界候选及待交付的渲染和脱轨通知。
 手动恢复按 topology read lock → state lock 发布候选并创建新的成功边界 ticket；原失败 exact ticket 永远保持失败，
 不重跑失败 epoch，不重置列车位置、controller 或碰撞决定。恢复清空 overload 时间窗和旧墙钟起点，暂停时长不计入下一帧 delta。
 恢复发布复用物理 epoch 的锁顺序，不在 coordinator executor 等待 World owner，避免 unload 持 owner 等待 executor 的反向等待。
@@ -72,15 +72,15 @@ publish PreTickEvent once on the coordinator physics context
 → workers tick(deltaMillis)
 → await all workers
 → flip controller/train CommitBuffer
-→ publish TrainFrameSnapshot
-→ notify controller onPhysicsStatePublished outside publication locks
-→ process frames per train；completeEpoch once
+→ stage TrainFrameSnapshot for each train
+→ workers prepare controller results and process each candidate train frame；completeEpoch once
 → build one shared RailwayOccupancySnapshot
 → capture candidate RailwayWorldFrameSnapshot under topology read lock
   （同时捕获与该root一致的immutable active turnout continuations）
 → run registered RailwayEpochProcessor synchronously in registration order
-→ revalidate candidate topology/occupancy/train frames/active continuations and publish it
 → queue this epoch's frozen collision decisions for the immediately following owner boundary
+→ revalidate candidate topology/occupancy/train frames/active continuations and publish the world root
+→ enqueue render updates and derail notifications for the committed result
 → complete exact PhysicsTicket
 → publish PostTickEvent for that committed frame outside commit locks
 ```
@@ -90,8 +90,8 @@ Pre/Post同时携带World实例、epoch及实际delta，Post携带本次已提�
 | 条件 | 结果 | consumer行为 |
 | --- | --- | --- |
 | 多次 wake 且已有 in-flight | 返回同一 `PhysicsTicket` | capture一次，await该对象 |
-| ticket success | processor、occupancy与同 epoch world frame 均完成 | 可读取该 ticket 对应的一致 world frame，并运行 Dispatcher |
-| worker/processor/publication failure | coordinator `STALLED`，ticket exceptional | 不消费该epoch mailbox、不继续Dispatcher |
+| ticket success | 处理器、占用和本轮世界帧均完成 | 同时可读本轮物理与 ATO 结果，并运行 Dispatcher |
+| worker/processor/publication failure | coordinator `STALLED`，ticket exceptional | `World.latestWorldFrame()` 和 `Train.publishedFrame` 保持上一成功发布的值，不消费本轮通知或运行 Dispatcher |
 | controller reverse请求 | 进入帧间owner队列，不在worker换向 | 执行完成后下一physics epoch正常计算movement |
 | stationary/no controller | 仍参与 pending state/frame publication | 不从controller存在性推断可见性 |
 | deterministic step参数非法 | `require/check`失败，无新epoch | 修正caller输入 |
@@ -100,13 +100,13 @@ Generic `preTick()` 先捕获注册对象，再在 owner 上同步调用本轮�
 
 Generic TickManager 的 `postTick()` 只 await workers并drain `postTickTasks`；平台之后才 `drainPendingCommits()`。不存在独立的 after-commit 阶段队列：提交请求的 mailbox 由 `drainPendingCommits()` 消费，若将来需要平台提交后回调，应由拥有真实完成时机的宿主提供，而不是在 TickManager 中保留第二个阶段名。
 
-world frame的capture与publication是两个阶段，但不是两个可独立观察的revision。capture持有topology read lock并保存当时同epoch的train frames、共享occupancy实例、topology revision和live turnout continuation snapshot；processor只读该value。最终publication再次持有read lock，要求topology revision未变、occupancy仍为同一实例、按train ID排序的当前published frames与candidate相等，且active-continuation snapshot仍是同一对象。任一不匹配都令ticket失败，不发布candidate。processor耗时计入`wallNanos`、`coordinatorNanos`与overload窗口；它不是不受physics预算约束的异步队列。
+世界帧捕获在拓扑读锁内完成。候选保存同一轮的单车暂存帧、占用、拓扑版本和道岔续接快照，信号处理器读取这份候选。最终提交再次持有拓扑读锁，核对拓扑版本、占用和续接引用，以及各车暂存帧与候选的实例对应。复核成功后一次替换世界发布根。根同时保存公开世界帧和按列车实例的发布流 UUID 查找的索引。旧列车销毁后，即使同 ID 重建，旧实例也读不到新车。世界读取和单车查找为 O(1)，索引随提交按列车数量构建。处理器耗时计入物理预算和 overload 窗口。
 
 最终成功路径先持world topology read lock，再持coordinator `stateLock`；确认仍为`RUNNING`且`inFlight === ticket`后，才执行candidate复核/发布、更新metrics与latest-completed、清除in-flight并完成该ticket。失败及overload终态转换也只允许同一running ticket执行，因此close或stall先取得状态边界后，迟到epoch不能再发布世界帧、替换诊断metrics或覆盖终态。不得倒置为state→topology：topology transaction的失败路径已有write-lock→stall/state顺序。
 
-关闭门禁也覆盖最终world frame之前的Core发布，而不是只在world publication拒绝迟到结果。controller buffers、无controller列车的状态以及完整train frame/mailbox，均按topology read lock→stateLock顺序验证同一running ticket后发布。只有本轮train frames已经发布，才在锁外调用`notifyPhysicsStatePublished()`；hook可直接读取本次完整`train.publishedFrame`。不能在仅flip buffers、frame尚未更新时通知，否则消费方会把上个epoch位置与新控制状态混合。published-frame processors仍在锁外执行，返回后occupancy重建与candidate capture再次经过同序门禁。任一门禁发现close/stall或ticket已撤销就结束该epoch，不得先发布列车、最后才拒绝世界帧。只做锁外状态检查仍会留下检查后关闭的竞态。
+关闭门禁也覆盖控制器缓冲区切换、无控制器列车及单车帧暂存。占用重建、世界候选捕获和最终提交都沿用拓扑读锁到状态锁的顺序，并检查同一个在途步骤。单车处理器和控制器准备在第二轮 worker 工作中显式接收该车候选。公开 `Train.publishedFrame` 在此期间仍读上一份已提交世界帧。信号处理器和单车准备都在提交锁外执行，关闭可在准备尚未返回时阻止本轮提交。已经准备出的内部缓冲和结果由原失败诊断路径保留，渲染和脱轨通知在成功提交后才入队。
 
-这些门禁不新增图或列车扫描；每controller新增一次短状态锁边界，另外的frame/capture锁区执行原有Core发布工作。第三方controller hook、published-frame processor及railway-epoch processor均不在stateLock内，不能用把整个epoch锁住的方式使关闭等待任意扩展代码。已发布部分不回滚，锁外回调已经开始或随后返回的外部效果也不撤销；这里保证的是close取得状态边界后，不再由后续Core发布阶段翻转buffer、推进train frame/mailbox或重建occupancy。
+回归应在真实 worker 准备与信号处理位置暂停当前步骤，分别覆盖提交前查询、成功提交、处理失败、关闭和 overload 恢复。暂停期间公开世界帧及所有公开单车帧保持旧引用，恢复成功时才可同时读取完整结果。建车、移除、同 ID 重建和帧间编辑在相同物理编号内发布新根，验证按发布根及列车实际实例匹配。
 
 `beginShutdown(): PhysicsTicket`在原`stateLock`内永久关闭wake入口并返回`inFlight ?: latestCompleted`；它自身不等待、不取消在途physics epoch，也不把status改成CLOSED/STALLED，已经捕获的正常epoch仍可完成最终publication。尚未开始的帧间操作Future明确失败，不能在最终存档后执行。重复调用在RUNNING时返回同一稳定边界，`start()`不可重新开启；新main/simulation wake明确拒绝。timer在同一锁内完成eligibility检查与request分配，shutdown要么捕获已经分配的timer epoch，要么让该wake静默no-op，不存在检查后再越过gate启动的窗口。
 

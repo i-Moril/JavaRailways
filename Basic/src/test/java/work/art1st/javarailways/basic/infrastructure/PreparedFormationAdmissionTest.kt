@@ -11,6 +11,7 @@ import work.art1st.javarailways.core.api.physics.infrastructure.InfrastructureOw
 import work.art1st.javarailways.core.api.physics.rail.ViewDirection
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.physics.train.*
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import java.util.concurrent.TimeUnit
 
 class PreparedFormationAdmissionTest {
@@ -92,12 +93,12 @@ class PreparedFormationAdmissionTest {
     fun `live operational grant vetoes an unprepared manual split before mutation`() {
         Fixture().use { f ->
             f.grant()
-            val original = f.train.publishedFrame
+            val original = f.train.publishedFrameForTest
             val before = f.claims()
             val future = f.train.splitBefore(f.train.cars.last().id, "unprepared")
             f.owner { f.world.physicsCoordinator.drainBetweenFramesOperations() }
             assertThrows(java.util.concurrent.ExecutionException::class.java) { future.get(5, TimeUnit.SECONDS) }
-            assertSame(original, f.train.publishedFrame)
+            assertSame(original, f.train.publishedFrameForTest)
             assertNull(f.world.getTrain("unprepared"))
             assertEquals(before, f.claims())
         }
@@ -111,7 +112,7 @@ class PreparedFormationAdmissionTest {
             val intent = f.split(grant)
             val prepared = f.owner { accepted(f.runtime.prepareFormationChange(f.requester, intent)) }
             f.owner { accepted(f.runtime.sealFormationPublication(f.requester, prepared.handle)) }
-            val original = f.train.publishedFrame
+            val original = f.train.publishedFrameForTest
             val claims = f.claims()
             f.owner {
                 if (mode != QueuedSource.UNCHANGED) {
@@ -126,7 +127,7 @@ class PreparedFormationAdmissionTest {
             val future = f.train.splitBefore(intent.beforeCarId, intent.separated.trainId)
             f.world.physicsCoordinator.start()
             f.world.physicsCoordinator.stepSimulation(50.0).await()
-            assertTrue(f.train.publishedFrame.physicsEpoch > f.observation.stamp.physicsEpoch)
+            assertTrue(f.train.publishedFrameForTest.physicsEpoch > f.observation.stamp.physicsEpoch)
             f.owner { f.world.physicsCoordinator.drainBetweenFramesOperations() }
             if (mode == QueuedSource.UNCHANGED) {
                 assertNotNull(future.get(5, TimeUnit.SECONDS))

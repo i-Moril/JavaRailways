@@ -979,7 +979,7 @@ internal fun consumePendingTrainFrames(
 ) {
     coreWorld.drainPublishedTrainFrames().forEach { queuedFrame ->
         val train = coreWorld.getTrain(queuedFrame.trainId) ?: return@forEach
-        val latestFrame = train.publishedFrame
+        val latestFrame = checkNotNull(train.publishedFrame)
         consume(train, latestFrame)
     }
 }
@@ -999,7 +999,7 @@ internal fun consumeTrainRenderFrames(
     }
     if (!refreshStationary) return
     coreWorld.allTrains.forEach { train ->
-        val frame = train.publishedFrame
+        val frame = checkNotNull(train.publishedFrame)
         val indices = frame.cars.indices.filter { index ->
             val car = train.cars[index]
             car !in dispatched && needsClock(car)

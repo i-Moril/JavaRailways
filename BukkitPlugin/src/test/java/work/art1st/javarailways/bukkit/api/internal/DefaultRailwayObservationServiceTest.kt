@@ -32,6 +32,7 @@ import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.createStraightRailFromSegments
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import java.lang.management.ManagementFactory
 import java.lang.reflect.Proxy
 import java.util.UUID
@@ -224,7 +225,7 @@ class DefaultRailwayObservationServiceTest {
             assertTrue(barrier.entered.await(5, TimeUnit.SECONDS))
             workers.submit { second.advance(service) }.get(5, TimeUnit.SECONDS)
             assertEquals(1L, second.world.latestWorldFrame().physicsEpoch)
-            assertEquals(second.initialArc + 0.25, second.train.publishedFrame.head.arcLengthInAbMeters, 0.005)
+            assertEquals(second.initialArc + 0.25, second.train.publishedFrameForTest.head.arcLengthInAbMeters, 0.005)
             assertEquals(1, second.domainPhases)
             assertEquals(listOf(1L), secondNotifications)
             assertEquals(1L, service.latest(second.id).orElseThrow().stamp.physicsEpoch)
@@ -439,7 +440,7 @@ class DefaultRailwayObservationServiceTest {
                 }
             })
             world.onOwnerForTest { world.publishOwnerChanges(listOf(train)) }
-            initialArc = train.publishedFrame.head.arcLengthInAbMeters
+            initialArc = train.publishedFrameForTest.head.arcLengthInAbMeters
             world.physicsCoordinator.start()
         }
 

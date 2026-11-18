@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import work.art1st.javarailways.basic.api.observation.RailwayObservation
 import work.art1st.javarailways.basic.api.observation.RailwayStateStamp
 import work.art1st.javarailways.basic.api.observation.RailwayTrainObservation
@@ -61,7 +62,7 @@ internal class GrantingRouteAdmissionTestContext(
         bind(currentWorld)
         val nextEpoch = ++epoch
         val frames = currentWorld.allTrains.sortedBy { it.id }.map { train ->
-            val published = train.publishedFrame
+            val published = train.publishedFrameForTest
             TrainFrameSnapshot.create(
                 trainId = train.id,
                 trainName = train.name,

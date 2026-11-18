@@ -67,7 +67,7 @@ class CoreTrainTailBogieTest {
         }
 
         AsyncTickTestSupport.run { train.moveTrainForward(1.0) }
-        train.commit()
+        world.onOwnerForTest { train.commit() }
 
         assertFalse(train.isDerailed)
         assertSame(merged, train.headBogie.location.rail)
@@ -100,7 +100,7 @@ class CoreTrainTailBogieTest {
             train.commit()
         }
         AsyncTickTestSupport.run { train.moveTrainForward(0.5) }
-        train.commit()
+        world.onOwnerForTest { train.commit() }
         assertFalse(train.isDerailed)
 
         train.reverseOnMainThread()
@@ -109,9 +109,9 @@ class CoreTrainTailBogieTest {
         train.cars[2].bogies.forEach { bogie ->
             bogie.updateLocation(bogie.location.forward(0.02)!!)
         }
-        train.commit()
+        world.onOwnerForTest { train.commit() }
         AsyncTickTestSupport.run { train.moveTrainForward(0.01) }
-        train.commit()
+        world.onOwnerForTest { train.commit() }
 
         assertFalse(train.isDerailed)
         train.cars.zipWithNext().forEach { (front, rear) ->
@@ -138,7 +138,7 @@ class CoreTrainTailBogieTest {
         val operatingDirectionsBeforeReverse = train.cars.map { org.joml.Vector3d(it.operatingDirection) }
         train.reverseOnMainThread()
         AsyncTickTestSupport.run { train.moveTrainForward(5.0) }
-        train.commit()
+        world.onOwnerForTest { train.commit() }
 
         assertFalse(train.isDerailed, train.derailReason)
         val d01 = train.cars[0].position.distance(train.cars[1].position)

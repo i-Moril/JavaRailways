@@ -88,7 +88,7 @@ data class DerailRequest(
 )
 ```
 
-`SpeedSafetyMonitor.Config(derailEnabled:Boolean,toleranceMetersPerSecond>=0,graceTicks>0)`。process distinct trains可并行；same/older epoch不重复计grace；threshold取frame所有swept spans最小值并加train curve offset后受subgrade约束。
+`SpeedSafetyMonitor.Config(derailEnabled:Boolean,toleranceMetersPerSecond>=0,graceTicks>0)`。`process(frame: TrainFrameSnapshot)` 由 worker 接收正在准备的物理步的单车候选，并行处理不同列车。同一轮或更早的输入不重复计数。阈值取候选中列车扫过区间的最小值，应用车组曲线偏移并受路基条件限制。
 
 | 条件 | worker result | main apply |
 | --- | --- | --- |
@@ -105,7 +105,7 @@ Monitor从完整swept spans取最严格threshold：
 
 ```kotlin
 val derailSpeed = frame.sweptSpans.asSequence()
-    .mapNotNull { span -> effectiveCurveDerailSpeed(train.id, span.railId) }
+    .mapNotNull { span -> effectiveCurveDerailSpeed(frame.trainId, span.railId) }
     .minOrNull()
     ?: return TrainState(epoch, 0)
 ```

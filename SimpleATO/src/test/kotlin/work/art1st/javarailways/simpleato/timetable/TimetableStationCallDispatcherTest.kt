@@ -1,5 +1,7 @@
 package work.art1st.javarailways.simpleato.timetable
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.commitControllerForTest
 import kotlinx.serialization.json.JsonObject
 import work.art1st.javarailways.simpleato.api.timetable.*
 import org.junit.jupiter.api.function.Executable
@@ -118,7 +120,7 @@ class TimetableStationCallDispatcherTest {
             val origin = f.dispatcher.captureUnitDisplays(world).single()
             assertEquals("end", origin.currentRun!!.terminalStationId)
             assertEquals(listOf("origin-call", "central-call", "end-call"), origin.display!!.plannedStops.map { it.call.id })
-            assertEquals(f.train.publishedFrame.cars.map { it.carId }, origin.carIds)
+            assertEquals(f.train.publishedFrameForTest.cars.map { it.carId }, origin.carIds)
             if (explicitUnitTrip) assertEquals("trip", origin.display.operationalTripId)
             else {
                 assertEquals(f.train.composition.units.map { it.unitId }, world.simpleAtoWorldData.depots.allFixedUnits().map { it.id })
@@ -147,7 +149,7 @@ class TimetableStationCallDispatcherTest {
                     assertNull(context.doorSide,"actual departure clears the origin's effective opening side")
                 }
                 if (context.progress == TimetableDisplayProgress(TimetableDisplayPhase.AT_STATION,1)) {
-                    assertEquals(0.0,f.train.publishedFrame.speedMetersPerSecond)
+                    assertEquals(0.0,f.train.publishedFrameForTest.speedMetersPerSecond)
                     assertEquals(DoorSide.NONE,context.doorSide)
                     val target = (f.train.controller as SimpleATO).currentMission?.legs?.lastOrNull()?.point?.target?.id
                     if (target == "end@one") arrivedCentralWithFutureMission = true
@@ -178,7 +180,7 @@ class TimetableStationCallDispatcherTest {
             initialActions = listOf(TimetableAction.OpenDoors(), TimetableAction.CloseDoors))
         val world = fixture.world
         world.onOwnerForTest {
-            val carIds = fixture.train.publishedFrame.cars.map { it.carId }
+            val carIds = fixture.train.publishedFrameForTest.cars.map { it.carId }
             assertEquals(fixture.train.composition.units.single().unitId,
                 fixture.dispatcher.captureUnitDisplays(world).single().unitId)
             val contextless = fixture.dispatcher.captureUnitDisplays(world).single()
@@ -197,9 +199,9 @@ class TimetableStationCallDispatcherTest {
         for (tick in 0 until 1000) {
             gateway.tickets.toList().forEach { it.succeed() }
             fixture.tick()
-            if (fixture.train.publishedFrame.speedMetersPerSecond > 0.0) break
+            if (fixture.train.publishedFrameForTest.speedMetersPerSecond > 0.0) break
         }
-        assertTrue(fixture.train.publishedFrame.speedMetersPerSecond > 0.0, "real controller must have departed the origin")
+        assertTrue(fixture.train.publishedFrameForTest.speedMetersPerSecond > 0.0, "real controller must have departed the origin")
         world.onOwnerForTest {
             val moved = fixture.dispatcher.captureUnitDisplays(world).single()
             assertEquals(fixture.train.composition.units.single().unitId,moved.unitId)
@@ -723,7 +725,7 @@ class TimetableStationCallDispatcherTest {
             }
             override fun start(parameters: JsonObject, context: TimetableRuntimeContext): TimetableExtensionActionStartResult {
                 assertEquals(observed.size + 1, validations)
-                assertEquals(kotlinx.serialization.json.JsonPrimitive(fixture.train.publishedFrame.trainName), parameters["name"])
+                assertEquals(kotlinx.serialization.json.JsonPrimitive(fixture.train.publishedFrameForTest.trainName), parameters["name"])
                 assertEquals(kotlinx.serialization.json.JsonPrimitive(cars.size), parameters["cars"])
                 observed += parameters
                 return TimetableExtensionActionStartResult.Accepted(object : TimetableExtensionActionTicket {
@@ -994,10 +996,12 @@ class TimetableStationCallDispatcherTest {
             for (tick in 0 until 2_000) {
                 val ato = fixture.train.controller as SimpleATO
                 AsyncTickTestSupport.run { ato.tick(50.0) }
-                ato.commit()
+                ato.commitControllerForTest()
                 if (fixture.train.speed == 0.0 && fixture.train.head.location.arcLength > fixture.targetArc - 1.0) {
-                    fixture.train.moveTrainForward(3.0)
-                    fixture.train.commit()
+                    fixture.world.onOwnerForTest {
+                        fixture.train.moveTrainForward(3.0)
+                        fixture.train.commit()
+                    }
                     injected = true
                 }
                 fixture.world.onOwnerForTest { fixture.dispatcher.tick(fixture.world) }
@@ -2089,7 +2093,7 @@ class TimetableStationCallDispatcherTest {
 
     private fun tick(ato: SimpleATO) {
         AsyncTickTestSupport.run { ato.tick(50.0) }
-        ato.commit()
+        ato.commitControllerForTest()
     }
 
     private fun fixture(
@@ -2384,7 +2388,7 @@ class TimetableStationCallDispatcherTest {
         fun tick() {
             val ato = train.controller as SimpleATO
             AsyncTickTestSupport.run { ato.tick(50.0) }
-            ato.commit()
+            ato.commitControllerForTest()
             world.onOwnerForTest { dispatcher.tick(world) }
         }
     }

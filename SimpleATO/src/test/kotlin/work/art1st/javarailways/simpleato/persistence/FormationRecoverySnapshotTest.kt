@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.persistence
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -74,7 +75,7 @@ class FormationRecoverySnapshotTest {
                 })
                 physics.start()
                 physics.stepSimulation(50.0).await()
-                assertTrue(train.publishedFrame.speedMetersPerSecond > 0.0, "checkpoint must contain actual moving committed output")
+                assertTrue(train.publishedFrameForTest.speedMetersPerSecond > 0.0, "checkpoint must contain actual moving committed output")
             }
             val infrastructure = source.saveInfrastructure(0L)
             val epoch = source.latestWorldFrame().physicsEpoch
@@ -130,9 +131,9 @@ class FormationRecoverySnapshotTest {
                             assertTrue(core.movementHeld)
                             core.setMovementHeld(false)
                             assertTrue(core.movementHeld, "configuration release must not release unresolved formation")
-                            val position = core.publishedFrame.head
+                            val position = core.publishedFrameForTest.head
                             core.moveTrainForward(1.0)
-                            assertEquals(position, core.publishedFrame.head)
+                            assertEquals(position, core.publishedFrameForTest.head)
                         }
                     }
                     TestSimpleATOWorldDataRegistry.unregister(restored)

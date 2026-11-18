@@ -1,5 +1,7 @@
 package work.art1st.javarailways.simpleato.inspection
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.onOwnerForTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import work.art1st.javarailways.basic.api.ato.snapshot.RouteSegmentSnapshot
@@ -201,15 +203,17 @@ class EntryClearanceRuntimeTest {
             world.physicsCoordinator.start()
             world.physicsCoordinator.stepSimulation(1.0).await()
             repeat(100) {
-                train.moveTrainForward(0.1)
-                train.commit()
+                world.onOwnerForTest {
+                    train.moveTrainForward(0.1)
+                    train.commit()
+                }
                 world.physicsCoordinator.stepSimulation(1.0).await()
             }
             assertTrue(rawLengths.distinct().size > 1, "real coupler solver must exercise nonconstant raw lengths")
             assertEquals(1, envelopeLengths.distinct().size)
             floorTokens.forEach { assertSame(floorTokens.first(), it, "unchanged conservative geometry must reuse compiled floors") }
             assertEquals(1, calls, "continuous straight motion alone must not wake unchanged signal readiness")
-            assertNull(host.bindingFor(train.id).currentTrainLength(null, train.id, train.publishedFrame.physicsEpoch))
+            assertNull(host.bindingFor(train.id).currentTrainLength(null, train.id, train.publishedFrameForTest.physicsEpoch))
         } finally {
             world.physicsCoordinator.close()
             (world.tickManager as? AutoCloseable)?.close()

@@ -56,7 +56,7 @@ class CoreTrainCollisionCouplingTest {
                 work.art1st.javarailways.core.api.physics.train.RailTraversalSegmentSnapshot(
                     second.id, ViewDirection.AB, 0.0, second.curve.totalArcLength)
             )
-            val proof = CollisionDependencies.capture(world, train.publishedFrame, train.cars,
+            val proof = CollisionDependencies.capture(world, train.publishedFrameForTest, train.cars,
                 listOf(path), train.cars.map { it.isReversed })
             assertTrue(proof.matches(train))
             world.onOwnerForTest {
@@ -68,7 +68,7 @@ class CoreTrainCollisionCouplingTest {
             assertFalse(proof.matches(train), "removing a required directed link invalidates the proof")
             world.onOwnerForTest { CoreRail.connect(first, second) }
             assertTrue(proof.matches(train))
-            val singleRailProof = CollisionDependencies.capture(world, train.publishedFrame, train.cars,
+            val singleRailProof = CollisionDependencies.capture(world, train.publishedFrameForTest, train.cars,
                 listOf(listOf(path.last())), train.cars.map { it.isReversed })
             world.onOwnerForTest {
                 world.removeRail(second)
@@ -343,7 +343,7 @@ class CoreTrainCollisionCouplingTest {
                         val originalFixedComposition = fixed.composition
                         val originalMovingCars = moving.cars.toList()
                         val originalFixedCars = fixed.cars.toList()
-                        val fixedBefore = fixed.publishedFrame
+                        val fixedBefore = fixed.publishedFrameForTest
                         val calls = AtomicInteger()
                         val controller = object : TrainController(moving) {
                             val handle = "P2"
@@ -381,7 +381,7 @@ class CoreTrainCollisionCouplingTest {
                                 @HandlesEvent
                                 fun succeeded(event: TrainLinkSuccessEvent) {
                                     successes++
-                                    success = event.train.publishedFrame
+                                    success = event.train.publishedFrameForTest
                                     val snapshot = world.latestWorldFrame()
                                     coherentAtSuccess = snapshot.trains.any { it === success } &&
                                         snapshot.trains.none { it.trainId == event.removedTrain.id } &&
@@ -393,7 +393,7 @@ class CoreTrainCollisionCouplingTest {
                             }).use {
                                 coordinator.start()
                                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
-                                var collisionStep = moving.publishedFrame
+                                var collisionStep = moving.publishedFrameForTest
                                 val movedDistance = initialHead + if (lowSpeed) 0.01 else 2.0
                                 val expectedHead = RailLocationWithFacing(rail.viewAB, 0.0).forward(movedDistance)!!
                                 assertEquals(0.0, moving.headLocation.position.distance(expectedHead.position), 0.005)
@@ -406,14 +406,14 @@ class CoreTrainCollisionCouplingTest {
                                     }
                                     coordinator.processBetweenFrames { coordinator.drainBetweenFramesOperations() }
                                     renamed.get(5, TimeUnit.SECONDS)
-                                    assertSame(collisionStep, moving.publishedFrame)
+                                    assertSame(collisionStep, moving.publishedFrameForTest)
                                     assertSame(previousWorldFrame, world.latestWorldFrame())
                                     assertEquals("Renamed incoming", moving.name)
                                 }
                                 if (lowSpeed) {
                                     var steps = 0
                                     while (collisions.get() == 0 && steps++ < 150) {
-                                        collisionStep = moving.publishedFrame
+                                        collisionStep = moving.publishedFrameForTest
                                         coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                                     }
                                     val gapStart = moving.head.location.forward(0.05)!!
@@ -429,7 +429,7 @@ class CoreTrainCollisionCouplingTest {
                                     assertTrue(moving.headLocation.position.distance(fixed.tailLocation.position) > 0.5)
                                 } else coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                                 assertEquals(1, collisions.get())
-                                val frozenMoving = moving.publishedFrame
+                                val frozenMoving = moving.publishedFrameForTest
                                 val callsAtFreeze = calls.get()
                                 if (staleTopology) createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(50.0, 1))
                                 // The first owner boundary after detection resolves this collision; no extra epoch.
@@ -447,9 +447,9 @@ class CoreTrainCollisionCouplingTest {
                                     assertSame(originalFixedComposition, fixed.composition)
                                     assertEquals(0, successes)
                                     assertEquals(2, world.allTrains.size)
-                                    assertEquals(frozenMoving.head, moving.publishedFrame.head)
-                                    assertEquals(frozenMoving.tail, moving.publishedFrame.tail)
-                                    assertEquals(frozenMoving.cars, moving.publishedFrame.cars)
+                                    assertEquals(frozenMoving.head, moving.publishedFrameForTest.head)
+                                    assertEquals(frozenMoving.tail, moving.publishedFrameForTest.tail)
+                                    assertEquals(frozenMoving.cars, moving.publishedFrameForTest.cars)
                                     assertEquals(originalMovingCars, moving.cars)
                                     originalMovingCars.forEach { assertSame(moving, it.train) }
                                     if (failPreparation) {
@@ -469,7 +469,7 @@ class CoreTrainCollisionCouplingTest {
                                     assertEquals(sourceUnits.toSet(), master.composition.units.toSet())
                                     assertEquals(master.composition.units, master.composition.unitsFor(master.cars.map { it.id }))
                                     master.composition.units.forEach { unit -> unit.isReversedIn(master.cars.map { it.id }) }
-                                    assertEquals(master.composition, master.publishedFrame.composition)
+                                    assertEquals(master.composition, master.publishedFrameForTest.composition)
                                     assertEquals(1, successes)
                                     assertTrue(coherentAtSuccess, "success listener must observe complete shared publication")
                                     if (renameOnSuccess) {
@@ -480,14 +480,14 @@ class CoreTrainCollisionCouplingTest {
                                         assertEquals("After link", master.name)
                                     }
                                     if (renameBeforeCollision) {
-                                        assertEquals("Renamed incoming", master.publishedFrame.trainName)
+                                        assertEquals("Renamed incoming", master.publishedFrameForTest.trainName)
                                         assertFalse(master.isDerailed)
                                     }
                                     assertEquals(if (third == null) setOf(master) else setOf(master, third), world.allTrains.toSet())
-                                    assertSame(master.publishedFrame, success)
+                                    assertSame(master.publishedFrameForTest, success)
                                     assertEquals(3, master.cars.size)
                                     assertEquals(0.0, master.speed)
-                                    assertTrue(master.publishedFrame.cars.all { car ->
+                                    assertTrue(master.publishedFrameForTest.cars.all { car ->
                                         (listOf(car.state) + car.bogies).all {
                                             it.velocityX == 0.0 && it.velocityY == 0.0 && it.velocityZ == 0.0
                                         }
@@ -503,11 +503,11 @@ class CoreTrainCollisionCouplingTest {
                                         .mul(if (fixedEnd == TrainEndSide.A) 5.0 else -5.0))
                                     val movingContact = Vector3d(movedFront.position).add(contactDirection.mul(5.0))
                                     assertEquals(0.6, movingContact.distance(fixedContact), Curve.TOLERANCE)
-                                    val publishedFront = master.publishedFrame.cars.single { it.carId == movedFront.id }
+                                    val publishedFront = master.publishedFrameForTest.cars.single { it.carId == movedFront.id }
                                     assertEquals(0.0, movedFront.position.distance(publishedFront.state.positionVector()), 1e-9)
                                     originalMovingCars.forEach { car ->
                                         assertSame(master, car.train)
-                                        val frame = master.publishedFrame.cars.single { it.carId == car.id }
+                                        val frame = master.publishedFrameForTest.cars.single { it.carId == car.id }
                                         assertEquals(0.0, car.position.distance(frame.state.positionVector()), 1e-9)
                                         assertEquals(0.0, car.direction.distance(frame.state.directionVector()), 1e-9)
                                         assertEquals(0.0, car.normal.distance(frame.state.normalVector()), 1e-9)

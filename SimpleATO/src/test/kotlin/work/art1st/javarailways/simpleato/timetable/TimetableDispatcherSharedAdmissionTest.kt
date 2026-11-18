@@ -1,5 +1,7 @@
 package work.art1st.javarailways.simpleato.timetable
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.commitControllerForTest
 import work.art1st.javarailways.core.util.IsolatedSimulationThreadMarker
 
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
@@ -808,7 +810,7 @@ class TimetableDispatcherSharedAdmissionTest {
         for (parkingError in listOf(-0.1, 0.1)) {
             val fixture = fixture(originOffsetMeters = parkingError)
             fixture.service.onRequest = fixture.service::grant
-            val actualHead = fixture.train.publishedFrame.head
+            val actualHead = fixture.train.publishedFrameForTest.head
             fixture.start()
             fixture.dispatch()
             val mission = checkNotNull(fixture.ato.publishedState.currentMission)
@@ -816,7 +818,7 @@ class TimetableDispatcherSharedAdmissionTest {
             val last = mission.legs.last().plannedRoute.expandedRoute.segments.last()
             assertEquals(actualHead.arcLengthInAbMeters, first.startArcLength)
             assertEquals(fixture.data.wayPoints["B"]!!.arcLength, last.endArcLength)
-            assertEquals(actualHead, fixture.train.publishedFrame.head)
+            assertEquals(actualHead, fixture.train.publishedFrameForTest.head)
             assertFalse(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
             assertTrue(fixture.service.intents.isNotEmpty(), fixture.status().toString())
         }
@@ -1224,7 +1226,7 @@ class TimetableDispatcherSharedAdmissionTest {
 
         fun tickAto() {
             AsyncTickTestSupport.run { ato.tick(50.0) }
-            ato.commit()
+            ato.commitControllerForTest()
         }
 
         fun dispatch() {

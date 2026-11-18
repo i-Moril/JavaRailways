@@ -92,8 +92,9 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
     val occupiedRailIntervals: List<RailInterval>
 
     /**
-     * Latest immutable physical frame, or null when an implementation does not provide one.
-     * Core publishes a non-null frame even before alignment; its body traversal can initially be empty.
+     * This exact train's immutable record in its world's latest complete physics publication.
+     * Returns null when that publication does not include this train or the implementation
+     * does not publish frames. Capture the world frame once for a consistent multi-train query.
      */
     val publishedFrame: TrainFrameSnapshot? get() = null
 

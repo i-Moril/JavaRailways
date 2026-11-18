@@ -12,6 +12,7 @@ import work.art1st.javarailways.core.physics.CoreWorld
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.physics.train.*
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import work.art1st.javarailways.simpleato.SimpleATOPlugin
 import work.art1st.javarailways.simpleato.runtime.OperationalWorldRuntime
 import work.art1st.javarailways.simpleato.timetable.TimetableDispatcher
@@ -106,7 +107,7 @@ class WorldTickRunnerTest {
                     speed = 5.0
                 }
             })
-            initialX = train.publishedFrame.head.arcLengthInAbMeters
+            initialX = train.publishedFrameForTest.head.arcLengthInAbMeters
             world.physicsCoordinator.start()
             runner = WorldTickRunner(world.runtimeId, { wake ->
                 beforeTick()
@@ -129,9 +130,9 @@ class WorldTickRunnerTest {
 
         fun assertMoved(epoch: Long, distance: Double) {
             assertEquals(epoch, world.latestWorldFrame().physicsEpoch)
-            assertEquals(epoch, train.publishedFrame.physicsEpoch)
-            assertEquals(initialX + distance, train.publishedFrame.head.arcLengthInAbMeters, 0.005)
-            assertFalse(train.publishedFrame.derailed)
+            assertEquals(epoch, train.publishedFrameForTest.physicsEpoch)
+            assertEquals(initialX + distance, train.publishedFrameForTest.head.arcLengthInAbMeters, 0.005)
+            assertFalse(train.publishedFrameForTest.derailed)
         }
 
         override fun close() {

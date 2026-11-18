@@ -24,12 +24,16 @@
 
 ## 3. Core · 统一世界快照发布
 
-待确定公开的 TrainController.onPhysicsStatePublished 扩展回调时机。现有回调读到本轮单车帧，且异常会使本轮世界帧提交失败。统一发布后，公开的 Train 查询仅在世界帧提交后见到本轮结果。
+已确认移除逐控制器同步发布回调。每辆车的 worker 在本轮工作结束后准备 ATO 状态和停站通知。完整世界帧的成功提交同时使本轮物理与 ATO 结果可读，等待本轮成功的调度器可以立即消费。
+
+世界快照与 ATO 发布部分已验证。Core 633 项、Basic 526 项、SimpleATO 919 项、BukkitPlugin 978 项、SimpleSignals 672 项、WebUI 后端 71 项和 TunnelBridgeBuilder 34 项通过。WebUI 前端离线构建与 537 项测试通过。BukkitPlugin 启用仓库 S100 模型的停车精度实验，六个场景全部通过。Core、Basic 与 SimpleATO Dokka、Java 模块外消费者编译及模块边界检查通过。
+
+范围待确认：独立的位置、速度和占用属性仍直接取物理缓冲。将这些属性也迁到世界帧会同时改变一部分 worker 和帧间调用方的读时机。
 
 - 原样保留：RailwayWorldFrameSnapshot、TrainFrameSnapshot、CarFrameSnapshot、RailwayOccupancySnapshot 的值用途与世界 Pre/Post 时序。
 - 简化后公开：World 完整世界快照查询。Train.publishedFrame 保留签名，从相同世界快照按车取值。多车查询捕获一次。
 - 转 Internal：单车计算暂存、候选构建、处理器注册、渲染通知。收回独立公开发布。
-- 迁移：PhysicsCoordinator.kt:799、CoreWorld.kt:1364、:1498、:1669 及建车、移除、反向、TP、编组发布路径。Basic SpeedSafetyMonitor、ATO 发布回调改收本轮数据。SignalEpochRuntime 继续处理完整候选。Bukkit RailMapPreviewService.kt:95 从同一世界快照读取。Dispatcher 保持原帧间读点。
+- 迁移：PhysicsCoordinator、CoreWorld 及建车、移除、反向、TP、编组发布路径。Basic SpeedSafetyMonitor 显式接收本轮单车候选，SignalEpochRuntime 继续处理完整候选。ATO 在 worker 准备控制结果，使用世界成功提交的边界决定结果与停站通知的可见性。Bukkit RailMapPreviewService 从同一世界快照读取。Dispatcher 保持原帧间读点。
 - 校验：:Core:test :Basic:test :SimpleATO:test :BukkitPlugin:test，以及渲染和 WebUI 相关测试。验证提交前、提交后、失败、帧间变更和渲染通知，无未提交的新单车状态泄漏。
 
 ## 4. Core · 单车 TP 与 SimpleATO 批量摆位

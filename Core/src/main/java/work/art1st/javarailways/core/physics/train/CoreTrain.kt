@@ -76,7 +76,7 @@ open class CoreTrain @MainThread internal constructor(
         TrainComposition.create(it.units, cars.map { car -> car.id })
     } ?: TrainComposition.single(cars.map { it.id }, id)
 
-    override val composition: TrainComposition get() = publishedFrameRef.get()?.composition ?: structuralComposition
+    override val composition: TrainComposition get() = publishedFrame?.composition ?: structuralComposition
 
     /** A split suffix reserves its train identity before extension initialization, but is not committed yet. */
     @Volatile
@@ -173,12 +173,15 @@ open class CoreTrain @MainThread internal constructor(
         private set
 
     private val frameRevision = AtomicLong(0L)
-    private val publishedFrameRef = AtomicReference<TrainFrameSnapshot?>()
+    private val stagedFrameRef = AtomicReference<TrainFrameSnapshot?>()
     private var stagedPlacementDirection: Boolean? = null
 
-    /** Latest complete value-only frame; consumers must not supplement it from live train state. */
-    override val publishedFrame: TrainFrameSnapshot
-        get() = publishedFrameRef.get() ?: error("initial train frame has not been published: $id")
+    override val publishedFrame: TrainFrameSnapshot?
+        get() = world.publishedFrameOf(this)
+
+    /** Latest prepared physical value, used while constructing the next world publication. */
+    internal val stagedFrame: TrainFrameSnapshot
+        get() = stagedFrameRef.get() ?: error("initial train frame has not been staged: $id")
 
     /** Opaque state used to roll back an administrator maintenance relocation. */
     class PlacementSnapshot internal constructor(
@@ -254,7 +257,7 @@ open class CoreTrain @MainThread internal constructor(
                 // Such an initial frame is not admissible; the first committed placement is strict.
                 emptyList()
             }
-            publishedFrameRef.set(captureFrame(
+            stagedFrameRef.set(captureFrame(
                 revision = 0L, physicsEpoch = world.physicsCoordinator.captureCurrentTicket().epoch
             ))
             cars.forEach { it.transferPublicationOwnership(this) }
@@ -500,7 +503,7 @@ open class CoreTrain @MainThread internal constructor(
             reversed = isReversed,
             derailed = isDerailed,
             derailReason = derailReason,
-            frame = publishedFrame,
+            frame = stagedFrame,
             carStates = cars.map(CoreCar::capturePlacementState)
         )
     }
@@ -510,7 +513,7 @@ open class CoreTrain @MainThread internal constructor(
     fun restorePlacementSnapshot(snapshot: PlacementSnapshot) {
         world.physicsCoordinator.ensureBetweenFrames("CoreTrain.restorePlacementSnapshot")
         require(snapshot.trainId == id) { "placement snapshot belongs to ${snapshot.trainId}, not $id" }
-        check(publishedFrame === snapshot.frame) { "Cannot roll back a placement after publication: $id" }
+        check(stagedFrame === snapshot.frame) { "Cannot roll back a placement after publication: $id" }
         check(cars.size == snapshot.carStates.size) { "Placement consist changed: $id" }
         cars.zip(snapshot.carStates).forEach { (car, state) -> car.restorePlacementState(state) }
         isReversed = snapshot.reversed
@@ -552,7 +555,7 @@ open class CoreTrain @MainThread internal constructor(
         publishedPlacementIntervals = prepared.frame.occupiedIntervals
         publishedBodyTraversal = prepared.frame.bodyTraversal
         frameRevision.set(prepared.frame.revision)
-        publishedFrameRef.set(prepared.frame)
+        stagedFrameRef.set(prepared.frame)
     }
 
     internal fun notifyMaintenancePublication() {
@@ -820,7 +823,7 @@ open class CoreTrain @MainThread internal constructor(
         world.physicsCoordinator.withStructuralMutation {
             check(world.getTrain(id) === this) { "Cannot reverse a retired train '$id'" }
             val epoch = world.physicsCoordinator.captureCurrentTicket().epoch
-            check(world.allTrains.all { it.publishedFrame.physicsEpoch == epoch }) {
+            check(world.allTrains.all { it.stagedFrame.physicsEpoch == epoch }) {
                 "Cannot reverse before all train frames belong to completed epoch $epoch"
             }
             val geometry = PreparedTrainGeometry(
@@ -839,6 +842,7 @@ open class CoreTrain @MainThread internal constructor(
                 // Reuse normal builders for this low-frequency edit; no new epoch or signal pass.
                 world.rebuildSweptOccupancyIndex(epoch)
                 world.publishWorldFrame(epoch)
+                world.publishTrainFrame(prepared.frame)
             } catch (failure: Throwable) {
                 throw world.physicsCoordinator.stall("Train reversal publication failed: train=$id", failure)
             }
@@ -962,6 +966,8 @@ open class CoreTrain @MainThread internal constructor(
                     }
                     world.rebuildSweptOccupancyIndex(retainedSplit.frame.physicsEpoch)
                     world.publishWorldFrame(retainedSplit.frame.physicsEpoch)
+                    world.publishTrainFrame(separatedSplit.frame)
+                    world.publishTrainFrame(retainedSplit.frame)
                 } catch (failure: Throwable) {
                     throw world.physicsCoordinator.stall("Train split publication failed: train=$id", failure)
                 }
@@ -1105,7 +1111,7 @@ open class CoreTrain @MainThread internal constructor(
         composition: TrainComposition = structuralComposition
     ): TrainFrameSnapshot = captureFrame(
         revision = revision,
-        physicsEpoch = publishedFrame.physicsEpoch,
+        physicsEpoch = stagedFrame.physicsEpoch,
         frameCars = geometry.cars,
         frameHead = geometry.headLocation,
         frameTail = geometry.tailLocation,
@@ -1156,8 +1162,7 @@ open class CoreTrain @MainThread internal constructor(
         pendingHeadTraversal = null
         pendingTailTraversal = null
         frameRevision.set(prepared.frame.revision)
-        publishedFrameRef.set(prepared.frame)
-        world.publishTrainFrame(prepared.frame)
+        stagedFrameRef.set(prepared.frame)
     }
 
     /** Collision-only entry; all coupling decisions and preparation belong to [TrainCoupling]. */
@@ -1193,22 +1198,19 @@ open class CoreTrain @MainThread internal constructor(
         if (shouldRemoveController) applyController(null)
     }
 
-    /** Publishes one complete frame after this train's physics buffers have been flipped. */
-    internal fun publishFrame(physicsEpoch: Long): TrainFrameSnapshot {
+    /** Prepare the train record after this train's physics buffers have been flipped. */
+    internal fun stageFrame(physicsEpoch: Long): TrainFrameSnapshot {
         require(physicsEpoch >= 0L) { "physicsEpoch must be non-negative" }
         val frame = captureFrame(
             revision = frameRevision.incrementAndGet(),
             physicsEpoch = physicsEpoch
         )
         while (true) {
-            val current = publishedFrameRef.get()
+            val current = stagedFrameRef.get()
             if (current != null && current.revision >= frame.revision) return current
-            if (publishedFrameRef.compareAndSet(current, frame)) return frame
+            if (stagedFrameRef.compareAndSet(current, frame)) return frame
         }
     }
-
-    /** Republishes committed geometry with changed metadata without waiting for another physics epoch. */
-    internal fun publishMetadataFrame(): TrainFrameSnapshot = publishFrame(publishedFrame.physicsEpoch)
 
     private fun captureFrame(
         revision: Long,
@@ -1376,13 +1378,21 @@ open class CoreTrain @MainThread internal constructor(
         }
 
     override fun commit() {
+        world.physicsCoordinator.ensureBetweenFrames("CoreTrain.commit")
         if (stagedPlacementDirection != null) {
             commitMaintenancePlacement()
             return
         }
-        // Explicit command/test paths advance immutable state without invoking platform extensions.
-        publishPhysicsState()
-        publishFrame(publishedFrame.physicsEpoch)
+        check(world.getTrain(id) === this) { "Cannot commit a retired train '$id'" }
+        val epoch = world.physicsCoordinator.captureCurrentTicket().epoch
+        try {
+            publishPhysicsState()
+            stageFrame(epoch)
+            world.rebuildSweptOccupancyIndex(epoch)
+            world.publishWorldFrame(epoch)
+        } catch (failure: Throwable) {
+            throw world.physicsCoordinator.stall("Train publication failed: train=$id", failure)
+        }
     }
 
     private val destruction = Destruction()

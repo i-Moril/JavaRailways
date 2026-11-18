@@ -20,6 +20,7 @@ import work.art1st.javarailways.core.physics.rail.CoreRail
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveImpl
 import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.util.TickManagerImpl
 import work.art1st.javarailways.core.util.IsolatedSimulationThreadMarker
@@ -87,7 +88,7 @@ class RailWandTopologyEditPlanTest {
             val baseRoot = editedWorld.topologyState
             val runningRail = otherWorld.createRailForTest(straightCurve(0.0, 100.0))
             val train = createTrainWithConfig("other-world-moving", runningRail, otherWorld, listOf(10.0))
-            val origin = train.publishedFrame.head.arcLengthInAbMeters
+            val origin = train.publishedFrameForTest.head.arcLengthInAbMeters
             train.setControllerForTest(ManualController(train).also { it.setThrottle(1.0) })
             otherWorld.physicsCoordinator.start()
             editedWorld.physicsCoordinator.start()

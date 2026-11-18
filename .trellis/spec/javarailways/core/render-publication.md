@@ -32,15 +32,15 @@ data class TrainFrameSnapshot private constructor(
 
 来源：`Core/src/main/java/work/art1st/javarailways/core/api/physics/train/TrainFrameSnapshot.kt`。
 
-公开列车读取入口为 `Train.publishedFrame: TrainFrameSnapshot?`。CoreTrain 返回其已经原子发布的完整帧，
-其他不能提供完整帧的实现返回 null；读取为常数时间，不调用曲线、车身求解或渲染操作。
+公开列车读取入口为 `Train.publishedFrame: TrainFrameSnapshot?`。CoreTrain 返回该实例在最新已提交世界帧中的记录。
+首次发布前、移除后及不提供完整帧的实现返回 null。读取为常数时间，无须求解车身或调用渲染。
 消费方一次捕获该帧并校验 train ID、physics epoch；不得分次读取“最新车头”和“最新车身”。
 例如 SimpleATO 的入口净空检查沿 `bodyTraversal` 累加当前保守车身长度，保留同一 rail 的多次 occurrence，
 感知和几何应引用同一次捕获的帧；不另拿旧ATO车头与当前帧比较后丢弃有效车体。
 缺帧/空车身不能作为长度为零放行，也不能用 cars.size 或车厢长度之和替代，更不能据此请求整条路线。
 
 本帧已经覆盖原`TrainSnapshot`的全部物理字段，后者已移除。获取一次引用为O(1)，不额外求解或复制车体。
-正常worker可用上一已提交帧作为输入；controller完成hook须在本轮frame发布后才执行，详见runtime publication。
+普通 worker 读取上一已提交帧。准备本轮控制结果的 worker 直接接收本轮候选，详见[发布规范](./runtime-publication.md)。
 需要历史故障现场时保留那一帧引用，生命周期由报告/控制器owner管理，不通过按ID永久缓存保存所有历史列车。
 
 `revision` per-train monotonic、`>=0`；`physicsEpoch>=0`（initial为0）；speed finite且`>=0 m/s`；cars/bogies/spans由`List.copyOf`。`RenderableFrameSnapshot`内联position/direction/normal/velocity共12个finite `Double`。
@@ -60,13 +60,13 @@ occurrence保序且不按rail ID合并。每段保存stable rail UUID、`ViewDir
 
 | 条件 | Core结果 | platform结果 |
 | --- | --- | --- |
-| 完整epoch flip | `publishFrame(epoch)`生成new revision | await exact ticket后drain待刷新通知，每车一次读取当前完整publishedFrame |
+| 完整物理步 | `stageFrame(epoch)` 生成新 revision，世界帧提交后交付刷新通知 | 成功等待本轮后读取当前完整 `publishedFrame` |
 | 同train新revision且old pending | mailbox替换，`COALESCED` | 只apply新frame |
 | stale/equal revision | `DROPPED_STALE` | 无side effect |
 | capacity满且新train | 淘汰最老train frame并计metric | 不阻塞publisher |
 | stationary unchanged | coordinator不逐epochoffer | 无通知则保持last applied state；已有初始/停车通知时消费当前完整帧，不能因旧队列对象过期而丢弃 |
 | 帧间rename | 只更新live名称及索引，下一正常epoch发布frame并offer（即使静止） | revision guard apply |
-| ticket failure | 可能已有partial flip | consumer不得drain/apply为成功epoch |
+| ticket failure | 内部可能已有部分缓冲切换，公开帧保持原引用 | 不交付该轮渲染刷新 |
 
 movement轨迹构造复用列车物理解算已经生成的head/tail有序`RailSegment`；body placement沿已提交
 train-local path从车尾走到车头一次。设两端本epoch分别经过`H`、`T`个rail occurrence，车体跨越`B`个
@@ -75,7 +75,7 @@ occurrence，附加时间与空间均为`O(H + T + B)`。不得从
 方向或实际选择的turnout branch。任何正长度segment都必须保留，不能套用geometry overlap tolerance，
 否则很短的移动仍可能跨过边界却没有证据。
 
-`CoreTrain.commit()`只flip Core pending state并生成frame，不调用Bukkit extension，也不自动offerworld mailbox。generic `TickManager.postTick`同样不等于platform commit。
+帧间 owner 显式调用 `CoreTrain.commit()` 时，Core 切换该车缓冲、暂存单车帧，并随占用提交完整世界帧。平台刷新由原有调用路径负责。通用 `TickManager.postTick` 完成的是独立的 Tick 阶段。
 
 重命名的阶段入口由[runtime publication](./runtime-publication.md#非物理操作统一在帧间执行target2026-10-14用户确认)定义：名称操作完成后，旧immutable frame仍保存旧名称，直到下一物理epoch正常发布。不得为立即刷新名称另行调用`publishMetadataFrame/commit/publishCurrentTrainFrame`替换碰撞依赖的物理观测。coordinator用上一frame名称与当前名称的差异决定offer，无需额外dirty字段。
 

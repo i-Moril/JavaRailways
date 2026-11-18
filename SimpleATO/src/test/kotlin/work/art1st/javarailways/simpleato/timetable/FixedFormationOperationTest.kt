@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import work.art1st.javarailways.basic.api.ato.snapshot.RouteSegmentSnapshot
@@ -42,7 +43,7 @@ class FixedFormationOperationTest {
     @Test
     fun `ledger preflight failure aborts unsealed Basic preparation without changing source or claims`() {
         Fixture().use { f ->
-            val original = f.train.publishedFrame
+            val original = f.train.publishedFrameForTest
             val claims = f.world.infrastructureCoordination.claimSnapshots()
             val bad = FixedUnitSplitPlan.prepare(f.event, "wrong-owner", original, "wrong-assignment",
                 f.grant, f.depots, "child", mapOf("first" to "next", "rest" to "hold"))
@@ -137,7 +138,7 @@ class FixedFormationOperationTest {
         val event = TimetableFormationEvent.Split("split", "source-duty", 1,
             TimetableFormationOutput("first", FormationOutputDisposition.Duty("source-duty")),
             TimetableFormationOutput("rest", FormationOutputDisposition.Hold))
-        val plan = FixedUnitSplitPlan.prepare(event, "cycle-0/split", train.publishedFrame,
+        val plan = FixedUnitSplitPlan.prepare(event, "cycle-0/split", train.publishedFrameForTest,
             "source-assignment", grant, depots, "child", mapOf("first" to "source-assignment", "rest" to "hold-assignment"))
         val service = object : RouteResourceAdmissionService {
             override fun prepareFormationChange(intent: FixedFormationChangeIntent): FormationChangeResult {

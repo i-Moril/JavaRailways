@@ -1,5 +1,6 @@
 package work.art1st.javarailways.core.api.physics
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -82,14 +83,14 @@ class ImmutableSnapshotTest {
             val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(200.0))
             val train = createTrainWithConfig("snapshot-train", rail, world, listOf(10.0))
 
-            val snapshot = train.publishedFrame
+            val snapshot = train.publishedFrameForTest
             val initialHeadArc = train.headLocation.arcLengthIn(ViewDirection.AB)
             val initialTailArc = train.tailLocation.arcLengthIn(ViewDirection.AB)
             train.world.onOwnerForTest {
                 train.setLocation(requireNotNull(train.head.location.forward(30.0)))
                 train.commit()
             }
-            val changed = train.publishedFrame
+            val changed = train.publishedFrameForTest
 
             assertEquals("snapshot-train", snapshot.trainId)
             assertNotEquals(snapshot.revision, changed.revision)

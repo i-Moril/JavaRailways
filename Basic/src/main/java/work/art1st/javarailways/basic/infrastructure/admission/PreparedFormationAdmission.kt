@@ -104,7 +104,7 @@ internal class PreparedFormationAdmission(
     @OptIn(work.art1st.javarailways.core.api.util.annotation.AsyncEventApi::class)
     fun collision(event: work.art1st.javarailways.core.api.event.CollisionEvent) {
         if (event.world !== world || !contactPermissionEnabled.get()) return
-        val publication = (event.world as? work.art1st.javarailways.core.physics.CoreWorld)?.latestWorldFrame() ?: return
+        val publication = event.world.latestWorldFrame() ?: return
         for (permission in contactPermissions.get()) {
             val proof = permission.proof
             if (setOf(event.trainAId, event.trainBId) != setOf(proof.request.approachingTrainId, proof.request.stationaryTrainId) ||
@@ -702,7 +702,7 @@ internal class PreparedFormationAdmission(
 
     /** Queued Core publication runs before the host refreshes its external observation. */
     private fun unchangedPublicationSources(state: State): Boolean {
-        val publication = (world as? work.art1st.javarailways.core.physics.CoreWorld)?.latestWorldFrame() ?: return false
+        val publication = world?.latestWorldFrame() ?: return false
         if (state.bindings.any { it.isInvalidated() }) return false
         val claims = registry.claimSnapshots()
         if (state.retainedResources.any { (owner, resources) ->

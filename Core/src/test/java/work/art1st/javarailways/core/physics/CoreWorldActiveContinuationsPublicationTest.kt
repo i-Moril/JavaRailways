@@ -17,11 +17,34 @@ import work.art1st.javarailways.core.api.physics.rail.topology.RailEndpoint
 import work.art1st.javarailways.core.api.physics.rail.topology.RailEndpointRef
 import work.art1st.javarailways.core.physics.rail.CoreRail
 import work.art1st.javarailways.core.physics.rail.RailView
+import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
+import work.art1st.javarailways.core.physics.train.createTrainWithConfig
 import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
 import java.util.UUID
 
 class CoreWorldActiveContinuationsPublicationTest {
+    @Test
+    fun `first collision prepass shares the world frame for the last startup branch selection`() = withWorld { world ->
+        val (stem, first, second) = turnout(world)
+        val entry = RailEndpointRef(stem.id, RailEndpoint.B)
+        IsolatedSimulationThreadMarker.run { stem.viewAB.activeRail = first.viewAB }
+        val train = createTrainWithConfig("startup", second, world, listOf(2.0))
+        val before = world.latestWorldFrame()
+        assertEquals(RailEndpointRef(first.id, RailEndpoint.A), before.activeContinuations.selectedContinuation(entry))
+
+        IsolatedSimulationThreadMarker.run { stem.viewAB.activeRail = second.viewAB }
+        assertSame(before, world.latestWorldFrame())
+        world.physicsCoordinator.start()
+
+        val started = world.latestWorldFrame()
+        assertEquals(0L, started.physicsEpoch)
+        assertEquals(RailEndpointRef(second.id, RailEndpoint.A), started.activeContinuations.selectedContinuation(entry))
+        assertSame(started.activeContinuations, started.occupancy.collisionActiveContinuations)
+        assertSame(started.trains.single(), train.publishedFrame)
+        assertSame(before.trains.single(), train.publishedFrame)
+    }
+
     @Test
     fun `world frame reuses unchanged continuations and publishes a later branch selection`() = withWorld { world ->
         val (stem, first, second) = turnout(world)
@@ -144,7 +167,7 @@ class CoreWorldActiveContinuationsPublicationTest {
     }
 
     private fun withWorld(block: (CoreWorld) -> Unit) {
-        val world = createTestWorld()
+        val world = createTestWorld(PhysicsCoordinator(1, automaticFallback = false))
         try {
             block(world)
         } finally {

@@ -1,5 +1,7 @@
 package work.art1st.javarailways.simpleato.control
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.commitControllerForTest
 import org.joml.Vector3d
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -35,7 +37,7 @@ class NativeBodySpeedLimitsTest {
     @ValueSource(booleans = [false, true])
     fun `both drivers retain both targets under body and release after tail clears`(reverse: Boolean) {
         withFixture(reverse) { f ->
-            val physical = f.train.publishedFrame
+            val physical = f.train.publishedFrameForTest
             assertTrue(physical.bodyTraversal.any { it.railId == f.short.id })
             assertTrue(f.train.cars.flatMap { it.bogies }.none { it.location.rail === f.short })
             assertNotEquals(f.short.id, physical.head.railId)
@@ -46,7 +48,7 @@ class NativeBodySpeedLimitsTest {
 
             // Actual Core placement clears the short rail; no remembered-head release is involved.
             f.world.onOwnerForTest { f.train.moveTrainForward(25.0); f.train.commit() }
-            assertTrue(f.train.publishedFrame.bodyTraversal.none { it.railId == f.short.id })
+            assertTrue(f.train.publishedFrameForTest.bodyTraversal.none { it.railId == f.short.id })
             f.plan()
             listOf(f.automaticTargets(), manualProtectionFrame(f.train, f.actuator.controlCapabilities(0.0)))
                 .forEach { assertCurrentBodyLimit(it, f.short, false) }
@@ -59,7 +61,7 @@ class NativeBodySpeedLimitsTest {
     @ValueSource(booleans = [false, true])
     fun `forward native entry is still anticipated by both drivers`(reverse: Boolean) {
         withFixture(reverse, approaching = true) { f ->
-            assertTrue(f.train.publishedFrame.bodyTraversal.none { it.railId == f.short.id })
+            assertTrue(f.train.publishedFrameForTest.bodyTraversal.none { it.railId == f.short.id })
             f.plan()
             listOf(f.automaticTargets(), manualProtectionFrame(f.train, f.actuator.controlCapabilities(0.0)))
                 .forEach { frame ->
@@ -82,12 +84,12 @@ class NativeBodySpeedLimitsTest {
             var sawCleared = false
             var acceleratedAfterClear = false
             for (tick in 0 until 1800) {
-                val before = f.train.publishedFrame
+                val before = f.train.publishedFrameForTest
                 val occupied = before.bodyTraversal.any { it.railId == f.short.id }
                 f.world.physicsCoordinator.stepSimulation(50.0).await()
                 assertFalse(f.world.simpleAtoWorldData.atoCoordinator.isStalled,
                     f.world.simpleAtoWorldData.atoCoordinator.lastStall.toString())
-                val after = f.train.publishedFrame
+                val after = f.train.publishedFrameForTest
                 val decision = requireNotNull(f.world.simpleAtoWorldData.controlRuntime.latestDecision(f.train))
                 if (occupied) {
                     occupiedTicks++
@@ -115,7 +117,7 @@ class NativeBodySpeedLimitsTest {
     @Test
     fun `empty body is unavailable and manual composition captures only one physical frame`() {
         withFixture(false) { f ->
-            val frame = f.train.publishedFrame
+            val frame = f.train.publishedFrameForTest
             val empty = TrainFrameSnapshot.create(frame.trainId, frame.trainName, frame.revision, frame.physicsEpoch,
                 frame.speedMetersPerSecond, frame.derailed, frame.reversed, frame.cars, frame.head, frame.tail,
                 frame.occupiedIntervals, emptyList(), frame.sweptSpans, frame.headTraversal, frame.tailTraversal)
@@ -184,7 +186,7 @@ class NativeBodySpeedLimitsTest {
         }
         fun plan() {
             AsyncTickTestSupport.run { ato.tick(0.0) }
-            ato.commit()
+            ato.commitControllerForTest()
             assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled,
                 world.simpleAtoWorldData.atoCoordinator.lastStall.toString())
         }
@@ -196,7 +198,7 @@ class NativeBodySpeedLimitsTest {
                 method.invoke(ato, ControlDemand(0.0)) as TrainControlFrame
             }
         fun authorize() {
-            val head = train.publishedFrame.head
+            val head = train.publishedFrameForTest.head
             world.basicWorldData.wayPoints.add(WayPoint("origin", head.railId, head.arcLengthInAbMeters))
             world.basicWorldData.wayPoints.add(if (reverse) WayPoint("target", before.id, 20.0)
                 else WayPoint("target", after.id, 145.0))

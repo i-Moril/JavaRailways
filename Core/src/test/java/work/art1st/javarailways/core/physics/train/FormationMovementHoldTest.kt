@@ -81,10 +81,10 @@ class FormationMovementHoldTest {
                     coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                     assertEquals(0, retainedTicks.get())
                     assertEquals(0, separatedTicks.get())
-                    val heldHead = retained.publishedFrame.head
+                    val heldHead = retained.publishedFrameForTest.head
                     world.onOwnerForTest {
                         retained.moveTrainForward(1.0)
-                        assertEquals(heldHead, retained.publishedFrame.head)
+                        assertEquals(heldHead, retained.publishedFrameForTest.head)
                         retained.setMovementHeld(true)
                         assertTrue(world.releaseFormationMovementHold(checkNotNull(retainedHold)))
                         assertFalse(world.releaseFormationMovementHold(checkNotNull(retainedHold)))

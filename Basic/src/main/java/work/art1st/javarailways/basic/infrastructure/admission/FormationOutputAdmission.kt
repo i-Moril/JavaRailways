@@ -98,7 +98,7 @@ internal class FormationOutputAdmission(
         if (output.reversalFrom != null) return RouteGrantReversalResult.Accepted(output.grant)
         val train = world.getTrain(output.grant.trainId) as? work.art1st.javarailways.core.physics.train.CoreTrain
             ?: return reversalRejected("output train absent")
-        val frame = train.publishedFrame
+        val frame = train.publishedFrame ?: return reversalRejected("output train absent")
         if (output.resumed || output.detached || pending != null || output.exclusive.isNotEmpty() ||
             !train.hasFormationMovementHold || !stopped(frame) ||
             output.grant.committedAuthority.distanceFromRouteStartMeters > output.compiled.observedHeadMeters + Curve.TOLERANCE ||
@@ -121,7 +121,7 @@ internal class FormationOutputAdmission(
             return reversalRejected("reversal must preserve the exact output owner without pending work")
         val physical = world.getTrain(submitted.trainId) as? work.art1st.javarailways.core.physics.train.CoreTrain
             ?: return reversalRejected("output train absent")
-        val frame = physical.publishedFrame
+        val frame = physical.publishedFrame ?: return reversalRejected("output train absent")
         if (!physical.hasFormationMovementHold || !exactReversedPose(before, frame))
             return reversalRejected("output is not the exact stopped reversal of the held body")
         var mutationStarted = false

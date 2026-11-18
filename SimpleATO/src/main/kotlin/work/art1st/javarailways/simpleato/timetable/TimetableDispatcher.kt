@@ -7328,11 +7328,12 @@ class TimetableDispatcher(
             addOnce(destinationStop?.missionRuntime)
         }
 
+        // A retired formation source can be cleared once its operational resources have ended.
         fun canBeReplaced(): Boolean =
             state.isTerminal() &&
                 (admissionClient == null || admissionEnded) &&
                 stationCall?.registrationKey == null && storageReservation == null &&
-                ato.isStopped(train.publishedFrame!!.speedMetersPerSecond)
+                train.publishedFrame?.speedMetersPerSecond?.let(ato::isStopped) != false
 
         /**
          * A completed duty may hand its stopped train and tail-held route directly to the next
@@ -7345,15 +7346,15 @@ class TimetableDispatcher(
             canBeReplaced() || isStoredTerminal() ||
                 (state == TimetableServiceRunState.COMPLETED &&
                     stationCall?.registrationKey == null && storageReservation == null &&
-                    ato.isStopped(train.publishedFrame!!.speedMetersPerSecond))
+                    train.publishedFrame?.speedMetersPerSecond?.let(ato::isStopped) == true)
 
         fun isStoredTerminal(): Boolean =
             state == TimetableServiceRunState.COMPLETED && storageCompleted &&
                 storageReservation == null && stationCall?.registrationKey == null &&
-                ato.isStopped(train.publishedFrame!!.speedMetersPerSecond)
+                train.publishedFrame?.speedMetersPerSecond?.let(ato::isStopped) == true
 
         fun snapshot(): TimetableServiceRunSnapshot {
-            val frame = train.publishedFrame!!
+            val head = train.publishedFrame?.head
             var operationError: String? = null
             val operationTicket = stationCall?.operationTicket
                 ?: destinationStop?.operationTicket
@@ -7388,9 +7389,8 @@ class TimetableDispatcher(
                 activeStepBranchPath = activeStepAddress?.branchPath ?: emptyList(),
                 nextScheduledTick = waitingUntilTimetableTick
                     ?: if (stopExecution != null) null else nextDelayCheckpointTick(),
-                trainHeadRailId = frame.head.railId.toString(),
-                trainHeadArcLengthInAbMeters =
-                    frame.head.arcLengthInAbMeters,
+                trainHeadRailId = head?.railId?.toString(),
+                trainHeadArcLengthInAbMeters = head?.arcLengthInAbMeters,
                 headProgressMeters = currentRuntimeOrNull?.headProgressMeters,
                 tailProgressMeters = currentRuntimeOrNull?.tailProgressMeters,
                 stationCallId = stationCall?.resolved?.call?.callId,

@@ -185,7 +185,9 @@ class SimpleATO(
     private val missionCommands = RevisionedCommandQueue<AtoMission>()
     private val stationCallCommands = RevisionedCommandQueue<ResolvedStationCall>()
     private val missionResolver = AtoMissionResolver(world)
-    private val publishedStationNotifications = ConcurrentLinkedQueue<StationCallNotification>()
+    private class StationNotificationBatch(val physicsEpoch: Long, val notifications: List<StationCallNotification>)
+
+    private val stationNotificationBatches = ConcurrentLinkedQueue<StationNotificationBatch>()
     private val pendingStationNotifications = ArrayList<StationCallNotification>()
     private val constraintManager = ConstraintManager()
     private val trainRestrictionAdapter = TrainRestrictionConstraintAdapter(train.id, constraintManager)
@@ -355,10 +357,14 @@ class SimpleATO(
     }
 
     @MainThread
-    fun drainStationCallNotifications(): List<StationCallNotification> = buildList {
-        while (true) {
-            val notification = publishedStationNotifications.poll() ?: break
-            add(notification)
+    fun drainStationCallNotifications(): List<StationCallNotification> {
+        val committedEpoch = world.latestWorldFrame()?.physicsEpoch ?: return emptyList()
+        return buildList {
+            while (true) {
+                val batch = stationNotificationBatches.peek() ?: break
+                if (batch.physicsEpoch > committedEpoch) break
+                if (stationNotificationBatches.remove(batch)) addAll(batch.notifications)
+            }
         }
     }
 
@@ -498,7 +504,7 @@ class SimpleATO(
         physical.world.physicsCoordinator.ensureBetweenFrames("SimpleATO.retireMissionForFormation")
         check(physical.world.getTrain(train.id) === physical && physical.controller === this &&
             physical.hasFormationMovementHold) { "formation retirement requires the current structurally held controller" }
-        val frame = physical.publishedFrame
+        val frame = checkNotNull(physical.publishedFrame) { "formation retirement requires a published train" }
         check(!frame.derailed && frame.speedMetersPerSecond == 0.0 &&
             (frame.headTraversal + frame.tailTraversal).none { it.startArcLengthInAbMeters != it.endArcLengthInAbMeters } &&
             frame.cars.all { car -> (car.bogies + car.state).all {
@@ -1350,22 +1356,24 @@ class SimpleATO(
         )
     }
 
-    override fun capturePublishedControllerState(): Any = SimpleAtoControllerPublishedState(
-        perception = latestPerceptionSnapshot,
-        perceptionHorizonMeters = activePerceptionHorizonMeters,
-        preparedReverseRevision = activePreparedReverseRevision,
-        runtimeDiagnostics = activeRuntimeDiagnostics.copy(
-            constraints = java.util.List.copyOf(activeRuntimeDiagnostics.constraints)
-        ),
-        currentMission = activeMission,
-        currentStationCall = activeCurrentStationCall,
-        inspectedRoute = inspectedRoute
-    )
-
-    override fun afterPhysicsStatePublished() {
-        if (pendingStationNotifications.isEmpty()) return
-        publishedStationNotifications.addAll(pendingStationNotifications)
-        pendingStationNotifications.clear()
+    override fun captureControllerStateForPublication(frame: TrainFrameSnapshot): Any {
+        if (pendingStationNotifications.isNotEmpty()) {
+            stationNotificationBatches.add(
+                StationNotificationBatch(frame.physicsEpoch, java.util.List.copyOf(pendingStationNotifications))
+            )
+            pendingStationNotifications.clear()
+        }
+        return SimpleAtoControllerPublishedState(
+            perception = latestPerceptionSnapshot,
+            perceptionHorizonMeters = activePerceptionHorizonMeters,
+            preparedReverseRevision = activePreparedReverseRevision,
+            runtimeDiagnostics = activeRuntimeDiagnostics.copy(
+                constraints = java.util.List.copyOf(activeRuntimeDiagnostics.constraints)
+            ),
+            currentMission = activeMission,
+            currentStationCall = activeCurrentStationCall,
+            inspectedRoute = inspectedRoute
+        )
     }
 
     private fun brakingDistance(speed: Double, deceleration: Double): Double =

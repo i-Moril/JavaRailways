@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
+import work.art1st.javarailways.core.physics.train.commitControllerForTest
 import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.AfterEach
@@ -149,7 +150,7 @@ class ManualNavigationTest {
                 for (tick in 0 until 2_000) {
                     val ato = train.controller as SimpleATO
                     AsyncTickTestSupport.run { ato.tick(50.0) }
-                    ato.commit()
+                    ato.commitControllerForTest()
                     world.onOwnerForTest { dispatcher.tick(world) }
                     if (observed.size == 2) break
                 }

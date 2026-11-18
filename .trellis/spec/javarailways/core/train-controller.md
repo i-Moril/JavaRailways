@@ -20,7 +20,7 @@
 - `CoreTrain.setController(value)`负责在帧间owner阶段同步安装、替换或移除控制器；协调器内部按确切旧实例校验并更新唯一注册表。
 - protected `moveControlledTrain(deltaS,speedMetersPerSecond)`是所有override `tick`的controller子类合同：两个值必须来自同一个physics tick。CoreTrain走内部速度传播，非Core Train才回退公开distance-only调用。
 
-`protected open onPhysicsStatePublished()`在本轮完整`TrainFrameSnapshot`发布以后调用，用于发布controller自身值状态。仅翻转speed/train buffers尚不足以通知；hook读取的`train.publishedFrame`必须已包含本次运动。Core内部保留纯buffer翻转`publishPhysicsBuffers()`与hook通知`notifyPhysicsStatePublished()`的职责区分：coordinator的Core发布受close与exact-ticket门禁保护，hook在锁外执行。显式`commit()`同样先flip buffers、完成train.commit，再通知一次，不重复提交物理帧。hook不在关闭锁中，不得假设close会等待其完成或撤销其外部效果；完整门禁及失败边界见[runtime publication](./runtime-publication.md)。
+`protected open fun preparePhysicsStepPublication(frame: TrainFrameSnapshot)`在单车候选齐备后由物理 worker 调用。普通运动、编组保持、碰撞冻结和本轮因脱轨解绑的控制器都使用本轮开始时捕获的绑定。参数是该车本轮不可变候选，公开 `train.publishedFrame` 此时仍由当前已提交的世界帧提供。覆盖方法只准备本控制器的结果，结果可见性随世界提交。显式 `commit()` 由帧间仿真 owner 提交物理状态。运行顺序及关闭门禁见[发布规范](./runtime-publication.md)。
 
 ## 输入/结果矩阵
 

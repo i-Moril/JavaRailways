@@ -43,8 +43,8 @@ class CouplingApproachTest {
                 }
                 val moving = train("approaching", 99.0)
                 val target = train("stationary", 110.5)
-                val originalMoving = moving.publishedFrame
-                val originalTarget = target.publishedFrame
+                val originalMoving = moving.publishedFrameForTest
+                val originalTarget = target.publishedFrameForTest
                 val request = CouplingApproachRequest(moving.id, TrainEndSide.A, target.id, TrainEndSide.B)
                 val proof = world.onOwnerForTest {
                     val result = world.inspectCouplingApproach(request)
@@ -53,8 +53,8 @@ class CouplingApproachTest {
                         assertTrue(world.validateCouplingApproach(it))
                     }
                 }
-                assertSame(originalMoving, moving.publishedFrame)
-                assertSame(originalTarget, target.publishedFrame)
+                assertSame(originalMoving, moving.publishedFrameForTest)
+                assertSame(originalTarget, target.publishedFrameForTest)
                 assertTrue(proof.distanceToContactMeters > 0.0)
                 assertTrue(proof.distanceToContactMeters < 1.5)
                 assertTrue(proof.couplerGapMeters > 0.0)
@@ -73,7 +73,7 @@ class CouplingApproachTest {
                 MainRailEventBus.register(object : EventListener {
                     @HandlesEvent
                     fun link(event: TrainLinkEvent) {
-                        observedContactHead = moving.publishedFrame.head
+                        observedContactHead = moving.publishedFrameForTest.head
                     }
                 }).use {
                 PhysicsRailEventBus.register(object : EventListener {
@@ -94,7 +94,7 @@ class CouplingApproachTest {
                 assertEquals(1, world.allTrains.size)
                 val survivor = world.allTrains.single()
                 assertEquals(setOf("approaching-car", "stationary-car"), survivor.cars.map { it.id }.toSet())
-                assertEquals(0.0, survivor.publishedFrame.speedMetersPerSecond)
+                assertEquals(0.0, survivor.publishedFrameForTest.speedMetersPerSecond)
                 assertFalse(world.onOwnerForTest { world.validateCouplingApproach(proof) })
             }
         } finally { coordinator.close() }
@@ -115,15 +115,15 @@ class CouplingApproachTest {
                 target.setLocation(RailLocationWithFacing(rail.viewAB, if (reversed) 99.0 else 114.5))
                 moving.commitMaintenancePlacement(); target.commitMaintenancePlacement()
                 if (reversed) { moving.reverse(); target.reverse() }
-                val movingFrame = moving.publishedFrame
-                val targetFrame = target.publishedFrame
+                val movingFrame = moving.publishedFrameForTest
+                val targetFrame = target.publishedFrameForTest
                 val accepted = assertInstanceOf(CouplingApproachInspection.Accepted::class.java,
                     world.inspectCouplingModeEntry(moving.id, target.id, 5.0))
                 assertEquals(4.9, accepted.proof.couplerGapMeters, 1e-8)
                 assertEquals(if (reversed) TrainEndSide.B else TrainEndSide.A, accepted.proof.request.approachingEnd)
                 assertEquals(if (reversed) TrainEndSide.A else TrainEndSide.B, accepted.proof.request.stationaryEnd)
-                assertSame(movingFrame, moving.publishedFrame)
-                assertSame(targetFrame, target.publishedFrame)
+                assertSame(movingFrame, moving.publishedFrameForTest)
+                assertSame(targetFrame, target.publishedFrameForTest)
                 assertInstanceOf(CouplingApproachInspection.Accepted::class.java,
                     world.inspectCouplingModeEntry(moving.id, target.id, accepted.proof.couplerGapMeters))
                 assertInstanceOf(CouplingApproachInspection.Rejected::class.java,
@@ -158,19 +158,19 @@ class CouplingApproachTest {
                 coordinator.start()
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 world.onOwnerForTest {
-                    val before = moving.publishedFrame to target.publishedFrame
+                    val before = moving.publishedFrameForTest to target.publishedFrameForTest
                     val rejection = assertInstanceOf(CouplingApproachInspection.Rejected::class.java,
                         world.inspectCouplingModeEntry(moving.id, target.id, 5.0))
                     assertTrue(rejection.reason.contains("both trains must be stopped"))
-                    assertSame(before.first, moving.publishedFrame)
-                    assertSame(before.second, target.publishedFrame)
+                    assertSame(before.first, moving.publishedFrameForTest)
+                    assertSame(before.second, target.publishedFrameForTest)
                 }
                 moving.setControllerForTest(null)
                 target.setControllerForTest(driver(target))
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 world.onOwnerForTest {
-                    assertEquals(0.0, moving.publishedFrame.speedMetersPerSecond)
-                    assertTrue(target.publishedFrame.speedMetersPerSecond > 0.0)
+                    assertEquals(0.0, moving.publishedFrameForTest.speedMetersPerSecond)
+                    assertTrue(target.publishedFrameForTest.speedMetersPerSecond > 0.0)
                     assertInstanceOf(CouplingApproachInspection.Rejected::class.java,
                         world.inspectCouplingModeEntry(moving.id, target.id, 5.0))
                 }
@@ -196,7 +196,7 @@ class CouplingApproachTest {
                 assertInstanceOf(CouplingApproachInspection.Rejected::class.java,
                     world.inspectCouplingModeEntry(moving.id, target.id, 5.0))
                 assertEquals(2, world.allTrains.size)
-                assertEquals(99.0, moving.publishedFrame.head.arcLengthInAbMeters, 1e-8)
+                assertEquals(99.0, moving.publishedFrameForTest.head.arcLengthInAbMeters, 1e-8)
             }
         }
     }
@@ -222,7 +222,7 @@ class CouplingApproachTest {
                 world.inspectCouplingModeEntry(moving.id, target.id, 5.0)).proof }
             assertEquals(0.0, proof.couplerGapMeters, 1e-8)
             assertEquals(0.0, proof.distanceToContactMeters, 0.002)
-            val sourceStates = (moving.publishedFrame.cars + target.publishedFrame.cars).associateBy { it.carId }
+            val sourceStates = (moving.publishedFrameForTest.cars + target.publishedFrameForTest.cars).associateBy { it.carId }
             var decisions = 0
             var successes = 0
             MainRailEventBus.register(object : EventListener {
@@ -245,7 +245,7 @@ class CouplingApproachTest {
             assertEquals(1, successes)
             assertEquals(1, world.allTrains.size)
             assertTrue(moving.hasFormationMovementHold)
-            val output = moving.publishedFrame
+            val output = moving.publishedFrameForTest
             assertEquals(0.0, output.speedMetersPerSecond)
             assertEquals(sourceStates.keys, output.cars.map { it.carId }.toSet())
             output.cars.forEach { car ->
@@ -280,7 +280,7 @@ class CouplingApproachTest {
             }
             val apart = world.onOwnerForTest { assertInstanceOf(CouplingApproachInspection.Accepted::class.java,
                 world.inspectCouplingModeEntry(moving.id, target.id, 5.0)).proof }
-            val original = moving.publishedFrame to target.publishedFrame
+            val original = moving.publishedFrameForTest to target.publishedFrameForTest
             var decisions = 0
             MainRailEventBus.register(object : EventListener {
                 @HandlesEvent fun decide(event: TrainLinkEvent) {
@@ -292,8 +292,8 @@ class CouplingApproachTest {
                 assertSame(work.art1st.javarailways.core.api.physics.train.CouplingContactCompletion.NotInContact,
                     world.onOwnerForTest { world.completeCouplingContact(apart) })
                 assertEquals(0, decisions)
-                assertSame(original.first, moving.publishedFrame)
-                assertSame(original.second, target.publishedFrame)
+                assertSame(original.first, moving.publishedFrameForTest)
+                assertSame(original.second, target.publishedFrameForTest)
                 world.onOwnerForTest {
                     target.setLocation(RailLocationWithFacing(rail.viewAB, 60.0)); target.commitMaintenancePlacement()
                 }
@@ -301,14 +301,14 @@ class CouplingApproachTest {
                     world.onOwnerForTest { world.completeCouplingContact(apart) })
                 val touching = world.onOwnerForTest { assertInstanceOf(CouplingApproachInspection.Accepted::class.java,
                     world.inspectCouplingModeEntry(moving.id, target.id, 5.0)).proof }
-                val beforeVeto = moving.publishedFrame to target.publishedFrame
+                val beforeVeto = moving.publishedFrameForTest to target.publishedFrameForTest
                 val rejected = world.onOwnerForTest { assertInstanceOf(
                     work.art1st.javarailways.core.api.physics.train.CouplingContactCompletion.Rejected::class.java,
                     world.completeCouplingContact(touching)) }
                 assertTrue(rejected.reason.contains("test veto"))
                 assertEquals(1, decisions)
-                assertSame(beforeVeto.first, moving.publishedFrame)
-                assertSame(beforeVeto.second, target.publishedFrame)
+                assertSame(beforeVeto.first, moving.publishedFrameForTest)
+                assertSame(beforeVeto.second, target.publishedFrameForTest)
                 assertEquals(2, world.allTrains.size)
             }
         }
@@ -335,7 +335,7 @@ class CouplingApproachTest {
                 target.setLocation(RailLocationWithFacing(rail.viewAB, 200.0)); target.commitMaintenancePlacement()
                 assertInstanceOf(CouplingApproachInspection.Rejected::class.java, world.inspectCouplingApproach(request))
                 assertEquals(2, world.allTrains.size)
-                assertEquals(50.0, moving.publishedFrame.head.arcLengthInAbMeters, 1e-8)
+                assertEquals(50.0, moving.publishedFrameForTest.head.arcLengthInAbMeters, 1e-8)
             }
         }
     }

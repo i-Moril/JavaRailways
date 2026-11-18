@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable.simulation
 
+import work.art1st.javarailways.core.physics.train.onOwnerForTest
 import work.art1st.javarailways.simpleato.api.timetable.TimetableActionProvider
 import work.art1st.javarailways.simpleato.api.timetable.TimetableExtensionCall
 import work.art1st.javarailways.simpleato.api.timetable.TimetableExtensionDescriptor
@@ -476,7 +477,7 @@ class IsolatedTimetableSimulationTest {
             assertEquals(3.0, (rail.viewBA.staticRailObjects.single() as OperationalSpeedLimitSignal).speedLimitMetersPerSecond)
             val controller = FixedSpeedController(train)
             train.setControllerForTest(controller)
-            controller.publishSpeed(10.0)
+            world.onOwnerForTest { controller.publishSpeed(10.0) }
             IsolatedSimulationThreadMarker.run {
                 val ticket = world.physicsCoordinator.stepSimulation(50.0)
                 ticket.await()
@@ -504,7 +505,7 @@ class IsolatedTimetableSimulationTest {
                 val train = simulation.world.allTrains.single()
                 val controller = FixedSpeedController(train)
                 train.setControllerForTest(controller)
-                controller.publishSpeed(10.0)
+                simulation.world.onOwnerForTest { controller.publishSpeed(10.0) }
                 IsolatedSimulationThreadMarker.run {
                     val ticket = simulation.world.physicsCoordinator.stepSimulation(50.0)
                     ticket.await()
@@ -528,7 +529,7 @@ class IsolatedTimetableSimulationTest {
             val train = world.allTrains.single()
             val controller = FixedSpeedController(train)
             train.setControllerForTest(controller)
-            controller.publishSpeed(10.0)
+            world.onOwnerForTest { controller.publishSpeed(10.0) }
             IsolatedSimulationThreadMarker.run {
                 world.physicsCoordinator.stepSimulation(50.0).await()
                 world.physicsCoordinator.processBetweenFrames { controller.publishSpeed(0.0) }

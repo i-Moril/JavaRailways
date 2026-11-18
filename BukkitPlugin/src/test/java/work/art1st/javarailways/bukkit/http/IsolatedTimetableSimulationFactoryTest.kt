@@ -75,6 +75,7 @@ import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.physics.train.createStraightRailFromSegments
 import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import work.art1st.javarailways.core.api.physics.infrastructure.InfrastructureDependencyMutationResult
 import work.art1st.javarailways.core.api.physics.infrastructure.InfrastructureDependencyMutationStatus
 import work.art1st.javarailways.core.api.physics.infrastructure.InfrastructureDependencyRequest
@@ -311,7 +312,7 @@ class IsolatedTimetableSimulationFactoryTest {
                                 if (status.message?.contains("RESOURCE_CONFLICT") == true) {
                                     heldMessages += status.message!!
                                     assertFalse(status.routeGrantActive)
-                                    assertEquals(30.0, world.allTrains.single().publishedFrame.head.arcLengthInAbMeters)
+                                    assertEquals(30.0, world.allTrains.single().publishedFrameForTest.head.arcLengthInAbMeters)
                                     assertTrue(registry.claimSnapshots().any { it.owner == owner })
                                 }
                             }
@@ -366,7 +367,7 @@ class IsolatedTimetableSimulationFactoryTest {
             val replay = measured.copy(services = listOf(measured.services.single().copy(steps = replaySteps)))
             factory.create(capture(replay), 1).use { sim ->
                 val train = sim.world.allTrains.single()
-                val placed = train.publishedFrame
+                val placed = train.publishedFrameForTest
                 assertEquals(if (reverseOrigin) ViewDirection.BA else ViewDirection.AB, placed.head.facing)
                 assertEquals(30.0, placed.head.arcLengthInAbMeters)
                 assertFalse(placed.reversed, "unique placement must not pre-reverse or re-seed the train")
@@ -391,10 +392,10 @@ class IsolatedTimetableSimulationFactoryTest {
                                         requireNotNull(publication.runtimeDiagnostics.stationPositionErrorMeters))
                                 }
                             }
-                            if (reverseOrigin && !sawReversal && train.publishedFrame.reversed) {
+                            if (reverseOrigin && !sawReversal && train.publishedFrameForTest.reversed) {
                                 sawReversal = true
                                 assertTrue(tick < request.firstDepartureTick)
-                                val reversed = train.publishedFrame
+                                val reversed = train.publishedFrameForTest
                                 assertEquals(ViewDirection.AB, reversed.head.facing)
                                 assertEquals(placed.tail.arcLengthInAbMeters, reversed.head.arcLengthInAbMeters)
                                 assertEquals(placed.head.arcLengthInAbMeters, reversed.tail.arcLengthInAbMeters)
@@ -519,7 +520,7 @@ class IsolatedTimetableSimulationFactoryTest {
             val snapshot = factory.capture(source, timetable, templateSelection(), standaloneServices())
             factory.create(snapshot, 2).use { simulation ->
                 val train = simulation.world.allTrains.single()
-                val initial = train.publishedFrame
+                val initial = train.publishedFrameForTest
                 assertEquals(ViewDirection.BA, initial.head.facing)
                 assertEquals(100.0, initial.head.arcLengthInAbMeters, 1e-7)
                 assertTrue(initial.tail.arcLengthInAbMeters > 100.0)
@@ -531,7 +532,7 @@ class IsolatedTimetableSimulationFactoryTest {
                 val timing = run.taskTimings.single()
                 assertTrue(timing.startTick >= 17L)
                 assertEquals(7L, timing.endTick!! - timing.startTick)
-                val finished = train.publishedFrame
+                val finished = train.publishedFrameForTest
                 assertEquals(reverseTrain, finished.reversed)
                 assertEquals(if (reverseTrain) ViewDirection.AB else ViewDirection.BA, finished.head.facing)
                 assertEquals(if (reverseTrain) initial.tail.arcLengthInAbMeters else initial.head.arcLengthInAbMeters,
@@ -568,8 +569,8 @@ class IsolatedTimetableSimulationFactoryTest {
                 val result = simulation.simulate(IsolatedTimetableSimulationRequest(timetable, delayThresholdTicks = 20_000))
                 assertTrue(result is IsolatedTimetableSimulationResult.Completed) { result.toString() }
                 val train = simulation.world.allTrains.single()
-                assertEquals(ViewDirection.AB, train.publishedFrame.head.facing)
-                assertEquals(100.0, train.publishedFrame.head.arcLengthInAbMeters, 0.25)
+                assertEquals(ViewDirection.AB, train.publishedFrameForTest.head.facing)
+                assertEquals(100.0, train.publishedFrameForTest.head.arcLengthInAbMeters, 0.25)
                 assertEquals("origin", result.runs.single().currentWayPointId)
                 assertEquals(ViewDirection.AB, simulation.world.simpleAtoWorldData.destinations["origin"]!!.approachDirection)
                 assertEquals(setOf("origin", "west"), simulation.world.basicWorldData.wayPoints.all().map { it.id }.toSet())
@@ -596,19 +597,19 @@ class IsolatedTimetableSimulationFactoryTest {
             val factory = testSimulationFactory()
             factory.create(factory.capture(source, timetable, templateSelection(), standaloneServices()), 2).use { simulation ->
                 val train = simulation.world.allTrains.single()
-                val initial = train.publishedFrame
+                val initial = train.publishedFrameForTest
                 val result = simulation.simulate(IsolatedTimetableSimulationRequest(timetable))
                 if (reverseTrain) {
                     assertTrue(result is IsolatedTimetableSimulationResult.Completed) { result.toString() }
                     assertTrue(train.isReversed)
-                    assertEquals(ViewDirection.BA, train.publishedFrame.head.facing)
-                    assertEquals(40.0, train.publishedFrame.head.arcLengthInAbMeters, 0.25)
+                    assertEquals(ViewDirection.BA, train.publishedFrameForTest.head.facing)
+                    assertEquals(40.0, train.publishedFrameForTest.head.arcLengthInAbMeters, 0.25)
                 } else {
                     assertTrue(result is IsolatedTimetableSimulationResult.Failed) { result.toString() }
                     assertFalse(train.isReversed)
-                    assertEquals(initial.head, train.publishedFrame.head)
-                    assertEquals(initial.occupiedIntervals, train.publishedFrame.occupiedIntervals)
-                    assertEquals(0.0, train.publishedFrame.speedMetersPerSecond)
+                    assertEquals(initial.head, train.publishedFrameForTest.head)
+                    assertEquals(initial.occupiedIntervals, train.publishedFrameForTest.occupiedIntervals)
+                    assertEquals(0.0, train.publishedFrameForTest.speedMetersPerSecond)
                 }
             }
             assertTrue(source.allTrains.isEmpty())
@@ -655,7 +656,7 @@ class IsolatedTimetableSimulationFactoryTest {
                 val snapshot = factory.capture(source, timetable, templateSelection(), standaloneServices())
                 factory.create(snapshot, 2).use { simulation ->
                     val train = simulation.world.allTrains.single()
-                    val initial = train.publishedFrame
+                    val initial = train.publishedFrameForTest
                     assertEquals(resolved.direction, initial.head.facing)
                     assertEquals(original, simulation.world.simpleAtoWorldData.destinations[id])
                     assertEquals(sourceDirections, simulation.world.basicWorldData.operatingDirections.entries())
@@ -668,19 +669,19 @@ class IsolatedTimetableSimulationFactoryTest {
                         assertEquals("OperatingDirectionViolation", failure.reasonCode)
                         assertTrue(failure.reason.contains("reversed train body violates operating directions")) { failure.reason }
                         assertTrue(run.taskTimings.isEmpty())
-                        assertFalse(train.publishedFrame.reversed)
-                        assertEquals(initial.head, train.publishedFrame.head)
-                        assertEquals(initial.tail, train.publishedFrame.tail)
-                        assertEquals(0.0, train.publishedFrame.speedMetersPerSecond)
+                        assertFalse(train.publishedFrameForTest.reversed)
+                        assertEquals(initial.head, train.publishedFrameForTest.head)
+                        assertEquals(initial.tail, train.publishedFrameForTest.tail)
+                        assertEquals(0.0, train.publishedFrameForTest.speedMetersPerSecond)
                     } else {
                         assertTrue(result is IsolatedTimetableSimulationResult.Completed) { result.toString() }
                         val timing = run.taskTimings.single()
                         assertTrue(timing.startTick >= 17L)
                         assertEquals(7L, timing.endTick!! - timing.startTick)
-                        assertEquals(reverseTrain, train.publishedFrame.reversed)
-                        assertEquals(if (reverseTrain) ViewDirection.AB else resolved.direction, train.publishedFrame.head.facing)
+                        assertEquals(reverseTrain, train.publishedFrameForTest.reversed)
+                        assertEquals(if (reverseTrain) ViewDirection.AB else resolved.direction, train.publishedFrameForTest.head.facing)
                     }
-                    assertEquals(initial.occupiedIntervals.toSet(), train.publishedFrame.occupiedIntervals.toSet())
+                    assertEquals(initial.occupiedIntervals.toSet(), train.publishedFrameForTest.occupiedIntervals.toSet())
                 }
                 assertTrue(source.allTrains.isEmpty())
                 assertSame(original, source.simpleAtoWorldData.destinations[id])
@@ -724,7 +725,7 @@ class IsolatedTimetableSimulationFactoryTest {
             val factory = testSimulationFactory()
             factory.create(factory.capture(source, timetable, templateSelection(), standaloneServices()), 2).use { simulation ->
                 assertEquals(6, simulation.world.basicWorldData.wayPoints.all().size)
-                assertEquals(ViewDirection.BA, simulation.world.allTrains.single().publishedFrame.head.facing)
+                assertEquals(ViewDirection.BA, simulation.world.allTrains.single().publishedFrameForTest.head.facing)
                 val result = simulation.simulate(IsolatedTimetableSimulationRequest(timetable, maximumSimulationTicks = 100))
                 assertTrue(result is IsolatedTimetableSimulationResult.Completed) { result.toString() }
                 val timing = result.runs.single().taskTimings.single()
@@ -792,9 +793,9 @@ class IsolatedTimetableSimulationFactoryTest {
                 val result = simulation.simulate(IsolatedTimetableSimulationRequest(timetable, delayThresholdTicks = 20_000))
                 assertTrue(result is IsolatedTimetableSimulationResult.Completed) { result.toString() }
                 val train = simulation.world.allTrains.single()
-                assertEquals(tailRail.id, train.publishedFrame.head.railId)
-                assertEquals(ViewDirection.AB, train.publishedFrame.head.facing)
-                assertEquals(50.0, train.publishedFrame.head.arcLengthInAbMeters, 0.25)
+                assertEquals(tailRail.id, train.publishedFrameForTest.head.railId)
+                assertEquals(ViewDirection.AB, train.publishedFrameForTest.head.facing)
+                assertEquals(50.0, train.publishedFrameForTest.head.arcLengthInAbMeters, 0.25)
                 assertTrue(train.isReversed)
             }
             assertTrue(source.allTrains.isEmpty())
@@ -1153,7 +1154,7 @@ class IsolatedTimetableSimulationFactoryTest {
                         assertEquals(1, reached.count { it == "$end@one" })
                         assertEquals("second-run", result.runs.single().currentRunId)
                         assertEquals(secondLine, result.runs.single().currentLineId)
-                        assertEquals(if (returning) 20.0 else 280.0, simulation.world.allTrains.single().publishedFrame!!.head.arcLengthInAbMeters, 0.5)
+                        assertEquals(if (returning) 20.0 else 280.0, simulation.world.allTrains.single().publishedFrameForTest.head.arcLengthInAbMeters, 0.5)
                         result.simulatedTicks
                     } finally { listener.close() }
                 }
@@ -1202,7 +1203,7 @@ class IsolatedTimetableSimulationFactoryTest {
                 assertEquals("long", run.selectedBerthRef?.berthId)
                 assertTrue(run.selectedBerthCommitted)
                 assertFalse(run.berthHeld)
-                assertEquals(20.0, simulation.world.allTrains.single().publishedFrame!!.head.arcLengthInAbMeters, 0.5)
+                assertEquals(20.0, simulation.world.allTrains.single().publishedFrameForTest.head.arcLengthInAbMeters, 0.5)
             }
         } finally {
             source.physicsCoordinator.close()
@@ -1328,7 +1329,7 @@ class IsolatedTimetableSimulationFactoryTest {
                     assertEquals(2, simulation.world.allTrains.size)
                     assertEquals(initialCars, simulation.world.allTrains.flatMap { it.cars }.map { it.id }.toSet())
                     assertEquals(initialUnits, simulation.world.simpleAtoWorldData.depots.allFixedUnits())
-                    assertTrue(simulation.world.allTrains.all { it.publishedFrame!!.head.arcLengthInAbMeters > 90.0 })
+                    assertTrue(simulation.world.allTrains.all { it.publishedFrameForTest.head.arcLengthInAbMeters > 90.0 })
                     if (withDisplays) {
                         val displays = result.runs.single { it.id.serviceId == "one" }.unitDisplays
                         assertEquals(initialUnits.map { it.id }.toSet(), displays.map { it.unitId }.toSet())
@@ -1424,10 +1425,10 @@ class IsolatedTimetableSimulationFactoryTest {
                 assertEquals(if (storeOutput) 1 else 2, simDepots.allFixedUnitAssignments().size)
                 if (storeOutput) {
                     val stored = simulation.world.allTrains.single { candidate ->
-                        kotlin.math.abs(candidate.publishedFrame.head.arcLengthInAbMeters - 240.0) < 1.0
+                        kotlin.math.abs(candidate.publishedFrameForTest.head.arcLengthInAbMeters - 240.0) < 1.0
                     }
-                    assertEquals(rail.id, stored.publishedFrame.head.railId)
-                    assertEquals(0.0, stored.publishedFrame.speedMetersPerSecond)
+                    assertEquals(rail.id, stored.publishedFrameForTest.head.railId)
+                    assertEquals(0.0, stored.publishedFrameForTest.speedMetersPerSecond)
                 }
             }
             assertEquals(ids, train.cars.map { it.id })
@@ -1950,7 +1951,7 @@ class IsolatedTimetableSimulationFactoryTest {
                     delayThresholdTicks = 4000, maximumSimulationTicks = 6000))
                 if (shouldComplete) {
                     assertTrue(result is IsolatedTimetableSimulationResult.Completed, result.toString())
-                    val frame = simulation.world.allTrains.single().publishedFrame
+                    val frame = simulation.world.allTrains.single().publishedFrameForTest
                     assertEquals(platform.id, frame.head.railId)
                     if (reverseAfter) {
                         assertEquals(origin, frame.head.arcLengthInAbMeters, 0.1)
@@ -1968,7 +1969,7 @@ class IsolatedTimetableSimulationFactoryTest {
                     val reason = (result as IsolatedTimetableSimulationResult.Failed).reason
                     assertTrue(reason.contains("terminal", ignoreCase = true) ||
                         reason.contains("direction", ignoreCase = true), reason)
-                    assertEquals(origin, simulation.world.allTrains.single().publishedFrame.head.arcLengthInAbMeters, 1e-8)
+                    assertEquals(origin, simulation.world.allTrains.single().publishedFrameForTest.head.arcLengthInAbMeters, 1e-8)
                 }
             }
             assertTrue(source.allTrains.isEmpty(), "simulation must not place a source-world train")

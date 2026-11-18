@@ -86,6 +86,14 @@ abstract class AbstractATO(
         val controllerState: Any?
     )
 
+    private data class AtoPublication(
+        val lastCommitted: PublishedAtoState,
+        val prepared: PublishedAtoState? = null
+    ) {
+        fun visibleAt(committedEpoch: Long?): PublishedAtoState =
+            prepared?.takeIf { committedEpoch != null && it.trainFrame.physicsEpoch <= committedEpoch } ?: lastCommitted
+    }
+
     val world: World = world
 
     protected var lastTravelDistanceMeters: Double = 0.0
@@ -98,21 +106,20 @@ abstract class AbstractATO(
     private var atoTick: Long = 0L
     private var localFailureStall: AtoStallReport? = null
 
+    /** Physical frame at this controller's creation; released with its owning controller. */
+    val initialTrainFrame: TrainFrameSnapshot =
+        requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" }
+
     @Volatile
-    private var publishedState = PublishedAtoState(
-        trainFrame = requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" },
-        lifetimeTravelDistanceMeters = 0.0,
-        controllerState = null
+    private var publication = AtoPublication(
+        lastCommitted = PublishedAtoState(initialTrainFrame, 0.0, null)
     )
 
     val currentTrainFrame: TrainFrameSnapshot
-        get() = publishedState.trainFrame
-
-    /** Physical frame at this controller's creation; released with its owning controller. */
-    val initialTrainFrame: TrainFrameSnapshot = publishedState.trainFrame
+        get() = publishedAtoState().trainFrame
 
     val lifetimeTravelDistanceMeters: Double
-        get() = publishedState.lifetimeTravelDistanceMeters
+        get() = publishedAtoState().lifetimeTravelDistanceMeters
 
     protected val activeLifetimeTravelDistance: Double
         get() = activeLifetimeTravelDistanceMeters
@@ -249,20 +256,29 @@ abstract class AbstractATO(
         lastTravelDistanceMeters = 0.0
     }
 
-    final override fun onPhysicsStatePublished() {
-        publishedState = PublishedAtoState(
-            trainFrame = requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" },
-            lifetimeTravelDistanceMeters = activeLifetimeTravelDistanceMeters,
-            controllerState = capturePublishedControllerState()
+    final override fun preparePhysicsStepPublication(frame: TrainFrameSnapshot) {
+        publication = AtoPublication(
+            lastCommitted = publishedAtoState(),
+            prepared = PublishedAtoState(
+                trainFrame = frame,
+                lifetimeTravelDistanceMeters = activeLifetimeTravelDistanceMeters,
+                controllerState = captureControllerStateForPublication(frame)
+            )
         )
-        afterPhysicsStatePublished()
     }
 
-    protected open fun capturePublishedControllerState(): Any? = null
+    /**
+     * Capture an immutable controller result on the physics worker. [frame] is this step's
+     * candidate physical frame. The result becomes visible when the world publishes the step.
+     */
+    protected open fun captureControllerStateForPublication(frame: TrainFrameSnapshot): Any? = null
 
-    protected open fun afterPhysicsStatePublished() = Unit
-
-    protected fun publishedAtoState(): PublishedAtoState = publishedState
+    protected fun publishedAtoState(): PublishedAtoState {
+        // The worker writes the pair before Core can commit its world epoch. Take the pair first,
+        // so a reader can select a matching immutable result even while the next step starts.
+        val captured = publication
+        return captured.visibleAt(world.latestWorldFrame()?.physicsEpoch)
+    }
 
     private fun createStallReport(failure: Exception): AtoStallReport = AtoStallReport(
         worldId = atoCoordinator.worldId,

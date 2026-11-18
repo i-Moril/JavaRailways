@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import org.junit.jupiter.api.Assertions.*
 import kotlinx.serialization.json.JsonObject
 import work.art1st.javarailways.simpleato.api.timetable.*
@@ -39,7 +40,7 @@ class StructuralTimetableValidationTest {
     fun `initial checked split retains both output routes and resolves actual Core halves in opposite directions`(reversed: Boolean) {
         fixture { world, rail, train ->
             if (reversed) world.onOwnerForTest { train.reverse() }
-            val initial = train.publishedFrame
+            val initial = train.publishedFrameForTest
             val origin = if (reversed) "reverse-origin" else "origin"
             if (reversed) world.basicWorldData.wayPoints.add(WayPoint(origin, rail.id, initial.head.arcLengthInAbMeters))
             val sourceSteps = listOf(TimetableStep.Check(origin), at(TimetableAction.Split("divide")),
@@ -56,7 +57,7 @@ class StructuralTimetableValidationTest {
             val rest = if (reversed) train else child
             world.onOwnerForTest { rest.reverse() }
             for ((key, evidence) in result.structural.routes) {
-                val frame = if (key.outputId == "first") first.publishedFrame else rest.publishedFrame
+                val frame = if (key.outputId == "first") first.publishedFrameForTest else rest.publishedFrameForTest
                 val resolved = evidence.proof.resolve(frame, world.topologyState, evidence.outputCarIds, evidence.expectedReversed)
                 assertTrue(resolved.admission.totalLengthMeters > resolved.movement.totalLengthMeters)
                 assertEquals(0.3, evidence.stoppingOffsetFromRetainedEndMeters, 1e-12)
@@ -111,14 +112,14 @@ class StructuralTimetableValidationTest {
             val secondSource = result.structural.sources.entries.single { it.key.eventId == "two" }.value
             val b = split(world, train, "car-2", "b-physical")
             world.onOwnerForTest { b.setLocation(rail.viewAB.getRailLocationAt(180.0)); b.commit() }
-            assertTrue(secondSource.window.acceptsSource(b.publishedFrame, world.topologyState))
-            secondSource.envelope.requireContains(b.publishedFrame, world.topologyState,
+            assertTrue(secondSource.window.acceptsSource(b.publishedFrameForTest, world.topologyState))
+            secondSource.envelope.requireContains(b.publishedFrameForTest, world.topologyState,
                 secondSource.sourceCarIds, secondSource.expectedReversed)
             val c = split(world, b, "car-4", "c-physical")
             world.onOwnerForTest { c.reverse() }
             val departure = result.structural.routes.entries.single { it.key.eventId == "two" }.value
             assertEquals(listOf("car-4","car-5","car-6","car-7"), departure.outputCarIds)
-            assertDoesNotThrow { departure.proof.resolve(c.publishedFrame, world.topologyState,
+            assertDoesNotThrow { departure.proof.resolve(c.publishedFrameForTest, world.topologyState,
                 departure.outputCarIds, departure.expectedReversed) }
         }
     }
@@ -132,13 +133,13 @@ class StructuralTimetableValidationTest {
             val ingress = result.structural.sources.values.single()
             assertTrue(ingress.envelope.retainedPath.segments.first().startArcLengthMeters > 100.0)
             world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(180.0)); train.commit() }
-            ingress.envelope.requireContains(train.publishedFrame, world.topologyState,
+            ingress.envelope.requireContains(train.publishedFrameForTest, world.topologyState,
                 ingress.sourceCarIds, ingress.expectedReversed)
             val branch = split(world, train, "car-2", "returning")
             world.onOwnerForTest { branch.reverse() }
             val proof = result.structural.routes.entries.single { it.key.outputId == "rest" }.value
             assertEquals("origin", result.structural.routes.entries.single { it.key.outputId == "rest" }.key.targetId)
-            assertDoesNotThrow { proof.proof.resolve(branch.publishedFrame, world.topologyState,
+            assertDoesNotThrow { proof.proof.resolve(branch.publishedFrameForTest, world.topologyState,
                 proof.outputCarIds, proof.expectedReversed) }
         }
     }
@@ -173,13 +174,13 @@ class StructuralTimetableValidationTest {
 
     @Test fun `operating direction and structural marker window remain binding`() {
         fixture { world, _, train ->
-            world.basicWorldData.operatingDirections.put(train.publishedFrame.head.railId, ViewDirection.AB)
+            world.basicWorldData.operatingDirections.put(train.publishedFrameForTest.head.railId, ViewDirection.AB)
             val forbidden = TimetableValidator(world).validate(timetable())
             assertFalse(forbidden.isSuccess)
-            val marker = StructuralEventWindow.at(train.publishedFrame.head, world.topologyState, 0.1)
-            assertTrue(marker.acceptsSource(train.publishedFrame, world.topologyState))
-            assertFalse(marker.contains(train.publishedFrame.head.copy(arcLengthInAbMeters = 80.2), world.topologyState))
-            assertFalse(marker.contains(train.publishedFrame.head.copy(facing = ViewDirection.BA), world.topologyState))
+            val marker = StructuralEventWindow.at(train.publishedFrameForTest.head, world.topologyState, 0.1)
+            assertTrue(marker.acceptsSource(train.publishedFrameForTest, world.topologyState))
+            assertFalse(marker.contains(train.publishedFrameForTest.head.copy(arcLengthInAbMeters = 80.2), world.topologyState))
+            assertFalse(marker.contains(train.publishedFrameForTest.head.copy(facing = ViewDirection.BA), world.topologyState))
         }
     }
 
@@ -237,7 +238,7 @@ class StructuralTimetableValidationTest {
                 assertEquals(20.0, storage.metadata.lengthMeters)
                 assertEquals(setOf("doors"), storage.metadata.capabilities)
                 assertEquals("metro/model", storage.metadata.modelPackageId)
-                assertDoesNotThrow { storage.movement.proof.resolve(train.publishedFrame, world.topologyState,
+                assertDoesNotThrow { storage.movement.proof.resolve(train.publishedFrameForTest, world.topologyState,
                     storage.movement.outputCarIds, storage.movement.expectedReversed) }
             }
             assertEquals(before, world.simpleAtoWorldData.depots.stablingPoints(DepotId("storage")))
@@ -298,7 +299,7 @@ class StructuralTimetableValidationTest {
             assertEquals(point, key.stablingPointRef)
             val child = split(world, train, "car-2", "rest")
             world.onOwnerForTest { child.reverse() }
-            assertDoesNotThrow { storage.movement.proof.resolve(child.publishedFrame, world.topologyState,
+            assertDoesNotThrow { storage.movement.proof.resolve(child.publishedFrameForTest, world.topologyState,
                 storage.movement.outputCarIds, storage.movement.expectedReversed) }
         }
     }
@@ -330,7 +331,7 @@ class StructuralTimetableValidationTest {
                 val home = DepotId("home")
                 store.addStablingPoint(home, "Home", DepotStablingPoint(StablingPointRef(home, "p"), "approach"))
                 for ((source, marker) in listOf(moving to "approach", stationary to "meeting")) {
-                    world.basicWorldData.wayPoints.add(WayPoint(marker, rail.id, source.publishedFrame.head.arcLengthInAbMeters))
+                    world.basicWorldData.wayPoints.add(WayPoint(marker, rail.id, source.publishedFrameForTest.head.arcLengthInAbMeters))
                     store.registerUnitControlCompatibility("unit-${source.id}", "emu")
                 }
                 world.basicWorldData.wayPoints.add(WayPoint("end", rail.id, if (reversed) 20.0 else 200.0))
@@ -397,7 +398,7 @@ class StructuralTimetableValidationTest {
             val evidence = result.structural.routes.entries.single { it.key.outputId == "first" }.value
             assertEquals(listOf("stop", "later"), evidence.intermediateMarkers.map { it.targetId })
             split(world, train, "car-2", "via-child")
-            val resolved = evidence.proof.resolve(train.publishedFrame, world.topologyState, evidence.outputCarIds, evidence.expectedReversed)
+            val resolved = evidence.proof.resolve(train.publishedFrameForTest, world.topologyState, evidence.outputCarIds, evidence.expectedReversed)
             val cuts = evidence.intermediateMarkers.map { resolved.movement.totalLengthMeters - it.distanceBeforeRetainedEndMeters }
             assertEquals(listOf(20.0, 100.0), cuts)
             assertTrue(cuts.zipWithNext().all { (a, b) -> a < b })
@@ -427,16 +428,16 @@ class StructuralTimetableValidationTest {
                 assertEquals(2, result.structural.sources.size)
                 world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(100.0)); train.commit() }
                 val source = result.structural.sources.entries.single { it.key.branchTrace == trace }.value
-                source.envelope.requireContains(train.publishedFrame, world.topologyState, source.sourceCarIds, source.expectedReversed)
+                source.envelope.requireContains(train.publishedFrameForTest, world.topologyState, source.sourceCarIds, source.expectedReversed)
             }
             split(world, train, "car-2", "selected-child")
             if (!beforeSplit) {
                 val incoming = result.structural.routes.entries.single { it.key.branchTrace == trace && it.key.targetId == "choice@near" }.value
-                assertDoesNotThrow { incoming.proof.resolve(train.publishedFrame, world.topologyState, incoming.outputCarIds, incoming.expectedReversed) }
+                assertDoesNotThrow { incoming.proof.resolve(train.publishedFrameForTest, world.topologyState, incoming.outputCarIds, incoming.expectedReversed) }
                 world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(100.0)); train.commit() }
             }
             val onward = result.structural.routes.entries.single { it.key.branchTrace == trace && it.key.targetId == "end" }.value
-            assertDoesNotThrow { onward.proof.resolve(train.publishedFrame, world.topologyState, onward.outputCarIds, onward.expectedReversed) }
+            assertDoesNotThrow { onward.proof.resolve(train.publishedFrameForTest, world.topologyState, onward.outputCarIds, onward.expectedReversed) }
         }
     }
 
@@ -460,7 +461,7 @@ class StructuralTimetableValidationTest {
             assertFalse(invalid.isSuccess)
             assertTrue(invalid.errors.any { it.contains("station stopping window is not beyond") }, invalid.errors.toString())
             split(world, train, "car-2", "interior-child")
-            assertDoesNotThrow { evidence.proof.resolve(train.publishedFrame, world.topologyState, evidence.outputCarIds, evidence.expectedReversed) }
+            assertDoesNotThrow { evidence.proof.resolve(train.publishedFrameForTest, world.topologyState, evidence.outputCarIds, evidence.expectedReversed) }
         }
     }
 

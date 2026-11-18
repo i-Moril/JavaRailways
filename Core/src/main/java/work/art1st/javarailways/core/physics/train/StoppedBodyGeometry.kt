@@ -322,7 +322,7 @@ class StoppedBodyGeometry private constructor(private val world: World,
 
         fun capture(train: Train): StoppedBodyGeometry {
             require(train is CoreTrain) { "stopped-body geometry requires Core cars" }
-            val frame = train.publishedFrame
+            val frame = requireNotNull(train.publishedFrame) { "stopped-body geometry requires a published train" }
             require(!frame.derailed && frame.speedMetersPerSecond == 0.0 && stoppedBody(frame) && frame.bodyTraversal.isNotEmpty())
             // Inclusive body-end bogies are supported. In either operating orientation,
             // tailOffset >= 0 and length-tailOffset > 0 (A>B); nonnegative connectors therefore

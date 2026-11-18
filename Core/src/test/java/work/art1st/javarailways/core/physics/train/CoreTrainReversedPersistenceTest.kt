@@ -55,7 +55,7 @@ class CoreTrainReversedPersistenceTest {
                     expectedBogieLocations,
                     restoredTrain.cars.map { car -> car.bogies.map { bogie -> bogie.location.save() } }
                 )
-                val frame = restoredTrain.publishedFrame
+                val frame = restoredTrain.publishedFrameForTest
                 assertEquals(ViewDirection.BA, frame.head.facing)
                 assertEquals(ViewDirection.BA, frame.tail.facing)
                 // Geometric placement uses Curve.TOLERANCE; saved bogies above must still match exactly.

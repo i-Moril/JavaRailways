@@ -17,8 +17,8 @@ class StoppedBodyGeometryTest {
     private fun path(rail: CoreRail, start: Double, end: Double, facing: ViewDirection = ViewDirection.AB) =
         RailTraversalSegmentSnapshot(rail.id, facing, start, end)
     private fun assertInside(envelope: StoppedBodyEnvelope, train: CoreTrain) {
-        envelope.requireCurrent(train.publishedFrame, train.world.topologyState, train.cars.map { it.id })
-        for (span in train.publishedFrame.bodyTraversal) {
+        envelope.requireCurrent(train.publishedFrameForTest, train.world.topologyState, train.cars.map { it.id })
+        for (span in train.publishedFrameForTest.bodyTraversal) {
             assertTrue(envelope.bodyHull.any { retained -> retained.railId == span.railId && retained.facing == span.facing &&
                 minOf(retained.startArcLengthInAbMeters, retained.endArcLengthInAbMeters) <= minOf(span.startArcLengthInAbMeters, span.endArcLengthInAbMeters) &&
                 maxOf(retained.startArcLengthInAbMeters, retained.endArcLengthInAbMeters) >= maxOf(span.startArcLengthInAbMeters, span.endArcLengthInAbMeters) },
@@ -34,7 +34,7 @@ class StoppedBodyGeometryTest {
             val train = createTrainWithConfig("source", rail, world, List(cars) { 10.0 }, connectorLength = 0.25)
             world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(160.0)); train.commit() }
             val geometry = StoppedBodyGeometry.capture(train)
-            val source = listOf(path(rail, train.publishedFrame.tail.arcLengthInAbMeters, 381.0))
+            val source = listOf(path(rail, train.publishedFrameForTest.tail.arcLengthInAbMeters, 381.0))
             val envelope = geometry.enclose(world.topologyState, source, rail.id, ViewDirection.AB, 379.0, 381.0, train.cars.map { it.id })
             assertTrue(envelope.bodyHull.first().startArcLengthInAbMeters > 160.0)
             for (head in listOf(379.0, 379.25, 380.0, 380.75, 381.0)) {
@@ -52,7 +52,7 @@ class StoppedBodyGeometryTest {
             world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(80.0)); train.commit() }
             val geometry = StoppedBodyGeometry.capture(train)
             val envelope = geometry.enclose(world.topologyState,
-                listOf(path(rail, train.publishedFrame.tail.arcLengthInAbMeters, 141.0)), rail.id,
+                listOf(path(rail, train.publishedFrameForTest.tail.arcLengthInAbMeters, 141.0)), rail.id,
                 ViewDirection.AB, 139.0, 141.0, train.cars.map { it.id })
             for (head in listOf(139.0, 139.5, 140.0, 140.5, 141.0)) {
                 world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(head)); train.commit() }
@@ -76,7 +76,7 @@ class StoppedBodyGeometryTest {
             }
             val geometry = StoppedBodyGeometry.capture(train)
             val envelope = geometry.enclose(world.topologyState,
-                listOf(path(rail, train.publishedFrame.tail.arcLengthInAbMeters, 81.0)), rail.id,
+                listOf(path(rail, train.publishedFrameForTest.tail.arcLengthInAbMeters, 81.0)), rail.id,
                 ViewDirection.AB, 79.0, 81.0, train.cars.map { it.id })
             assertTrue(envelope.maximumEndpointReachMeters > 40.0)
             for (head in listOf(79.0,80.0,81.0)) {
@@ -109,7 +109,7 @@ class StoppedBodyGeometryTest {
             val train = createTrainWithConfig("source",rail,world,listOf(10.0),connectorLength=0.25)
             world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(80.0)); train.commit() }
             val geometry = StoppedBodyGeometry.capture(train)
-            val old = train.publishedFrame
+            val old = train.publishedFrameForTest
             val topology = world.topologyState
             val envelope = geometry.enclose(topology,listOf(path(rail,0.0,181.0)),rail.id,ViewDirection.AB,179.0,181.0,train.cars.map { it.id })
             world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(180.0));train.commit() }
@@ -118,10 +118,10 @@ class StoppedBodyGeometryTest {
             val car = train.cars.single()
             val originalOffset = car.bogieAOffset
             (car.bogiesOffsets as MutableList<Double>)[0] = 2.5
-            assertThrows(IllegalArgumentException::class.java) { envelope.requireCurrent(train.publishedFrame,topology,train.cars.map { it.id }) }
+            assertThrows(IllegalArgumentException::class.java) { envelope.requireCurrent(train.publishedFrameForTest,topology,train.cars.map { it.id }) }
             car.bogiesOffsets[0] = originalOffset
             createStraightRailFromSegments(world,PrimeCurveGenerator.buildStraight(10.0,1))
-            assertThrows(IllegalArgumentException::class.java) { envelope.requireCurrent(train.publishedFrame,topology,train.cars.map { it.id }) }
+            assertThrows(IllegalArgumentException::class.java) { envelope.requireCurrent(train.publishedFrameForTest,topology,train.cars.map { it.id }) }
         }
     }
 
@@ -154,7 +154,7 @@ class StoppedBodyGeometryTest {
             world.onOwnerForTest { train.setLocation(first.viewAB.getRailLocationAt(60.0));train.commit() }
             val geometry = StoppedBodyGeometry.capture(train)
             val envelope = geometry.enclose(world.topologyState,listOf(
-                path(first,train.publishedFrame.tail.arcLengthInAbMeters,100.0),path(second,0.0,51.0)),
+                path(first,train.publishedFrameForTest.tail.arcLengthInAbMeters,100.0),path(second,0.0,51.0)),
                 second.id,ViewDirection.AB,49.0,51.0,train.cars.map { it.id })
             for (head in listOf(49.0,50.0,51.0)) {
                 world.onOwnerForTest { train.setLocation(second.viewAB.getRailLocationAt(head));train.commit() }

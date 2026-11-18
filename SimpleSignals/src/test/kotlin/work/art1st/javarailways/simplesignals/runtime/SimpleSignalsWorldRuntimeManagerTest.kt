@@ -3,6 +3,7 @@ package work.art1st.javarailways.simplesignals.runtime
 import work.art1st.javarailways.basic.basicWorldData
 import work.art1st.javarailways.basic.rail.infrastructureMetadata
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
+import work.art1st.javarailways.core.physics.train.publishedFrameForTest
 import work.art1st.javarailways.simplesignals.testing.signalWorldRuntime
 import work.art1st.javarailways.simplesignals.testing.reconfigured
 import work.art1st.javarailways.simplesignals.testing.protectionTestEpoch
@@ -6719,12 +6720,12 @@ class SimpleSignalsWorldRuntimeManagerTest {
             first.step()
             val firstFrame = first.world.latestWorldFrame()
             val firstSignals = first.runtime.sectionSignalSnapshot()!!
-            val headBefore = second.world.allTrains.single().publishedFrame.head.arcLengthInAbMeters
+            val headBefore = second.world.allTrains.single().publishedFrameForTest.head.arcLengthInAbMeters
             second.step()
             assertEquals(firstFrame.physicsEpoch, first.world.latestWorldFrame().physicsEpoch)
             assertEquals(firstSignals.stamp, first.runtime.sectionSignalSnapshot()!!.stamp)
             assertEquals(firstSignals.states, first.runtime.sectionSignalSnapshot()!!.states)
-            assertTrue(second.world.allTrains.single().publishedFrame.head.arcLengthInAbMeters > headBefore)
+            assertTrue(second.world.allTrains.single().publishedFrameForTest.head.arcLengthInAbMeters > headBefore)
             assertEquals(listOf("proceed", "slow", "caution", "stop"), actualAspects(second.runtime))
             assertEquals(second.world.latestWorldFrame().physicsEpoch, second.runtime.sectionSignalSnapshot()!!.stamp.physicsEpoch)
             assertEquals(listOf(null, 65.0 / 3.6, 45.0 / 3.6, 0.0), actualLimits(second.runtime))
@@ -6877,7 +6878,7 @@ class SimpleSignalsWorldRuntimeManagerTest {
             // The LIVE fixture has published real physics, a real claim and an acquired Dispatcher run.
             // Its fallback is disabled; from here only the two detached targets are advanced.
             val frame = source.latestWorldFrame()
-            val trainFrames = source.allTrains.associate { it.id to it.publishedFrame }
+            val trainFrames = source.allTrains.associate { it.id to it.publishedFrameForTest }
             val claims = registry.claimSnapshots()
             val statuses = domain.data.dispatcher.statuses()
             val signal = liveSignal.sectionSignalSnapshot()!!
@@ -6891,7 +6892,7 @@ class SimpleSignalsWorldRuntimeManagerTest {
             fun assertLiveUnchanged() {
                 assertSame(frame, source.latestWorldFrame())
                 assertEquals(trainFrames.keys, source.allTrains.map { it.id }.toSet())
-                source.allTrains.forEach { assertSame(trainFrames.getValue(it.id), it.publishedFrame) }
+                source.allTrains.forEach { assertSame(trainFrames.getValue(it.id), it.publishedFrameForTest) }
                 assertEquals(claims, registry.claimSnapshots())
                 assertEquals(statuses, domain.data.dispatcher.statuses())
                 assertSame(signal, liveSignal.sectionSignalSnapshot())
@@ -7325,9 +7326,9 @@ class SimpleSignalsWorldRuntimeManagerTest {
                 train.setController(controller)
                 controller.start()
             }
-            val before = train.publishedFrame.head.arcLengthInAbMeters
+            val before = train.publishedFrameForTest.head.arcLengthInAbMeters
             repeat(175) { simulation.step(200.0) }
-            assertTrue(train.publishedFrame.head.arcLengthInAbMeters < before - 60.0)
+            assertTrue(train.publishedFrameForTest.head.arcLengthInAbMeters < before - 60.0)
             assertTrue(registry.claimSnapshots().none { token in it.footprint.resources })
             world.onOwnerForTest { assertTrue(checkNotNull(host.contextProvider.current()).service.endGrant(grant.grantId)) }
             assertTrue(simulation.runtime.sectionSignalSnapshot()!!.states.values.all { it is SectionSignalState.Available })

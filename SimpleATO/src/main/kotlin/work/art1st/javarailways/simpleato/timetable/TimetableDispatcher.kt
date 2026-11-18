@@ -579,8 +579,8 @@ class TimetableDispatcher(
         runs.values.filter { it.id.timetableId == timetableId && it.canBeReplaced() }
             .toList().forEach { discardRun(world, it) }
         if (initialPositionMode == TimetableInitialPositionMode.RESET && timetable.initialPositions.isNotEmpty()) {
-            val initialPositions = world.withPhysicsStalled { maintenance ->
-                TimetableInitialPositioner(world, maintenance).apply(timetable, dispatcherTick)
+            val initialPositions = world.withPhysicsStalled {
+                TimetableInitialPositioner(world).apply(timetable, dispatcherTick)
             }
             when (initialPositions) {
                 is TimetableInitialPositionResult.Applied -> Unit

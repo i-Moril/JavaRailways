@@ -40,10 +40,12 @@
 
 ## 4. Core · 单车 TP 与 SimpleATO 批量摆位
 
-已确认停帧由调用方负责。现有维护摆位当场切换车端位置和轨道索引。worker 内摆位的支持批次待定。该路径需沿用普通物理步的暂存和统一交付，使同轮其他车辆持续读取旧位置。
+已确认停帧由调用方负责，本批沿用现有坐标命名。现有维护摆位当场切换车端位置和轨道索引。worker 内摆位另行确定可见性和碰撞时机。
+
+已完成。七个 JVM 模块共 3,833 项测试通过，其中 Core 的 17 项摆位测试覆盖了查询无副作用、嵌套发布、失败回滚及换向通知。Core、Basic 与 SimpleATO Dokka、Java 插件 API 编译和模块边界检查通过。使用仓库 S100 示例复验了六个停车场景。验证沿用已构建的 WebUI 前端产物。
 
 - 原样保留：RailPositionSnapshot、RailInterval、整车摆位算法、停帧范围内统一发布与失败回滚。
-- 简化后公开：Train.canTeleport(target)、Train.teleport(target)、目标占用只读查询。普通可摆位查询只判断选定轨道的整车几何，跨列车政策由调用方负责。
+- 简化后公开：World.withPhysicsStalled { ... }、Train.canTeleport(target)、Train.occupiedIntervalsAt(target) 和 Train.teleport(target)。单车查询只判断选定轨道的整车几何，跨列车政策由调用方负责。
 - 转 Internal：PhysicsMaintenance 操作对象、TrainTeleportInspection、PreparedTrainTeleport 及事务暂存。复用 CorePhysicsMaintenance。
 - 迁移：TimetableInitialPositioner.kt:137 读取占用并按最终布局检查后逐车 TP。TimetableDispatcher.kt:582 与 Bukkit GlobalTimetableReloadCoordinator.kt:266 均移除维护对象参数。
 - 校验：:Core:test :SimpleATO:test :BukkitPlugin:test。覆盖两车换位、目标相撞、与未移动列车重叠以及后车失败时回滚前车。

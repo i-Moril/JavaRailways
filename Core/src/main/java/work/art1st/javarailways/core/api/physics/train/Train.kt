@@ -2,7 +2,10 @@ package work.art1st.javarailways.core.api.physics.train
 
 import org.jetbrains.annotations.ApiStatus
 import work.art1st.javarailways.core.api.control.TrainController
+import work.art1st.javarailways.core.api.physics.World
 import work.art1st.javarailways.core.api.physics.WorldElement
+import work.art1st.javarailways.core.api.physics.rail.RailInterval
+import work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot
 import work.art1st.javarailways.core.api.util.Destroyable
 import work.art1st.javarailways.core.api.util.annotation.MainThread
 import work.art1st.javarailways.core.api.util.plugin.Extendable
@@ -83,6 +86,40 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
      * does not publish frames. Capture the world frame once for a consistent multi-train query.
      */
     val physicsSnapshot: TrainFrameSnapshot? get() = null
+
+    /**
+     * Checks whether the complete train fits with its head at [target] along the selected rail path.
+     * Returns false if placement is impossible. Overlap with other trains is the caller's policy.
+     * Requires an active [World.withPhysicsStalled] scope for this train's world on its owner thread.
+     * Returns false if this train is no longer registered or already has a pending placement.
+     * This query changes no state and never waits for a physics step.
+     *
+     * @throws IllegalStateException outside the required scope or in a failed transaction.
+     */
+    fun canTeleport(target: RailPositionSnapshot): Boolean
+
+    /**
+     * Returns the immutable rail intervals the complete train would occupy with its head at [target],
+     * following the currently selected path. This is a read-only calculation in the same scope
+     * as [canTeleport]. A failed query leaves the maintenance transaction usable.
+     *
+     * @throws IllegalArgumentException if the train cannot be placed at [target].
+     * @throws IllegalStateException outside the required scope or in a failed transaction.
+     */
+    fun occupiedIntervalsAt(target: RailPositionSnapshot): List<RailInterval>
+
+    /**
+     * Places the complete train with its head at [target], following the currently selected path.
+     * The placement uses forward consist order, keeps each car's installed orientation, clears
+     * physical motion and derailment, and retains controller commands. No movement traversal is created.
+     * Requires the caller's [World.withPhysicsStalled] scope, whose outermost successful exit
+     * publishes the change. A failure invalidates unpublished teleports in the same transaction.
+     * Each train can be placed once per transaction.
+     *
+     * @throws IllegalArgumentException if the train cannot be placed at [target].
+     * @throws IllegalStateException outside the required scope or in a failed transaction.
+     */
+    fun teleport(target: RailPositionSnapshot)
 
     /** Move along the selected rail path by [deltaS] metres. Called by the owning physics worker. */
     fun moveTrainForward(deltaS: Double)

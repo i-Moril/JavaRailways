@@ -6,10 +6,8 @@ import work.art1st.javarailways.basic.api.route.WayPoint
 import work.art1st.javarailways.simpleato.api.ato.AtoStallReport
 import work.art1st.javarailways.core.api.physics.World
 import work.art1st.javarailways.core.api.physics.rail.ViewDirection
-import work.art1st.javarailways.core.api.physics.PhysicsMaintenance
 import work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot
 import work.art1st.javarailways.core.api.physics.train.Train
-import work.art1st.javarailways.core.api.physics.train.TrainTeleportInspection
 import work.art1st.javarailways.simpleato.simpleAtoWorldData
 import kotlin.math.abs
 
@@ -18,11 +16,8 @@ sealed interface TimetableInitialPositionResult {
     data class Failure(val reason: String) : TimetableInitialPositionResult
 }
 
-/** Selects and checks all initial positions before teleporting, within the caller's physics stall. */
-class TimetableInitialPositioner(
-    private val world: World,
-    private val maintenance: PhysicsMaintenance
-) {
+/** Selects and checks all initial positions before teleporting inside the caller's [World.withPhysicsStalled] action. */
+class TimetableInitialPositioner(private val world: World) {
     private data class Target(val wayPoint: WayPoint, val location: RailPositionSnapshot)
     private data class Placement(val train: Train, val target: Target)
 
@@ -30,7 +25,6 @@ class TimetableInitialPositioner(
         apply(listOf(timetable), tick)
 
     fun apply(timetables: Collection<Timetable>, tick: Long): TimetableInitialPositionResult {
-        check(maintenance.world === world) { "initial positioning requires this world's active physics stall" }
         if (timetables.all { it.initialPositions.isEmpty() }) return TimetableInitialPositionResult.Applied(0)
         val usedTrainIds = HashSet<String>()
         val usedWayPointIds = HashSet<String>()
@@ -135,20 +129,23 @@ class TimetableInitialPositioner(
     }
 
     private fun applyChecked(placements: List<Placement>) {
-        val prepared = placements.filter { !isAt(it.train, it.target.location) }.associate { placement ->
-            val inspected = maintenance.inspectTeleport(placement.train, placement.target.location)
-            placement.train.id to when (inspected) {
-                is TrainTeleportInspection.Ready -> inspected.placement
-                is TrainTeleportInspection.Rejected -> error(
-                    "cannot place train ${placement.train.name} at ${placement.target.wayPoint.id}: ${inspected.reason}"
+        val moves = placements.filter { !isAt(it.train, it.target.location) }
+        val targetIntervals = moves.associate { (train, target) ->
+            val intervals = try {
+                train.occupiedIntervalsAt(target.location)
+            } catch (failure: IllegalArgumentException) {
+                throw IllegalStateException(
+                    "cannot place train ${train.name} at ${target.wayPoint.id}: ${failure.message}",
+                    failure
                 )
             }
+            train.id to intervals
         }
         // Compare the final layout: participating trains vacate their old positions together.
         val trains = world.allTrains.toList()
         val selectedIds = placements.mapTo(HashSet()) { it.train.id }
         val intervals = trains.associate { train ->
-            train.id to (prepared[train.id]?.occupiedRailIntervals ?: requireNotNull(train.physicsSnapshot) {
+            train.id to (targetIntervals[train.id] ?: requireNotNull(train.physicsSnapshot) {
                 "train ${train.id} has no published physical frame"
             }.occupiedIntervals)
         }
@@ -160,7 +157,7 @@ class TimetableInitialPositioner(
                 intervals.getValue(second.id).any { b -> a.overlaps(b) }
             }) { "initial placement overlaps trains ${first.name} and ${second.name}" }
         }
-        prepared.values.forEach(maintenance::teleport)
+        moves.forEach { (train, target) -> train.teleport(target.location) }
     }
 
     private companion object {

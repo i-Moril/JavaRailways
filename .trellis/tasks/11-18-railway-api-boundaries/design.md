@@ -17,8 +17,8 @@
 
 ## 单车 TP 与批量摆位
 
-- 公共接口采用 Train.canTeleport(target)、Train.teleport(target) 和目标车体占用查询，以 RailPositionSnapshot 和 RailInterval 表达位置和占用。单车判断是沿当前选定轨道的整车几何可行性。
-- 复用 CorePhysicsMaintenance、CoreTrain.prepareTeleportGeometry 等现有求解、事务和回滚机制。PhysicsMaintenance 的具体操作对象、TrainTeleportInspection、PreparedTrainTeleport 及暂存进入内部。停帧范围仍供 SimpleATO 执行整个批次。
+- 公共接口采用 Train.canTeleport(target)、Train.occupiedIntervalsAt(target) 和 Train.teleport(target)，以 RailPositionSnapshot 和 RailInterval 表达位置和占用。单车判断是沿当前选定轨道的整车几何可行性。
+- 调用方显式进入 World.withPhysicsStalled { ... }，范围内直接调用 Train 的单车操作。CorePhysicsMaintenance、CoreTrain.prepareTeleportGeometry 等现有求解、事务和回滚机制继续使用，准备结果及暂存由 Core 管理。
 - SimpleATO 负责选车、选位置，并以所有参与者完成 TP 后的布局比较目标和未移动列车。两个 canTeleport 为真不代表目标互不重叠。批量检查、应用和发布处于同一个停帧事务，应用失败仍回滚。来源见 TimetableInitialPositioner.kt:137。
 
 ## 资源保护与编组
@@ -34,7 +34,7 @@
 - 保留 TrainController.prepareConsistChange、ControllerConsistState、PreparedControllerStateUpdate 的现有支持。配置热换通过第一方 TrainConfigurationController 准备更新，保留 Basic 的设备历史及已有安装顺序。
 - 检查回调以一个替换快照表达现有结果。站点解析让调用方提出允许的变更，由宿主保管已验证路径。公开注册及插件策略，隐藏注册表、站台登记、轮询和聚合对象。
 - 运行图动作与 Basic 平台动作只在完成、取消、身份和失败语义一致时共享契约。隔离模拟保留先捕获定义、再创建目标世界独立状态的能力。保留 SimpleSignals 实际依赖的 SimulationDomainTarget 方法。
-- Core 的轨道构建计划、摆位准备及精确停驶车体几何保留为第一方能力。宿主的线程桥接不扩散到业务代码。插件扩展注册和读取保留，可变槽位列表收回实现层。
+- Core 的轨道构建计划及精确停驶车体几何保留为第一方能力。宿主的线程桥接不扩散到业务代码。插件扩展注册和读取保留，可变槽位列表收回实现层。
 
 ## 验证与回退
 

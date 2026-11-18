@@ -89,27 +89,27 @@ class CoreWorld(
 ) : World, Extendable<Any> by extensionDataContainer {
     private val physicsMaintenance = ThreadLocal<CorePhysicsMaintenance?>()
 
-    override fun <T> withPhysicsStalled(
-        action: (work.art1st.javarailways.core.api.physics.PhysicsMaintenance) -> T
-    ): T = physicsCoordinator.withPhysicsStalled {
+    override fun <T> withPhysicsStalled(action: () -> T): T = physicsCoordinator.withPhysicsStalled {
         val parent = physicsMaintenance.get()
         val scope = CorePhysicsMaintenance(this, parent)
         physicsMaintenance.set(scope)
         try {
-            val result = action(scope)
+            val result = try {
+                action()
+            } finally {
+                if (parent == null) physicsMaintenance.remove() else physicsMaintenance.set(parent)
+            }
+            // Publication can notify listeners synchronously, after the caller's scope has ended.
             scope.finish()
             result
         } catch (failure: Throwable) {
             scope.fail(failure)
             throw failure
-        } finally {
-            scope.close()
-            physicsMaintenance.set(parent)
         }
     }
 
-    internal fun maintenanceSelectionRevision(): Long = synchronized(activeRailSelectionLock) {
-        activeRailSelectionRevision
+    internal fun requirePhysicsMaintenance(): CorePhysicsMaintenance = checkNotNull(physicsMaintenance.get()) {
+        "Train teleport operations require World.withPhysicsStalled for this train's world"
     }
 
     override val maximumPhysicsDeltaSeconds: Double

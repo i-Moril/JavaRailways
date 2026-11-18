@@ -79,8 +79,8 @@ class TimetableInitialPositionerTest {
         )
 
         val result = world.onOwnerForTest {
-            world.withPhysicsStalled { maintenance ->
-                TimetableInitialPositioner(world, maintenance).apply(timetable, tick = 0L)
+            world.withPhysicsStalled {
+                TimetableInitialPositioner(world).apply(timetable, tick = 0L)
             }
         }
 
@@ -133,8 +133,8 @@ class TimetableInitialPositionerTest {
 
         world.drainPublishedTrainFrames()
         val result = world.onOwnerForTest {
-            world.withPhysicsStalled { maintenance ->
-                TimetableInitialPositioner(world, maintenance).apply(timetable, tick = 0L)
+            world.withPhysicsStalled {
+                TimetableInitialPositioner(world).apply(timetable, tick = 0L)
             }
         }
 
@@ -180,8 +180,8 @@ class TimetableInitialPositionerTest {
         )
 
         val result = world.onOwnerForTest {
-            world.withPhysicsStalled { maintenance ->
-                TimetableInitialPositioner(world, maintenance).apply(timetable, tick = 0L)
+            world.withPhysicsStalled {
+                TimetableInitialPositioner(world).apply(timetable, tick = 0L)
             }
         }
 
@@ -221,8 +221,8 @@ class TimetableInitialPositionerTest {
         )
 
         val result = world.onOwnerForTest {
-            world.withPhysicsStalled { maintenance ->
-                TimetableInitialPositioner(world, maintenance).apply(timetable, tick = 3L)
+            world.withPhysicsStalled {
+                TimetableInitialPositioner(world).apply(timetable, tick = 3L)
             }
         }
 
@@ -261,8 +261,8 @@ class TimetableInitialPositionerTest {
         world.drainPublishedTrainFrames()
 
         val result = world.onOwnerForTest {
-            world.withPhysicsStalled { maintenance ->
-                TimetableInitialPositioner(world, maintenance).apply(timetable, 0L)
+            world.withPhysicsStalled {
+                TimetableInitialPositioner(world).apply(timetable, 0L)
             }
         }
 
@@ -291,8 +291,8 @@ class TimetableInitialPositionerTest {
         val selector = TimetableObjectSelector.Regex("train")
 
         val result = world.onOwnerForTest {
-            world.withPhysicsStalled { maintenance ->
-                TimetableInitialPositioner(world, maintenance).apply(listOf(
+            world.withPhysicsStalled {
+                TimetableInitialPositioner(world).apply(listOf(
                     Timetable("a", initialPositions = listOf(TimetableInitialPosition(
                         selector, TimetableObjectSelector.Regex("one")
                     ))),
@@ -324,8 +324,8 @@ class TimetableInitialPositionerTest {
         world.drainPublishedTrainFrames()
 
         val result = world.onOwnerForTest {
-            world.withPhysicsStalled { maintenance ->
-                TimetableInitialPositioner(world, maintenance).apply(timetable, 0L)
+            world.withPhysicsStalled {
+                TimetableInitialPositioner(world).apply(timetable, 0L)
             }
         }
 
@@ -357,8 +357,8 @@ class TimetableInitialPositionerTest {
         world.drainPublishedTrainFrames()
 
         val result = world.onOwnerForTest {
-            world.withPhysicsStalled { maintenance ->
-                TimetableInitialPositioner(world, maintenance).apply(timetable, 0L)
+            world.withPhysicsStalled {
+                TimetableInitialPositioner(world).apply(timetable, 0L)
             }
         }
 
@@ -389,13 +389,14 @@ class TimetableInitialPositionerTest {
         world.drainPublishedTrainFrames()
 
         val result = world.onOwnerForTest {
-            world.withPhysicsStalled { maintenance ->
-                TimetableInitialPositioner(world, maintenance).apply(twoTrainTimetable(), 0L)
+            world.withPhysicsStalled {
+                TimetableInitialPositioner(world).apply(twoTrainTimetable(), 0L)
             }
         }
 
         assertTrue(result is TimetableInitialPositionResult.Failure)
-        assertTrue((result as TimetableInitialPositionResult.Failure).reason.contains("cannot place train second"), result.reason)
+        val reason = (result as TimetableInitialPositionResult.Failure).reason
+        assertTrue(reason.startsWith("cannot place train second at two: Train second cannot fit"), reason)
         assertSame(beforeFirst, first.physicsSnapshot)
         assertSame(beforeSecond, second.physicsSnapshot)
         assertSame(beforeWorld, world.latestWorldFrame())

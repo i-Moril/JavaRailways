@@ -320,13 +320,13 @@ Core拥有状态准备及发布；平台将完整创建/删除操作排队，初
 每车快照保存原不可变frame及车体/转向架几何、方向与运动值；发布前失败用`restorePlacementSnapshot`精确恢复，
 不重新求解旧位置，不增加revision、不替换mailbox，不提前通知方向变化。已发布后恢复明确拒绝。
 
-插件维护摆位使用公开`World.withPhysicsStalled`与`PhysicsMaintenance.inspectTeleport/teleport`，
-不再直接调用上述CoreTrain内部方法。完整scope及候选生命周期归[API边界](./api-boundaries.md#停帧维护与单车-tp)。
+插件在公开的 `World.withPhysicsStalled` 范围内通过 `Train.canTeleport`、`Train.occupiedIntervalsAt` 和 `Train.teleport` 摆位。
+停帧范围及对外发布契约见 [API 边界](./api-boundaries.md#停帧维护与单车-tp)。
 CoreCar只读候选求解复用普通显式摆位的静态分支：leading axle向后按当前选择求解，following car先从前车尾
 向后搜索候选尾转向架，再从每个候选尾按正向active path求头；不改成唯一创建放置的分支枚举，
 不把反向支持path重建当作相同策略。显式desiredReversed贯穿刚体中心与A/B转向架映射，
 train运营换向归一化时同时翻转bogie的model-facing标记，保持物理模型方向。
-inspection成功或失败均不修改live方向、car/bogie几何、运动、frame、mailbox或turnout。
+几何查询维持原有的方向、车体和转向架几何、运动、已发布快照、渲染邮箱及道岔选择。
 
 批量发布先验证确切live train和其他列车的epoch，准备全部候选frame，再安装所有候选；复用既有构建器
 重建一次共享occupancy/world，最后提交变化列车的mailbox并发出其暂存方向通知。维护位移没有时间基准，

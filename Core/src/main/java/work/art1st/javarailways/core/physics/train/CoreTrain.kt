@@ -426,10 +426,17 @@ open class CoreTrain @MainThread internal constructor(
         val source: PlacementSnapshot
     )
 
+    override fun canTeleport(target: RailPositionSnapshot): Boolean =
+        world.requirePhysicsMaintenance().canTeleport(this, target)
+
+    override fun occupiedIntervalsAt(target: RailPositionSnapshot): List<RailInterval> =
+        world.requirePhysicsMaintenance().occupiedIntervalsAt(this, target)
+
+    override fun teleport(target: RailPositionSnapshot) =
+        world.requirePhysicsMaintenance().teleport(this, target)
+
     /** Read-only equivalent of explicit setLocation, including its forward consist normalization. */
     internal fun prepareTeleportGeometry(target: RailLocationWithFacing): PreparedTeleportGeometry {
-        world.physicsCoordinator.ensurePhysicsStalled("CoreTrain.prepareTeleportGeometry")
-        check(world.getTrain(id) === this) { "Cannot place a retired train '$id'" }
         val source = capturePlacementSnapshot()
         val preparedCars = ArrayList<CoreCar.PreparedCarGeometry>()
         cars.forEachIndexed { index, car ->
@@ -457,18 +464,7 @@ open class CoreTrain @MainThread internal constructor(
         return PreparedTeleportGeometry(geometry, preparedCars.toList(), source)
     }
 
-    internal fun applyPreparedTeleport(prepared: PreparedTeleportGeometry, beforeInstall: () -> Unit) {
-        world.physicsCoordinator.ensurePhysicsStalled("CoreTrain.applyPreparedTeleport")
-        val current = capturePlacementSnapshot()
-        val source = prepared.source
-        check(world.getTrain(id) === this && current.frame === source.frame &&
-            current.headLocation == source.headLocation && current.tailLocation == source.tailLocation &&
-            current.reversed == source.reversed && current.derailed == source.derailed &&
-            current.derailReason == source.derailReason && current.carStates == source.carStates &&
-            cars.size == prepared.geometry.cars.size && cars.zip(prepared.geometry.cars).all { (a, b) -> a === b }) {
-            "Prepared teleport source changed: $id"
-        }
-        beforeInstall()
+    internal fun applyPreparedTeleport(prepared: PreparedTeleportGeometry) {
         if (stagedPlacementDirection == null) stagedPlacementDirection = isReversed
         cars.zip(prepared.carGeometry).forEach { (car, geometry) -> car.applyPreparedTeleportGeometry(geometry) }
         isReversed = false

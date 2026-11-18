@@ -5,11 +5,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import work.art1st.javarailways.core.api.control.TrainController
-import work.art1st.javarailways.core.api.physics.PhysicsMaintenance
+import work.art1st.javarailways.core.api.event.TrainSwitchDirectionEvent
+import work.art1st.javarailways.core.api.event.processor.EventListener
+import work.art1st.javarailways.core.api.event.processor.HandlesEvent
+import work.art1st.javarailways.core.api.event.processor.MainRailEventBus
 import work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot
 import work.art1st.javarailways.core.api.physics.rail.ViewDirection
-import work.art1st.javarailways.core.api.physics.train.PreparedTrainTeleport
-import work.art1st.javarailways.core.api.physics.train.TrainTeleportInspection
 import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import work.art1st.javarailways.core.api.render.RenderableFrameSnapshot
 import work.art1st.javarailways.core.physics.CoreWorld
@@ -26,7 +27,7 @@ import java.util.concurrent.TimeUnit
 class PhysicsMaintenanceTeleportTest {
     @ParameterizedTest
     @CsvSource("AB,false", "AB,true", "BA,false", "BA,true")
-    fun `inspection leaves original geometry and installs complete consist in requested facing`(
+    fun `preview leaves original geometry and teleport installs the complete consist in requested facing`(
         facing: ViewDirection,
         reversed: Boolean
     ) = withWorld { world ->
@@ -38,30 +39,29 @@ class PhysicsMaintenanceTeleportTest {
         val oldCars = train.cars.map(CoreCar::capturePlacementState)
         world.drainPublishedTrainFrames()
         val target = RailPositionSnapshot(rail.id, facing, 120.0)
-        owner {
-            world.withPhysicsStalled { maintenance ->
+        val expectedIntervals = owner {
+            world.withPhysicsStalled {
                 assertEquals(PhysicsCoordinatorStatus.STALLED, world.physicsCoordinator.status)
-                val candidate = ready(maintenance, train, target)
+                assertTrue(train.canTeleport(target))
+                val intervals = train.occupiedIntervalsAt(target)
                 assertSame(oldFrame, train.physicsSnapshotForTest)
                 assertSame(oldWorld, world.latestWorldFrame())
                 assertEquals(oldCars, train.cars.map(CoreCar::capturePlacementState))
                 assertEquals(reversed, train.isReversed)
                 assertTrue(world.drainPublishedTrainFrames().isEmpty())
-                assertEquals(120.0, candidate.headLocation.arcLengthInAbMeters, 1e-8)
-                assertEquals(if (facing == ViewDirection.AB) 101.2 else 138.8,
-                    candidate.tailLocation.arcLengthInAbMeters, 0.005)
-                val expectedIntervals = candidate.occupiedRailIntervals
-                maintenance.teleport(candidate)
+                train.teleport(target)
                 assertSame(oldFrame, train.physicsSnapshotForTest)
                 assertSame(oldWorld, world.latestWorldFrame())
                 assertTrue(world.drainPublishedTrainFrames().isEmpty())
-                assertEquals(expectedIntervals, candidate.occupiedRailIntervals)
+                intervals
             }
         }
         val frame = train.physicsSnapshotForTest
         assertFalse(frame.reversed)
         assertEquals(facing, frame.head.facing)
         assertEquals(120.0, frame.head.arcLengthInAbMeters, 1e-8)
+        assertEquals(if (facing == ViewDirection.AB) 101.2 else 138.8, frame.tail.arcLengthInAbMeters, 0.005)
+        assertEquals(expectedIntervals, frame.occupiedIntervals)
         assertEquals(oldFrame.physicsEpoch, frame.physicsEpoch)
         assertEquals(oldFrame.revision + 1, frame.revision)
         assertTrue(frame.headTraversal.isEmpty() && frame.tailTraversal.isEmpty())
@@ -73,7 +73,7 @@ class PhysicsMaintenanceTeleportTest {
     }
 
     @Test
-    fun `failed inspection changes neither live geometry nor publication`() = withWorld { world ->
+    fun `failed preview changes neither live geometry nor publication`() = withWorld { world ->
         val rail = straight(world)
         val train = createTrainWithConfig("unplaceable", rail, world, listOf(10.0, 8.0))
         val frame = train.physicsSnapshotForTest
@@ -81,9 +81,11 @@ class PhysicsMaintenanceTeleportTest {
         val cars = train.cars.map(CoreCar::capturePlacementState)
         world.drainPublishedTrainFrames()
         owner {
-            world.withPhysicsStalled { maintenance ->
-                assertTrue(maintenance.inspectTeleport(train, RailPositionSnapshot(rail.id, ViewDirection.AB, 2.0))
-                    is TrainTeleportInspection.Rejected)
+            world.withPhysicsStalled {
+                val target = RailPositionSnapshot(rail.id, ViewDirection.AB, 2.0)
+                assertFalse(train.canTeleport(target))
+                val failure = assertThrows(IllegalArgumentException::class.java) { train.occupiedIntervalsAt(target) }
+                assertTrue(failure.message.orEmpty().startsWith("Train ${train.id} cannot fit at the requested position"))
                 assertSame(frame, train.physicsSnapshotForTest)
                 assertEquals(cars, train.cars.map(CoreCar::capturePlacementState))
             }
@@ -104,11 +106,9 @@ class PhysicsMaintenanceTeleportTest {
         world.drainPublishedTrainFrames()
         owner {
             assertThrows(IllegalStateException::class.java) {
-                world.withPhysicsStalled { maintenance ->
-                    val a = ready(maintenance, first, RailPositionSnapshot(rail.id, ViewDirection.AB, 100.0))
-                    val b = ready(maintenance, second, RailPositionSnapshot(rail.id, ViewDirection.BA, 150.0))
-                    maintenance.teleport(a)
-                    maintenance.teleport(b)
+                world.withPhysicsStalled {
+                    first.teleport(RailPositionSnapshot(rail.id, ViewDirection.AB, 100.0))
+                    second.teleport(RailPositionSnapshot(rail.id, ViewDirection.BA, 150.0))
                     error("caller rejected its batch")
                 }
             }
@@ -122,19 +122,23 @@ class PhysicsMaintenanceTeleportTest {
     }
 
     @Test
-    fun `caught duplicate candidate failure cannot publish the earlier teleport`() = withWorld { world ->
+    fun `caught teleport failure cannot publish an earlier placement`() = withWorld { world ->
         val rail = straight(world)
-        val train = createTrainWithConfig("duplicate", rail, world, listOf(10.0))
+        val train = createTrainWithConfig("first", rail, world, listOf(10.0))
+        val second = createTrainWithConfig("second", rail, world, listOf(8.0))
         val oldFrame = train.physicsSnapshotForTest
         val oldWorld = world.latestWorldFrame()
         owner {
-            assertThrows(IllegalStateException::class.java) {
-                world.withPhysicsStalled { maintenance ->
-                    val candidate = ready(maintenance, train, RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0))
-                    maintenance.teleport(candidate)
-                    assertThrows(IllegalStateException::class.java) { maintenance.teleport(candidate) }
+            lateinit var placementFailure: IllegalArgumentException
+            val scopeFailure = assertThrows(IllegalStateException::class.java) {
+                world.withPhysicsStalled {
+                    train.teleport(RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0))
+                    placementFailure = assertThrows(IllegalArgumentException::class.java) {
+                        second.teleport(RailPositionSnapshot(rail.id, ViewDirection.AB, 2.0))
+                    }
                 }
             }
+            assertSame(placementFailure, scopeFailure.cause)
         }
         assertSame(oldFrame, train.physicsSnapshotForTest)
         assertSame(oldWorld, world.latestWorldFrame())
@@ -142,22 +146,16 @@ class PhysicsMaintenanceTeleportTest {
     }
 
     @Test
-    fun `expired capability and foreign scope candidate cannot mutate a train`() = withWorld { world ->
+    fun `train teleport operations require an active world maintenance scope`() = withWorld { world ->
         val rail = straight(world)
-        val train = createTrainWithConfig("expired", rail, world, listOf(10.0))
-        lateinit var scope: PhysicsMaintenance
-        lateinit var candidate: PreparedTrainTeleport
+        val train = createTrainWithConfig("outside-scope", rail, world, listOf(10.0))
+        val target = RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0)
         val oldFrame = train.physicsSnapshotForTest
         owner {
-            world.withPhysicsStalled { maintenance ->
-                scope = maintenance
-                candidate = ready(maintenance, train, RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0))
-            }
-            assertThrows(IllegalStateException::class.java) { scope.world }
-            assertThrows(IllegalStateException::class.java) { candidate.headLocation }
-            assertThrows(IllegalArgumentException::class.java) {
-                world.withPhysicsStalled { maintenance -> maintenance.teleport(candidate) }
-            }
+            assertTrue(world.withPhysicsStalled { train.canTeleport(target) })
+            assertThrows(IllegalStateException::class.java) { train.canTeleport(target) }
+            assertThrows(IllegalStateException::class.java) { train.occupiedIntervalsAt(target) }
+            assertThrows(IllegalStateException::class.java) { train.teleport(target) }
         }
         assertSame(oldFrame, train.physicsSnapshotForTest)
     }
@@ -172,22 +170,47 @@ class PhysicsMaintenanceTeleportTest {
         val oldSecond = second.physicsSnapshotForTest
         world.drainPublishedTrainFrames()
         owner {
-            world.withPhysicsStalled { outer ->
-                val secondTarget = ready(outer, second, RailPositionSnapshot(rail.id, ViewDirection.AB, 150.0))
-                world.withPhysicsStalled { inner ->
-                    inner.teleport(ready(inner, first, RailPositionSnapshot(rail.id, ViewDirection.AB, 100.0)))
+            world.withPhysicsStalled {
+                world.withPhysicsStalled {
+                    first.teleport(RailPositionSnapshot(rail.id, ViewDirection.AB, 100.0))
                 }
                 assertSame(oldFirst, first.physicsSnapshotForTest)
                 assertSame(oldSecond, second.physicsSnapshotForTest)
                 assertSame(oldWorld, world.latestWorldFrame())
                 assertTrue(world.drainPublishedTrainFrames().isEmpty())
-                outer.teleport(secondTarget)
+                second.teleport(RailPositionSnapshot(rail.id, ViewDirection.AB, 150.0))
             }
         }
         assertEquals(100.0, first.physicsSnapshotForTest.head.arcLengthInAbMeters, 1e-8)
         assertEquals(150.0, second.physicsSnapshotForTest.head.arcLengthInAbMeters, 1e-8)
         assertEquals(2, world.drainPublishedTrainFrames().size)
         assertTrue(world.latestWorldFrame().trains.containsAll(listOf(first.physicsSnapshotForTest, second.physicsSnapshotForTest)))
+    }
+
+    @Test
+    fun `direction notification observes the published placement after the action scope ends`() = withWorld { world ->
+        val rail = straight(world)
+        val train = createTrainWithConfig("direction-notification", rail, world, listOf(10.0))
+        world.onOwnerForTest { train.reverse() }
+        val target = RailPositionSnapshot(rail.id, ViewDirection.BA, 120.0)
+        var observedFrame: TrainFrameSnapshot? = null
+        var reentrantFailure: Throwable? = null
+        MainRailEventBus.register(object : EventListener {
+            @HandlesEvent
+            fun switched(event: TrainSwitchDirectionEvent) {
+                if (event.train !== train) return
+                observedFrame = event.train.physicsSnapshot
+                reentrantFailure = runCatching {
+                    event.train.teleport(RailPositionSnapshot(rail.id, ViewDirection.BA, 150.0))
+                }.exceptionOrNull()
+            }
+        }).use {
+            owner { world.withPhysicsStalled { train.teleport(target) } }
+        }
+        val frame = world.latestWorldFrame().trains.single()
+        assertSame(frame, observedFrame)
+        assertEquals(target.arcLengthInAbMeters, frame.head.arcLengthInAbMeters, 1e-8)
+        assertTrue(reentrantFailure is IllegalStateException)
     }
 
     @Test
@@ -207,9 +230,8 @@ class PhysicsMaintenanceTeleportTest {
                     coordinator.start()
                     coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                     owner {
-                        world.withPhysicsStalled { maintenance ->
-                            maintenance.teleport(ready(maintenance, train,
-                                RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0)))
+                        world.withPhysicsStalled {
+                            train.teleport(RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0))
                         }
                     }
                     val placed = train.physicsSnapshotForTest
@@ -241,9 +263,8 @@ class PhysicsMaintenanceTeleportTest {
                     coordinator.start()
                     val thrown = assertThrows(IllegalStateException::class.java) {
                         owner {
-                            world.withPhysicsStalled { maintenance ->
-                                maintenance.teleport(ready(maintenance, train,
-                                    RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0)))
+                            world.withPhysicsStalled {
+                                train.teleport(RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0))
                                 train.commitMaintenancePlacement()
                                 installed = train.physicsSnapshotForTest
                                 throw originalFailure
@@ -267,17 +288,19 @@ class PhysicsMaintenanceTeleportTest {
     }
 
     @Test
-    fun `stale candidate rejection does not roll back an external staged placement`() = withWorld { world ->
+    fun `teleport rejection does not roll back an external staged placement`() = withWorld { world ->
         val rail = straight(world)
         val train = createTrainWithConfig("stale-source", rail, world, listOf(10.0))
         val oldFrame = train.physicsSnapshotForTest
         world.drainPublishedTrainFrames()
         owner {
             assertThrows(IllegalStateException::class.java) {
-                world.withPhysicsStalled { maintenance ->
-                    val candidate = ready(maintenance, train, RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0))
+                world.withPhysicsStalled {
+                    val target = RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0)
+                    assertTrue(train.canTeleport(target))
                     train.setLocation(rail.viewAB.getRailLocationAt(90.0))
-                    assertThrows(IllegalStateException::class.java) { maintenance.teleport(candidate) }
+                    val failure = assertThrows(IllegalArgumentException::class.java) { train.teleport(target) }
+                    assertTrue(failure.message.orEmpty().contains("train physics state is pending"))
                     assertEquals(90.0, train.head.activeLocation.arcLength, 1e-8)
                 }
             }
@@ -290,7 +313,7 @@ class PhysicsMaintenanceTeleportTest {
     }
 
     @Test
-    fun `inspection follows the selected backward branch without enumerating another viable branch`() = withWorld { world ->
+    fun `preview and placement follow the selected backward branch`() = withWorld { world ->
         val curves = PrimeCurveGenerator.buildStraight(200.0, segmentCount = 2)
         val first = world.createRailForTest(curves[0])
         val other = world.createRailForTest(curves[0])
@@ -304,12 +327,12 @@ class PhysicsMaintenanceTeleportTest {
         val topology = world.topologyState
         val selected = stem.viewBA.activeRail
         owner {
-            world.withPhysicsStalled { maintenance ->
-                val candidate = ready(maintenance, train, RailPositionSnapshot(stem.id, ViewDirection.AB, 8.0))
-                assertEquals(setOf(first.id, stem.id), candidate.occupiedRailIntervals.map { it.railId }.toSet())
+            world.withPhysicsStalled {
+                val target = RailPositionSnapshot(stem.id, ViewDirection.AB, 8.0)
+                assertEquals(setOf(first.id, stem.id), train.occupiedIntervalsAt(target).map { it.railId }.toSet())
                 assertSame(topology, world.topologyState)
                 assertSame(selected, stem.viewBA.activeRail)
-                maintenance.teleport(candidate)
+                train.teleport(target)
             }
         }
         assertEquals(first.id, train.physicsSnapshotForTest.tail.railId)
@@ -336,12 +359,11 @@ class PhysicsMaintenanceTeleportTest {
         }
         if (reversed) world.onOwnerForTest { train.reverse() }
         owner {
-            world.withPhysicsStalled { maintenance ->
-                val candidate = ready(maintenance, train, RailPositionSnapshot(rail.id, ViewDirection.BA, 80.0))
-                assertEquals(99.6, candidate.tailLocation.arcLengthInAbMeters, 0.005)
-                maintenance.teleport(candidate)
+            world.withPhysicsStalled {
+                train.teleport(RailPositionSnapshot(rail.id, ViewDirection.BA, 80.0))
             }
         }
+        assertEquals(99.6, train.physicsSnapshotForTest.tail.arcLengthInAbMeters, 0.005)
         assertFalse(train.isReversed)
         assertEquals(listOf(false, true), train.cars.map { it.isReversed })
         val first = train.physicsSnapshotForTest.cars[0]
@@ -358,15 +380,17 @@ class PhysicsMaintenanceTeleportTest {
     fun `curved placement preserves actual axle chords and published target intervals`() = withWorld { world ->
         val rail = createLoopRailFromSegments(world, PrimeCurveGenerator.buildCircle(100.0, step = 0.1))
         val train = createTrainWithConfig("curve", rail, world, listOf(10.0, 8.0), isLoop = true, connectorLength = 0.2)
-        owner {
-            world.withPhysicsStalled { maintenance ->
-                val candidate = ready(maintenance, train, RailPositionSnapshot(rail.id, ViewDirection.AB, 100.0))
-                val intervals = candidate.occupiedRailIntervals
-                maintenance.teleport(candidate)
-                assertTrue(intervals.isNotEmpty())
+        val expectedIntervals = owner {
+            world.withPhysicsStalled {
+                val target = RailPositionSnapshot(rail.id, ViewDirection.AB, 100.0)
+                val intervals = train.occupiedIntervalsAt(target)
+                train.teleport(target)
+                intervals
             }
         }
         val frame = train.physicsSnapshotForTest
+        assertTrue(expectedIntervals.isNotEmpty())
+        assertEquals(expectedIntervals, frame.occupiedIntervals)
         assertEquals(100.0, frame.head.arcLengthInAbMeters, 1e-8)
         listOf(10.0, 8.0).forEachIndexed { index, spacing ->
             val car = frame.cars[index]
@@ -378,12 +402,6 @@ class PhysicsMaintenanceTeleportTest {
 
     private fun stopped(frame: RenderableFrameSnapshot): Boolean =
         frame.velocityX == 0.0 && frame.velocityY == 0.0 && frame.velocityZ == 0.0
-
-    private fun ready(maintenance: PhysicsMaintenance, train: CoreTrain, target: RailPositionSnapshot): PreparedTrainTeleport =
-        when (val inspection = maintenance.inspectTeleport(train, target)) {
-            is TrainTeleportInspection.Ready -> inspection.placement
-            is TrainTeleportInspection.Rejected -> error(inspection.reason)
-        }
 
     private fun straight(world: CoreWorld): CoreRail =
         createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(200.0, segmentCount = 1))

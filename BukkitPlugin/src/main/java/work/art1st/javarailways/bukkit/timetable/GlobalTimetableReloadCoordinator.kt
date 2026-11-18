@@ -263,8 +263,8 @@ class GlobalTimetableReloadCoordinator(private val plugin: BukkitPlugin) : AutoC
                 }
                 if (data.atoCoordinator.isStalled) data.atoCoordinator.reset()
                 data.timetables.replaceAll(reload.replacements)
-                val placement = world.withPhysicsStalled { maintenance ->
-                    TimetableInitialPositioner(world, maintenance).apply(
+                val placement = world.withPhysicsStalled {
+                    TimetableInitialPositioner(world).apply(
                         reload.replacements,
                         data.dispatcher.saveCheckpoint().dispatcherTick
                     )

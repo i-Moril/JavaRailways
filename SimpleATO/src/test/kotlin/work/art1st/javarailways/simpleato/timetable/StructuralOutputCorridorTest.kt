@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -35,7 +35,7 @@ class StructuralOutputCorridorTest {
             train.commit()
             if (sourceReversed) train.reverse()
         }
-        val initial = train.publishedFrameForTest
+        val initial = train.physicsSnapshotForTest
         val topology = world.topologyState
         val railLength = rail.curve.totalArcLength
         fun segment(from: Double, to: Double, direction: ViewDirection) = RouteSegmentSnapshot(rail.id, direction,
@@ -63,7 +63,7 @@ class StructuralOutputCorridorTest {
         val second = future.get(5, TimeUnit.SECONDS) as CoreTrain
         for (output in listOf(train, second)) {
             world.onOwnerForTest { if (output.isReversed != outputReversed) output.reverse() }
-            val frame = output.publishedFrameForTest
+            val frame = output.physicsSnapshotForTest
             val resolved = proof.resolve(frame, topology, output.cars.map { it.id }, outputReversed)
             assertTrue(resolved.headMeters > resolved.tailMeters)
             assertEquals(onward.totalLengthMeters - resolved.headMeters, resolved.movement.totalLengthMeters, 1e-6)
@@ -89,7 +89,7 @@ class StructuralOutputCorridorTest {
                 output.commit()
             }
             assertThrows(IllegalArgumentException::class.java) {
-                proof.resolve(output.publishedFrameForTest, topology, output.cars.map { it.id }, outputReversed)
+                proof.resolve(output.physicsSnapshotForTest, topology, output.cars.map { it.id }, outputReversed)
             }
         }
     }
@@ -172,7 +172,7 @@ class StructuralOutputCorridorTest {
             val world = fixture.world
             val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(160.0, 1))
             val train = createTrainWithConfig("ancestor", rail, world, listOf(10.0, 10.0))
-            val initial = train.publishedFrameForTest
+            val initial = train.physicsSnapshotForTest
             val topology = world.topologyState
             fun route(a: Double, b: Double) = RouteSnapshot("retained", 3, topology.revision,
                 listOf(if (b > a) RouteSegmentSnapshot(rail.id, ViewDirection.AB, a, b)
@@ -188,7 +188,7 @@ class StructuralOutputCorridorTest {
             val immediate = root.splitOutput(memberIds)
             assertSame(root.retainedPath, immediate.retainedPath,
                 "a held child inherits the whole source path before any onward movement is chosen")
-            immediate.requireContains(child.publishedFrameForTest, topology, memberIds, false)
+            immediate.requireContains(child.physicsSnapshotForTest, topology, memberIds, false)
             assertThrows(IllegalArgumentException::class.java) { root.splitOutput(root.memberCarIds) }
             assertThrows(IllegalArgumentException::class.java) { root.splitOutput(listOf("unknown")) }
             val envelope = first.outputEnvelope(memberIds)
@@ -200,7 +200,7 @@ class StructuralOutputCorridorTest {
             assertThrows(UnsupportedOperationException::class.java) {
                 (envelope.memberCarIds as MutableList<String>).clear()
             }
-            envelope.requireContains(child.publishedFrameForTest, topology, memberIds, false)
+            envelope.requireContains(child.physicsSnapshotForTest, topology, memberIds, false)
             assertThrows(IllegalArgumentException::class.java) {
                 first.outputEnvelope(listOf("unrelated-car"))
             }
@@ -208,26 +208,26 @@ class StructuralOutputCorridorTest {
                 first.outputEnvelope(initial.cars.map { it.carId }.asReversed())
             }
             world.onOwnerForTest { child.moveTrainForward(35.0); child.commit() }
-            envelope.requireContains(child.publishedFrameForTest, topology, memberIds, false)
+            envelope.requireContains(child.physicsSnapshotForTest, topology, memberIds, false)
             val next = StructuralOutputCorridor.prove(envelope, route(10.0, 100.0), restrictions, false)
                 .outputEnvelope(memberIds)
             assertEquals(10.0, next.retainedPath.segments.first().startArcLengthMeters,
                 "forward travel never justifies trimming the uncertain rear")
             val backwards = envelope.reoriented(true)
             world.onOwnerForTest { child.reverse() }
-            backwards.requireContains(child.publishedFrameForTest, topology, memberIds, true)
+            backwards.requireContains(child.physicsSnapshotForTest, topology, memberIds, true)
             assertTrue(backwards.reversed)
             assertSame(backwards, backwards.reoriented(false))
             val reverseProof = StructuralOutputCorridor.prove(backwards, route(70.0, 0.0), restrictions, false)
-            assertTrue(reverseProof.resolve(child.publishedFrameForTest, topology, memberIds, true).movement.totalLengthMeters > 0.0)
+            assertTrue(reverseProof.resolve(child.physicsSnapshotForTest, topology, memberIds, true).movement.totalLengthMeters > 0.0)
             assertThrows(IllegalArgumentException::class.java) {
                 StructuralOutputCorridor.prove(backwards, route(70.0, 30.0), restrictions, false)
             }
             assertThrows(IllegalArgumentException::class.java) {
-                envelope.requireContains(child.publishedFrameForTest, topology, memberIds, false)
+                envelope.requireContains(child.physicsSnapshotForTest, topology, memberIds, false)
             }
             assertThrows(IllegalArgumentException::class.java) {
-                backwards.requireContains(separated.publishedFrameForTest, topology, separated.cars.map { it.id }, false)
+                backwards.requireContains(separated.physicsSnapshotForTest, topology, separated.cars.map { it.id }, false)
             }
         }
 
@@ -241,6 +241,6 @@ class StructuralOutputCorridorTest {
         TestWorldFixture.create().use { fixture ->
             val rail = createStraightRailFromSegments(fixture.world, PrimeCurveGenerator.buildStraight(160.0, 1))
             val source = createTrainWithConfig("source", rail, fixture.world, listOf(10.0, 10.0))
-            test(fixture.world.topologyState, rail.id, source.publishedFrameForTest)
+            test(fixture.world.topologyState, rail.id, source.physicsSnapshotForTest)
         }
 }

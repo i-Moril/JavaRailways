@@ -16,7 +16,7 @@ import work.art1st.javarailways.core.api.physics.rail.ViewDirection
 import work.art1st.javarailways.core.physics.rail.RailLocationWithFacing
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.physics.train.*
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
 import work.art1st.javarailways.simpleato.api.ato.AtoWorldCoordinator
 import work.art1st.javarailways.simpleato.api.ato.latestAtoOperatingPrecisionStatus
@@ -108,7 +108,7 @@ class AtoStoppingAccuracyExperiment {
                     val actuator = HandleTrainActuator(train, config, carProfiles, 9.8)
                     val ato = SimpleATO(train, world, actuator, safety, { 0.0 })
                     train.setControllerForTest(ato)
-                    val actualStart = train.publishedFrameForTest.head.arcLengthInAbMeters
+                    val actualStart = train.physicsSnapshotForTest.head.arcLengthInAbMeters
                     val targetArc = actualStart + sign * distance
                     val missionDistance = if (mode != "AUTHORITY") distance else distance + 200.0
                     world.onOwnerForTest {
@@ -142,7 +142,7 @@ class AtoStoppingAccuracyExperiment {
                     physics.start()
                     var peak = 0.0; var farthest = 0.0; var ticks = 0; var status = "TIMEOUT"
                     val operatingDistance = if (mode == "AUTHORITY") distance - safety.safetyDistanceMeters else distance - if (mode == "STOP") advance else 0.0
-                    var previousCommand = actuator.controlState(train.speed).lastCommand
+                    var previousCommand = actuator.controlState(train.physicsSnapshotForTest.speedMetersPerSecond).lastCommand
                     var lastMeterSwitches = 0
                     var lastMeterTraction = 0
                     var simulatedMillis = 0.0
@@ -151,7 +151,7 @@ class AtoStoppingAccuracyExperiment {
                     while (ticks < maxTicks) {
                         val delta = if (variableStep) listOf(25.0, 200.0, 50.0, 100.0, 25.0, 50.0)[ticks % 6] else step
                         physics.stepSimulation(delta).await(); ticks++; simulatedMillis += delta
-                        val frame = train.publishedFrameForTest
+                        val frame = train.physicsSnapshotForTest
                         assertFalse(frame.derailed, "physical derailment")
                         assertFalse(coordinator.isStalled, coordinator.lastStall.toString())
                         val command = actuator.controlState(frame.speedMetersPerSecond).lastCommand
@@ -166,17 +166,17 @@ class AtoStoppingAccuracyExperiment {
                         quietMillis = if (frame.speedMetersPerSecond == 0.0 && peak > 0.0) quietMillis + delta else 0.0
                         if (quietMillis >= 2000.0) { status = "STOPPED"; break }
                     }
-                    val physicalError = sign * (train.publishedFrameForTest.head.arcLengthInAbMeters - targetArc)
-                    val final = sign * (train.publishedFrameForTest.head.arcLengthInAbMeters - actualStart) - operatingDistance
+                    val physicalError = sign * (train.physicsSnapshotForTest.head.arcLengthInAbMeters - targetArc)
+                    val final = sign * (train.physicsSnapshotForTest.head.arcLengthInAbMeters - actualStart) - operatingDistance
                     val arrival = if (mode == "STATION_RUN") ato.drainStationCallNotifications().any {
                         it.type == StationCallNotificationType.BERTHED
                     } else abs(final) <= safety.stopToleranceMeters
-                    val before = train.publishedFrameForTest.head.arcLengthInAbMeters
+                    val before = train.physicsSnapshotForTest.head.arcLengthInAbMeters
                     repeat(40) {
                         physics.stepSimulation(step).await()
                         assertFalse(coordinator.isStalled, coordinator.lastStall.toString())
                     }
-                    val drift = sign * (train.publishedFrameForTest.head.arcLengthInAbMeters - before)
+                    val drift = sign * (train.physicsSnapshotForTest.head.arcLengthInAbMeters - before)
                     val precision = train.latestAtoOperatingPrecisionStatus()?.name ?: "NONE"
                     row.addAll(listOf(status, ticks, simulatedMillis / 1000.0, (System.nanoTime()-started)/1e9,
                         peak, final, physicalError, farthest - operatingDistance, drift, arrival,

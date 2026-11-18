@@ -31,8 +31,8 @@ class CoreTrainAsymmetricTurnoutTest {
     fun `reversed split publishes original turnout path without consulting unset reverse selection`() =
         withFixture(unsetReverseSelection = true) { fixture ->
             val train = fixture.train
-            val oldTail = train.publishedFrameForTest.tail
-            val originalCars = train.publishedFrameForTest.cars
+            val oldTail = train.physicsSnapshotForTest.tail
+            val originalCars = train.physicsSnapshotForTest.cars
             val originalSuffixHead = requireNotNull(train.cars.last().headBogie.location.forward(
                 train.cars.last().headBogieToEndPointOffset
             ))
@@ -49,13 +49,13 @@ class CoreTrainAsymmetricTurnoutTest {
             val detached = result.get(5, TimeUnit.SECONDS) as CoreTrain
 
             assertTrue(detached.isReversed)
-            assertCarFramesEqual(originalCars, train.publishedFrameForTest.cars + detached.publishedFrameForTest.cars)
-            assertEquals(oldTail.railId, detached.publishedFrameForTest.head.railId)
-            assertEquals(oldTail.arcLengthInAbMeters, detached.publishedFrameForTest.head.arcLengthInAbMeters, 1e-9)
+            assertCarFramesEqual(originalCars, train.physicsSnapshotForTest.cars + detached.physicsSnapshotForTest.cars)
+            assertEquals(oldTail.railId, detached.physicsSnapshotForTest.head.railId)
+            assertEquals(oldTail.arcLengthInAbMeters, detached.physicsSnapshotForTest.head.arcLengthInAbMeters, 1e-9)
             assertEquals(listOf(fixture.junction.id, fixture.previous.id),
-                detached.publishedFrameForTest.bodyTraversal.map { it.railId })
+                detached.physicsSnapshotForTest.bodyTraversal.map { it.railId })
             assertEquals(listOf(ViewDirection.BA, ViewDirection.AB),
-                detached.publishedFrameForTest.bodyTraversal.map { it.facing })
+                detached.physicsSnapshotForTest.bodyTraversal.map { it.facing })
             assertEquals(null, fixture.junction.viewBA.activeRail)
             assertEquals(0.0, detached.tail.location.position.distance(originalSuffixHead.position), 1e-9)
         }
@@ -127,15 +127,15 @@ class CoreTrainAsymmetricTurnoutTest {
     @Test
     fun `moving a long train uses its own tail path when reverse active path is unset`() =
         withFixture(unsetReverseSelection = true) { fixture ->
-            val startHeadX = fixture.train.headLocation.position.x()
-            val startTailX = fixture.train.tailLocation.position.x()
+            val startHeadX = fixture.train.head.location.position.x()
+            val startTailX = fixture.train.tail.location.position.x()
 
             val ticket = moveByPublishedEpoch(fixture, speedMetersPerSecond = 10.0)
 
             assertPublishedPlacement(fixture, ticket.epoch)
-            assertEquals(startHeadX + 0.5, fixture.train.headLocation.position.x(), Curve.TOLERANCE)
-            assertEquals(startTailX + 0.5, fixture.train.tailLocation.position.x(), Curve.TOLERANCE)
-            assertEquals(fixture.previous.id, fixture.train.publishedFrameForTest.bodyTraversal.first().railId)
+            assertEquals(startHeadX + 0.5, fixture.train.head.location.position.x(), Curve.TOLERANCE)
+            assertEquals(startTailX + 0.5, fixture.train.tail.location.position.x(), Curve.TOLERANCE)
+            assertEquals(fixture.previous.id, fixture.train.physicsSnapshotForTest.bodyTraversal.first().railId)
             assertFalse(fixture.train.isDerailed, fixture.train.derailReason)
         }
 
@@ -143,8 +143,8 @@ class CoreTrainAsymmetricTurnoutTest {
     fun `tail endpoint is re-anchored without accumulating head delta on repeated ticks`() =
         withFixture(unsetReverseSelection = true) { fixture ->
             val train = fixture.train
-            val startHeadX = train.headLocation.position.x()
-            val startTailX = train.tailLocation.position.x()
+            val startHeadX = train.head.location.position.x()
+            val startTailX = train.tail.location.position.x()
             train.setControllerForTest(MockTrainController(train, 2.0))
             fixture.world.physicsCoordinator.start()
 
@@ -161,8 +161,8 @@ class CoreTrainAsymmetricTurnoutTest {
                 )
             }
 
-            assertEquals(startHeadX + 8.0, train.headLocation.position.x(), Curve.TOLERANCE)
-            assertEquals(startTailX + 8.0, train.tailLocation.position.x(), Curve.TOLERANCE)
+            assertEquals(startHeadX + 8.0, train.head.location.position.x(), Curve.TOLERANCE)
+            assertEquals(startTailX + 8.0, train.tail.location.position.x(), Curve.TOLERANCE)
             assertFalse(train.isDerailed, train.derailReason)
         }
 
@@ -170,14 +170,14 @@ class CoreTrainAsymmetricTurnoutTest {
     fun `moving the same long train succeeds when reverse active path is selected`() =
         withFixture { fixture ->
             fixture.junction.viewBA.selectNextRail(fixture.previous.viewAB)
-            val startHeadX = fixture.train.headLocation.position.x()
-            val startTailX = fixture.train.tailLocation.position.x()
+            val startHeadX = fixture.train.head.location.position.x()
+            val startTailX = fixture.train.tail.location.position.x()
 
             val ticket = moveByPublishedEpoch(fixture, speedMetersPerSecond = 10.0)
 
             assertPublishedPlacement(fixture, ticket.epoch)
-            assertEquals(startHeadX + 0.5, fixture.train.headLocation.position.x(), Curve.TOLERANCE)
-            assertEquals(startTailX + 0.5, fixture.train.tailLocation.position.x(), Curve.TOLERANCE)
+            assertEquals(startHeadX + 0.5, fixture.train.head.location.position.x(), Curve.TOLERANCE)
+            assertEquals(startTailX + 0.5, fixture.train.tail.location.position.x(), Curve.TOLERANCE)
             assertFalse(fixture.train.isDerailed, fixture.train.derailReason)
         }
 
@@ -266,19 +266,19 @@ class CoreTrainAsymmetricTurnoutTest {
 
     private fun assertPublishedPlacement(fixture: Fixture, physicsEpoch: Long) {
         val train = fixture.train
-        val frame = train.publishedFrameForTest
+        val frame = train.physicsSnapshotForTest
         assertEquals(physicsEpoch, frame.physicsEpoch)
-        assertEquals(train.headLocation.rail.id, frame.head.railId)
+        assertEquals(train.head.location.rail.id, frame.head.railId)
         assertEquals(train.head.location.facing, frame.head.facing)
         assertEquals(
-            train.headLocation.arcLengthIn(ViewDirection.AB),
+            train.head.location.arcLengthIn(ViewDirection.AB),
             frame.head.arcLengthInAbMeters,
             Curve.TOLERANCE
         )
-        assertEquals(train.tailLocation.rail.id, frame.tail.railId)
+        assertEquals(train.tail.location.rail.id, frame.tail.railId)
         assertEquals(train.tail.location.facing, frame.tail.facing)
         assertEquals(
-            train.tailLocation.arcLengthIn(ViewDirection.AB),
+            train.tail.location.arcLengthIn(ViewDirection.AB),
             frame.tail.arcLengthInAbMeters,
             Curve.TOLERANCE
         )

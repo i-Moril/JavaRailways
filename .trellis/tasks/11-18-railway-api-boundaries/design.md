@@ -8,10 +8,11 @@
 
 ## 快照与事件
 
-- 现状见 Core/src/main/java/work/art1st/javarailways/core/physics/tick/PhysicsCoordinator.kt:799 和 Core/src/main/java/work/art1st/javarailways/core/physics/CoreWorld.kt:1498。当前先发布各车，再构建世界候选，最后提交完整世界。
-- 目标数据流为「计算各车结果 → 暂存本轮不可变数据 → 内部处理器消费本轮数据 → 提交完整世界快照 → 公共查询与世界 Post 事件」。World 提供完整快照查询，Train.publishedFrame 按 train ID 从该根查询。新建尚未发布的车和退休车要有明确查找结果，Core 的准备路径使用内部几何及暂存结果。
+- 第三批已将各车候选暂存于 Core。物理 worker 计算结果和内部处理器准备完成后，协调线程提交完整世界快照。公开查询和世界 Post 事件消费已提交值。
+- 多车观察读取 World.latestWorldFrame()，单车观察通过 Train.physicsSnapshot 从同一发布根按列车实例取值。新建尚未发布的车和退休车返回 null。同步速度、位置和占用均从一次捕获的快照查询。Core 的准备路径使用内部几何及暂存结果。
 - 建车、反向、TP、联挂、解编和移除可能在同一物理编号内产生新快照。验收按发布对象及实际成员判断一致性。对外渲染通知随成功发布，现有渲染消费及 Dispatcher 的采样阶段保持。
 - SpeedSafetyMonitor 直接消费本轮单车候选，SignalEpochRuntime 在提交前处理完整世界候选。取消协调器逐控制器同步发布回调。列车 worker 在本轮物理工作完成后准备 ATO 累计里程、控制和运营状态以及停站通知。只有对应世界帧成功发布时，读取方才可消费这些结果。保留编组保持和碰撞冻结分支，以及等待物理步成功后运行调度器的顺序。WebUI 实时地图每次采样一份世界根。
+- ATO 的原生限速刷新沿用原阶段，从控制器读取实际车头的轨道和朝向。路轨位置值继续用于公开同步查询。移除 Train.speed、headLocation、tailLocation 和 occupiedRailIntervals。
 - 世界 Pre/Post 保留现有位置和顺序。在本项目物理语义中，协调器是世界的串行物理线程，逐车 worker 是并行工作线程。新增 TrainPreTickEvent / TrainPostTickEvent 配对包围逐车工作。TrainPostTickEvent 给出本轮车体结果与实际经过区间，发生在世界提交之前。监听器访问的状态、worker 允许的操作和失败语义要写清。冻结和无控制器的列车也应有明确的事件语义。传送门执行及 worker TP 何时更新占用另行设计。
 
 ## 单车 TP 与批量摆位

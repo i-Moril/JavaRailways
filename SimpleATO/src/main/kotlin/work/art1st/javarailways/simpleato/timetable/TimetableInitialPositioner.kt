@@ -127,7 +127,7 @@ class TimetableInitialPositioner(
     }
 
     private fun isAt(train: Train, target: RailPositionSnapshot): Boolean {
-        val head = requireNotNull(train.publishedFrame) {
+        val head = requireNotNull(train.physicsSnapshot) {
             "train ${train.id} has no published physical frame"
         }.head
         return head.railId == target.railId && head.facing == target.facing &&
@@ -148,7 +148,7 @@ class TimetableInitialPositioner(
         val trains = world.allTrains.toList()
         val selectedIds = placements.mapTo(HashSet()) { it.train.id }
         val intervals = trains.associate { train ->
-            train.id to (prepared[train.id]?.occupiedRailIntervals ?: requireNotNull(train.publishedFrame) {
+            train.id to (prepared[train.id]?.occupiedRailIntervals ?: requireNotNull(train.physicsSnapshot) {
                 "train ${train.id} has no published physical frame"
             }.occupiedIntervals)
         }

@@ -108,7 +108,7 @@ abstract class AbstractATO(
 
     /** Physical frame at this controller's creation; released with its owning controller. */
     val initialTrainFrame: TrainFrameSnapshot =
-        requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" }
+        requireNotNull(train.physicsSnapshot) { "ATO requires a published frame for ${train.id}" }
 
     @Volatile
     private var publication = AtoPublication(
@@ -125,7 +125,7 @@ abstract class AbstractATO(
         get() = activeLifetimeTravelDistanceMeters
 
     init {
-        railwayControlRuntime.prepare(train, actuator.controlCapabilities(train.speed))
+        railwayControlRuntime.prepare(train, actuator.controlCapabilities(train.controller?.speed ?: 0.0))
     }
 
     final override fun tick(deltaT: Double) {
@@ -234,7 +234,9 @@ abstract class AbstractATO(
     /** Refresh a routed manual transfer using current geometry, without integrating motion. */
     @JvmSynthetic
     internal fun refreshTransferredProtection(deltaSeconds: Double): TrainControlFrame {
-        speed = train.speed
+        // Use the installed manual controller's speed at this control boundary, including its
+        // initial buffer state before the first manually controlled physics step commits.
+        speed = train.controller?.speed ?: 0.0
         lastTravelDistanceMeters = 0.0
         processPendingCommands()
         val demand = plan(deltaSeconds)
@@ -288,7 +290,7 @@ abstract class AbstractATO(
         message = failure.message,
         stackTrace = failure.stackTraceToString(),
         initialTrain = initialTrainFrame,
-        currentTrain = train.publishedFrame,
+        currentTrain = train.physicsSnapshot,
         route = latestRouteSnapshot,
         perception = latestPerceptionSnapshot,
         constraints = constraintSnapshot()

@@ -615,8 +615,8 @@ class PhysicsCoordinator(
         val pair = CollisionPair.of(train.id, other.id)
         val first = if (train.id == pair.firstTrainId) train else other
         val second = if (first === train) other else train
-        val firstFrame = first.publishedFrame ?: return false
-        val secondFrame = second.publishedFrame ?: return false
+        val firstFrame = first.physicsSnapshot ?: return false
+        val secondFrame = second.physicsSnapshot ?: return false
         trainsPendingCollision.add(pair.firstTrainId)
         trainsPendingCollision.add(pair.secondTrainId)
 
@@ -690,8 +690,8 @@ class PhysicsCoordinator(
     }
 
     private fun relativeSpeed(first: CoreTrain, second: CoreTrain): Double {
-        val firstVelocity = org.joml.Vector3d(first.headLocation.tangent).mul(first.speed)
-        val secondVelocity = org.joml.Vector3d(second.headLocation.tangent).mul(second.speed)
+        val firstVelocity = org.joml.Vector3d(first.head.location.tangent).mul(first.speed)
+        val secondVelocity = org.joml.Vector3d(second.head.location.tangent).mul(second.speed)
         return firstVelocity.sub(secondVelocity).length()
     }
 

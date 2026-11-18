@@ -40,7 +40,6 @@ import work.art1st.javarailways.core.physics.train.createStraightRailFromSegment
 import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
-import work.art1st.javarailways.core.physics.rail.RailLocationWithFacing
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.UUID
@@ -58,7 +57,7 @@ import work.art1st.javarailways.bukkit.util.LatestAffinityTaskDispatcher
 import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.physics.train.setControllerForTest
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import java.util.concurrent.CompletableFuture
 
 class PassengerMovementTest {
@@ -90,7 +89,7 @@ class PassengerMovementTest {
         val before = rider.location.clone()
         val old = h.scene.frame
         h.moveTrain(3.0)
-        val accepted = h.train.publishedFrameForTest
+        val accepted = h.train.physicsSnapshotForTest
         h.moveTrain(4.0)
         h.dispatcher.tick()
         assertEquals(before.x, rider.location.x, 1e-8)
@@ -156,7 +155,7 @@ class PassengerMovementTest {
     fun `boarding uses contacted carriage presentation rather than another car historical pose`() =
         fixture(listOf(2.0, 2.0)) { h ->
             h.moveTrain(3.0)
-            h.manager.present(h.otherRegistration!!, h.train.publishedFrameForTest)
+            h.manager.present(h.otherRegistration!!, h.train.physicsSnapshotForTest)
             val rider = h.rider(0.9, h.second)
             h.manager.watch(rider.player, h.first)
             h.dispatcher.tick()
@@ -229,7 +228,7 @@ class PassengerMovementTest {
     fun `stationary transfer keeps one carrier and view relative speed ignores jump sprint`() = fixture { h ->
         val rider = h.mount(0.9)
         val carrier = rider.vehicle
-        val revision = h.train.publishedFrameForTest.revision
+        val revision = h.train.physicsSnapshotForTest.revision
         val updates = h.modelUpdates
         rider.forward = true
         h.dispatcher.tick()
@@ -241,7 +240,7 @@ class PassengerMovementTest {
         val before = rider.location.clone()
         h.dispatcher.tick()
         assertEquals(before, rider.location)
-        assertEquals(revision, h.train.publishedFrameForTest.revision)
+        assertEquals(revision, h.train.physicsSnapshotForTest.revision)
         rider.location.yaw += 90f
         rider.forward = true
         h.dispatcher.tick()
@@ -405,13 +404,13 @@ class PassengerMovementTest {
     @Test
     fun `bogie platform retains render floor composition and upright collision offset`() = fixture { h ->
         val local = CompactTransform(Vector3d(0.3, -1.0, 0.7), Quaterniond().rotateY(0.2))
-        val root = h.train.publishedFrameForTest.cars.single().bogies[0].modelTransform(1.25)
+        val root = h.train.physicsSnapshotForTest.cars.single().bogies[0].modelTransform(1.25)
         val (_, platform) = renderedPlatform(h, root,
             CompactTransform(Vector3d(0.3, 0.0, 0.7), Quaterniond().rotateY(0.2)))
         val source = platform.passengerSurface
         val registration = PassengerCarPlatforms(h.train.cars.single(), h.train, h.bukkitWorld, 1.25,
             listOf(PassengerPlatformPart(source, 0)))
-        val registry = PassengerPlatformRegistry().also { it.register(registration); it.present(registration, h.train.publishedFrameForTest) }
+        val registry = PassengerPlatformRegistry().also { it.register(registration); it.present(registration, h.train.physicsSnapshotForTest) }
         val scene = registry.capture(registration)!!
         val expected = local.applyTo(scene.frame.cars.single().bogies[0].modelTransform(1.25))
         val forward = expected.rotation.transform(Vector3d(0.0, 0.0, 1.0))
@@ -423,7 +422,7 @@ class PassengerMovementTest {
 
     @Test
     fun `rendered rotated platform does not mount a player standing beside the carriage`() = fixture { h ->
-        val frame = h.train.publishedFrameForTest
+        val frame = h.train.physicsSnapshotForTest
         val root = frame.cars.single().state.modelTransform()
         val (_, platform) = renderedPlatform(h, root)
         h.manager.retire(h.registration).toCompletableFuture().join()
@@ -532,7 +531,7 @@ class PassengerMovementTest {
         val access = TestCarrierAccess()
         val manager = PassengerMovementManager(plugin, dispatcher, access).also {
             it.register(registration); otherRegistration?.let(it::register)
-            it.present(registration, train.publishedFrameForTest); otherRegistration?.let { other -> it.present(other, train.publishedFrameForTest) }
+            it.present(registration, train.physicsSnapshotForTest); otherRegistration?.let { other -> it.present(other, train.physicsSnapshotForTest) }
         }
         val scene get() = manager.platforms.capture(registration)!!
         var deferFrames = false
@@ -541,9 +540,9 @@ class PassengerMovementTest {
         var onSend: (() -> Unit)? = null
         private val packets = ViewerPacketFrame<String> { _, batch -> onSend?.invoke(); sent += batch }
         private val gates = train.cars.associateWith { CarFramePublicationGate().also { gate ->
-            gate.accept(it, train.publicationStreamId, train.publishedFrameForTest.revision)
+            gate.accept(it, train.publicationStreamId, train.physicsSnapshotForTest.revision)
         } }
-        private val accepted = train.cars.associateWith { train.publishedFrameForTest }.toMutableMap()
+        private val accepted = train.cars.associateWith { train.physicsSnapshotForTest }.toMutableMap()
         private val queuedFrames = ArrayDeque<() -> Unit>()
         val renderDispatcher = LatestAffinityTaskDispatcher<UUID, PendingTrainFrame> { candidate, complete ->
             dispatchTrainFrameChunks(candidate.cars,
@@ -575,10 +574,10 @@ class PassengerMovementTest {
         }
         fun mount(z: Double): TestRider = rider(z).also { manager.watch(it.player, first); dispatcher.tick() }
         fun moveTrain(distance: Double) = train.world.onOwnerForTest {
-            train.setLocation((train.headLocation as RailLocationWithFacing).forward(distance)!!)
+            train.setLocation(train.head.location.forward(distance)!!)
             train.commit()
         }
-        fun present(frame: TrainFrameSnapshot = train.publishedFrameForTest) {
+        fun present(frame: TrainFrameSnapshot = train.physicsSnapshotForTest) {
             val riders = manager.capture(bukkitWorld)[train.publicationStreamId].orEmpty()
             val cars = frame.cars.mapIndexed { index, car -> CarRenderFrame(train.cars[index], car, null) }
             renderDispatcher.offer(train.publicationStreamId,

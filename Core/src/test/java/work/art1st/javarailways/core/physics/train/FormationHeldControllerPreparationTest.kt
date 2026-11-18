@@ -36,13 +36,13 @@ class FormationHeldControllerPreparationTest {
                     }
                 }
                 train.setControllerForTest(controller)
-                val before = train.publishedFrameForTest
+                val before = train.physicsSnapshotForTest
                 physics.start()
                 physics.stepSimulation(50.0).await()
                 assertEquals(0, ticks)
                 assertEquals(if (hold == Hold.FORMATION) 1 else 0, preparations)
                 assertEquals(0.0, controller.speed)
-                val after = train.publishedFrameForTest
+                val after = train.physicsSnapshotForTest
                 assertEquals(before.head, after.head)
                 assertEquals(before.tail, after.tail)
                 assertEquals(0.0, after.speedMetersPerSecond)

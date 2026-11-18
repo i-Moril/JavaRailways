@@ -41,8 +41,8 @@ class CoreWorldActiveContinuationsPublicationTest {
         assertEquals(0L, started.physicsEpoch)
         assertEquals(RailEndpointRef(second.id, RailEndpoint.A), started.activeContinuations.selectedContinuation(entry))
         assertSame(started.activeContinuations, started.occupancy.collisionActiveContinuations)
-        assertSame(started.trains.single(), train.publishedFrame)
-        assertSame(before.trains.single(), train.publishedFrame)
+        assertSame(started.trains.single(), train.physicsSnapshot)
+        assertSame(before.trains.single(), train.physicsSnapshot)
     }
 
     @Test

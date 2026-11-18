@@ -46,10 +46,10 @@ class UniqueTrainPlacementTest {
             stem.viewBA.activeRail = short.viewBA
         }
         val train = install(world, RailLocationWithFacing(stem.viewAB, 4.0), listOf(false))
-        assertEquals(4.0, train.publishedFrameForTest.head.arcLengthInAbMeters, 1e-6)
-        assertEquals(long.id, train.publishedFrameForTest.tail.railId)
-        assertEquals(94.0, train.publishedFrameForTest.tail.arcLengthInAbMeters, 1e-6)
-        assertEquals(listOf(long.id, stem.id), train.publishedFrameForTest.bodyTraversal.map { it.railId })
+        assertEquals(4.0, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 1e-6)
+        assertEquals(long.id, train.physicsSnapshotForTest.tail.railId)
+        assertEquals(94.0, train.physicsSnapshotForTest.tail.arcLengthInAbMeters, 1e-6)
+        assertEquals(listOf(long.id, stem.id), train.physicsSnapshotForTest.bodyTraversal.map { it.railId })
         assertSame(long.viewBA, stem.viewBA.activeRail)
         assertEquals(1, world.allTrains.size)
     }
@@ -62,8 +62,8 @@ class UniqueTrainPlacementTest {
         probe(world, RailLocationWithFacing(stem.viewAB, 12.0)) { result -> assertInstanceOf(TrainPlacementResult.Unique::class.java, result) }
         assertNull(stem.viewBA.activeRail)
         val train = install(world, RailLocationWithFacing(stem.viewAB, 12.0), listOf(false))
-        assertEquals(2.0, train.publishedFrameForTest.tail.arcLengthInAbMeters, 1e-6)
-        assertEquals(listOf(stem.id), train.publishedFrameForTest.bodyTraversal.map { it.railId })
+        assertEquals(2.0, train.physicsSnapshotForTest.tail.arcLengthInAbMeters, 1e-6)
+        assertEquals(listOf(stem.id), train.physicsSnapshotForTest.bodyTraversal.map { it.railId })
         assertNull(stem.viewBA.activeRail, "no selected link is needed beyond the body")
     }
 
@@ -78,7 +78,7 @@ class UniqueTrainPlacementTest {
         assertTrue(folded.curve.totalArcLength + 4.0 > 10.0, "arc length alone would wrongly claim fit")
         world.onOwnerForTest { RailView.connect(long.viewAB, stem.viewBA); RailView.connect(folded.viewAB, stem.viewBA) }
         val train = install(world, RailLocationWithFacing(stem.viewAB, 4.0), listOf(false))
-        assertEquals(long.id, train.publishedFrameForTest.tail.railId)
+        assertEquals(long.id, train.physicsSnapshotForTest.tail.railId)
         val car = train.cars.single()
         assertEquals(6.0, car.bogieA.position.distance(car.bogieB.position), 1e-6)
     }
@@ -89,7 +89,7 @@ class UniqueTrainPlacementTest {
         val rail = line(world, Vector3d(-100.0, -10.0, 0.0), Vector3d(100.0, 10.0, 0.0))
         val head = RailLocationWithFacing(if (headFacesBa) rail.viewBA else rail.viewAB, 100.0)
         val train = install(world, head, listOf(false, true), asymmetric = true)
-        val before = train.publishedFrameForTest
+        val before = train.physicsSnapshotForTest
         train.cars.forEach { car ->
             val a = Vector3d(car.bogieA.position).add(Vector3d(car.bogieA.normal).mul(0.5))
             val b = Vector3d(car.bogieB.position).add(Vector3d(car.bogieB.normal).mul(0.5))
@@ -102,7 +102,7 @@ class UniqueTrainPlacementTest {
         val followerHead = Vector3d(second.position).sub(Vector3d(second.direction).mul(5.0))
         assertEquals(1.6, predecessorTail.distance(followerHead), 1e-5)
         world.onOwnerForTest { train.reverse() }
-        val after = train.publishedFrameForTest
+        val after = train.physicsSnapshotForTest
         assertEquals(before.cars.map { it.state }, after.cars.map { it.state }, "in-place reversal keeps physical car pose")
         assertEquals(before.head.railId, after.tail.railId)
         assertEquals(before.head.arcLengthInAbMeters, after.tail.arcLengthInAbMeters, 1e-9)
@@ -115,8 +115,8 @@ class UniqueTrainPlacementTest {
         val reversed = line(world, Vector3d(), Vector3d(-100.0, 0.0, 0.0))
         world.onOwnerForTest { RailView.connect(reversed.viewBA, stem.viewBA) }
         val train = install(world, RailLocationWithFacing(stem.viewAB, 4.0), listOf(false))
-        assertEquals(listOf(ViewDirection.BA, ViewDirection.AB), train.publishedFrameForTest.bodyTraversal.map { it.facing })
-        assertEquals(6.0, train.publishedFrameForTest.tail.arcLengthInAbMeters, 1e-6)
+        assertEquals(listOf(ViewDirection.BA, ViewDirection.AB), train.physicsSnapshotForTest.bodyTraversal.map { it.facing })
+        assertEquals(6.0, train.physicsSnapshotForTest.tail.arcLengthInAbMeters, 1e-6)
     }
 
     @Test fun `bounded incomplete exploration never accepts the first candidate as unique`() = withWorld { world ->
@@ -159,7 +159,7 @@ class UniqueTrainPlacementTest {
             loop.viewAB.activeRail = null; loop.viewBA.activeRail = null
         }
         val train = install(world, RailLocationWithFacing(loop.viewAB, 2.0), listOf(false))
-        val path = train.publishedFrameForTest.bodyTraversal
+        val path = train.physicsSnapshotForTest.bodyTraversal
         assertEquals(2, path.size)
         assertTrue(path.all { it.railId == loop.id && it.facing == ViewDirection.AB })
         assertTrue(path[0].startArcLengthInAbMeters > path[1].endArcLengthInAbMeters)

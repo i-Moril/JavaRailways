@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.basic.api.ato.CarDynamicsProfile
 import work.art1st.javarailways.basic.api.ato.TrainDynamicsProfile
 import org.junit.jupiter.api.Assertions.*
@@ -47,12 +47,12 @@ class RollingStationAdmissionTest {
                 f.status("front").state == TimetableServiceRunState.DWELLING
             }
             assertTrue(f.status("front").berthHeld)
-            assertEquals(610.0, f.front.publishedFrameForTest.head.arcLengthInAbMeters, 0.5)
-            assertEquals(0.0, f.front.publishedFrameForTest.speedMetersPerSecond)
+            assertEquals(610.0, f.front.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.5)
+            assertEquals(0.0, f.front.physicsSnapshotForTest.speedMetersPerSecond)
 
             f.startRear()
             f.until(500, "rear must start while the destination berth is still occupied") {
-                f.rear.publishedFrameForTest.head.arcLengthInAbMeters > 25.0
+                f.rear.physicsSnapshotForTest.head.arcLengthInAbMeters > 25.0
             }
             assertEquals(TimetableServiceRunState.DWELLING, f.status("front").state)
             assertTrue(f.status("front").berthHeld)
@@ -67,27 +67,27 @@ class RollingStationAdmissionTest {
             f.until(3200, "rear must encounter occupancy and stop within its previous grant") {
                 f.requests.any { it.intent.trainId == f.rear.id &&
                     (it.result as? RouteAdmissionResult.Rejected)?.failure?.code == RouteAdmissionFailureCode.PHYSICALLY_OCCUPIED } &&
-                    f.rear.publishedFrameForTest.head.arcLengthInAbMeters > 500.0 &&
-                    f.rear.publishedFrameForTest.speedMetersPerSecond == 0.0
+                    f.rear.physicsSnapshotForTest.head.arcLengthInAbMeters > 500.0 &&
+                    f.rear.physicsSnapshotForTest.speedMetersPerSecond == 0.0
             }
             assertEquals(TimetableServiceRunState.DWELLING, f.status("front").state)
-            val stoppedHead = f.rear.publishedFrameForTest.head.arcLengthInAbMeters
+            val stoppedHead = f.rear.physicsSnapshotForTest.head.arcLengthInAbMeters
             val lastGrant = f.latestRearGrant()
             val routeStart = lastGrant.intent.route.segments.first().startArcLengthMeters
             val boundary = routeStart + (lastGrant.result as RouteAdmissionResult.Granted)
                 .grant.committedAuthority.distanceFromRouteStartMeters
             assertTrue(stoppedHead <= boundary + 1e-6, "ATO must not cross its committed authority")
-            assertTrue(stoppedHead < f.front.publishedFrameForTest.tail.arcLengthInAbMeters,
+            assertTrue(stoppedHead < f.front.physicsSnapshotForTest.tail.arcLengthInAbMeters,
                 "rear must stop before the actual occupied train body")
             repeat(100) { f.tick() }
-            assertEquals(stoppedHead, f.rear.publishedFrameForTest.head.arcLengthInAbMeters, 1e-6)
-            assertEquals(0.0, f.rear.publishedFrameForTest.speedMetersPerSecond)
+            assertEquals(stoppedHead, f.rear.physicsSnapshotForTest.head.arcLengthInAbMeters, 1e-6)
+            assertEquals(0.0, f.rear.physicsSnapshotForTest.speedMetersPerSecond)
 
             val requestCountBeforeClear = f.requests.size
             f.until(6000, "rear must resume after the leader departs and clears the actual resources") {
-                f.rear.publishedFrameForTest.head.arcLengthInAbMeters > stoppedHead + 1.0
+                f.rear.physicsSnapshotForTest.head.arcLengthInAbMeters > stoppedHead + 1.0
             }
-            assertTrue(f.front.publishedFrameForTest.tail.arcLengthInAbMeters > 610.0,
+            assertTrue(f.front.physicsSnapshotForTest.tail.arcLengthInAbMeters > 610.0,
                 "the blocked station approach is released by physical tail clearance")
             assertTrue(f.requests.drop(requestCountBeforeClear).any {
                 it.intent.trainId == f.rear.id && it.result is RouteAdmissionResult.Granted
@@ -97,7 +97,7 @@ class RollingStationAdmissionTest {
             f.until(1800, "rear must complete its station call without a world stall") {
                 f.status("rear").state == TimetableServiceRunState.COMPLETED
             }
-            assertEquals(610.0, f.rear.publishedFrameForTest.head.arcLengthInAbMeters, 0.5)
+            assertEquals(610.0, f.rear.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.5)
         }
     }
 
@@ -133,8 +133,8 @@ class RollingStationAdmissionTest {
         var movingClearanceRequests = 0
         private val service = object : RouteResourceAdmissionService {
             override fun request(intent: RouteResourceIntent): RouteAdmissionResult {
-                if (intent.trainId == rear.id && rear.publishedFrameForTest.speedMetersPerSecond > 0.0 &&
-                    rear.publishedFrameForTest.head.arcLengthInAbMeters < 100.0) {
+                if (intent.trainId == rear.id && rear.physicsSnapshotForTest.speedMetersPerSecond > 0.0 &&
+                    rear.physicsSnapshotForTest.head.arcLengthInAbMeters < 100.0) {
                     movingClearanceRequests++
                     assertTrue(intent.desiredAuthority.distanceFromRouteStartMeters < intent.route.totalLengthMeters,
                         "a moving train with entry clearance must not lose its body and request the whole route")
@@ -229,7 +229,7 @@ class RollingStationAdmissionTest {
             }
             assertTrue(failures.isEmpty(), failures.toString())
             assertFalse(coordinator.isStalled, coordinator.lastStall.toString())
-            assertTrue(rear.publishedFrameForTest.head.arcLengthInAbMeters < front.publishedFrameForTest.tail.arcLengthInAbMeters,
+            assertTrue(rear.physicsSnapshotForTest.head.arcLengthInAbMeters < front.physicsSnapshotForTest.tail.arcLengthInAbMeters,
                 "published physical bodies must never overlap")
         }
 

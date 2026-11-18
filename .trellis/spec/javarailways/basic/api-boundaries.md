@@ -26,8 +26,8 @@
   输入使用Core公开Train/frame/PrimeCurve；查询在调用方的物理worker内同步执行，不注册owner或授予资源。
   整车限速的覆盖与失败规则见[速度与脱轨安全](./speed-and-derail-safety.md)，全曲线坡度下界、缓存和采样规则见
   [列车纵向动力学](./train-longitudinal-dynamics.md)。SimpleATO仍负责控制目标和制动切片策略。
-- 同包`nativeRailSpeedLimit`与`nativeHeadSpeedLimitContext`收口实时单轨限速和当前车头上下文；前者返回nullable m/s，
-  后者只捕获Core API rail/facing且不读metadata。`basic.api.rail.OperationalSpeedLimitTransition`由原运行对象直接实现，
+- 同包 `nativeRailSpeedLimit` 读取实时单轨限速，返回单位为 m/s 的限速值或 null。控制器在原阶段提供实际车头轨道和朝向。
+  `basic.api.rail.OperationalSpeedLimitTransition`由原运行对象直接实现，
   保留其ref/location/lifecycle及live限速、方向能力。采样次序、release与失败归[速度安全](./speed-and-derail-safety.md)。
 - `basic.api.ato`的选定物理前视查询为第一方worker提供live读取边界：`SelectedTrackAhead`保留有序物理片段、
   捕获的topology revision和覆盖距离；`PhysicalTrackSegment`仅公开Core API `RailView`及view-local米制区间，

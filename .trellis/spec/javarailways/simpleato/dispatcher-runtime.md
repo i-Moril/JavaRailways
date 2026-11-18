@@ -23,7 +23,7 @@ fun startService(world: World, timetableId: String, serviceId: String): Timetabl
 [Core 绑定合同](../core/train-controller.md)。候选元数据、目的地位置校验和冻结车体路线的私有方法也只接收
 `Train`，不把具体列车实现类型传播到普通运营状态处理。取车、候选筛选与编组输出入口使用
 公共 `Train`：显式列车查找、Depot/WayPoint 候选、存车点物理占用检查、单元显示和已发布编组输出
-不因实现类型而排除列车。ATO 构造仍要求非空 `publishedFrame`；新控制器构造失败走既有启动失败路径，
+不因实现类型而排除列车。ATO 构造仍要求非空 `physicsSnapshot`；新控制器构造失败走既有启动失败路径，
 已有 SimpleATO 同样在构造时建立该约束。候选速度检查在原读取位置明确要求帧，不以无帧为静止，
 不静默筛掉无帧列车。运行记录继续遵守 ATO 的持续物理发布合同，公共可空签名处不增加缺帧回退。
 
@@ -360,4 +360,4 @@ ATO 不根据目标位置自行换向；未显式 Reverse 的身后目标必须�
 
 程序的显示／扩展动作可携带独立 immutable trainInfo 绑定（TrainInfoField NAME/CAR_COUNT/DIRECTION），绑定与 literal values/call.parameters 互斥；TimetableExtensionCall 和 condition 不承载此字段。持久化 DTO 对应显式 enum/map，保持当前格式版本，capture/restore 不丢失绑定。
 
-Dispatcher 在每条动作开始时共用 resolver 从实际 ActiveRun 绑定列车的一个最新 publishedFrame 读取 trainName、cars.size、reversed；方向输出 FORWARD/REVERSED。信息读取不再查询登记单元数；总车厢数直接来自该帧。解编交接与换向后重新读取，不复用编译时或旧列车缓存。扩展仍静态检查 provider 存在；仅显式动态参数延后到执行时 validate(resolved)，校验通过才 start，错误保留 provider 原因。literal 扩展的既有编译校验不变。程序显示动作作用于当前整列车，仍遵守 display JSON 限制和运营显示上下文；原生时刻表显示动作的显式槽位选择仍用于连续显示方案。
+Dispatcher 在每条动作开始时共用 resolver 从实际 ActiveRun 绑定列车的一个最新 physicsSnapshot 读取 trainName、cars.size、reversed；方向输出 FORWARD/REVERSED。信息读取不再查询登记单元数；总车厢数直接来自该帧。解编交接与换向后重新读取，不复用编译时或旧列车缓存。扩展仍静态检查 provider 存在；仅显式动态参数延后到执行时 validate(resolved)，校验通过才 start，错误保留 provider 原因。literal 扩展的既有编译校验不变。程序显示动作作用于当前整列车，仍遵守 display JSON 限制和运营显示上下文；原生时刻表显示动作的显式槽位选择仍用于连续显示方案。

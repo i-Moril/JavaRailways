@@ -29,7 +29,7 @@ import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
 import work.art1st.javarailways.core.physics.train.setControllerForTest
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.api.physics.train.Car
 import work.art1st.javarailways.core.api.physics.train.Train
@@ -124,10 +124,10 @@ class TrainDynamicsTest {
 
                 val rejected = controller.setDirection(TrainDriveDirection.REVERSE)
                 train.setControllerForTest(null)
-                val beforeRejected = train.publishedFrameForTest
+                val beforeRejected = train.physicsSnapshotForTest
                 world.onOwnerForTest { coordinator.drainBetweenFramesOperations() }
                 assertThrows(ExecutionException::class.java) { rejected.get(5, TimeUnit.SECONDS) }
-                assertSame(beforeRejected, train.publishedFrameForTest)
+                assertSame(beforeRejected, train.physicsSnapshotForTest)
                 assertEquals(TrainDriveDirection.FORWARD, controller.direction)
                 assertEquals(displaySpeed, controller.displaySpeed)
                 coordinator.beginShutdown()
@@ -212,7 +212,7 @@ class TrainDynamicsTest {
         val separatedCar = train.cars.last()
         val actual = requireNotNull(controller.dynamicsDeviceStateFor(separatedCar))
         assertTrue(actual.pressureKpa > 0.0 && actual.pressureKpa < car.equipment.nominalCylinderPressureKpa)
-        assertEquals(0.0, train.speed)
+        assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
         val future = train.splitBefore(separatedCar.id, "controllerless-device-suffix")
         train.world.onOwnerForTest { train.world.physicsCoordinator.drainBetweenFramesOperations() }
         val separated = future.get(5, TimeUnit.SECONDS)
@@ -608,7 +608,7 @@ class TrainDynamicsTest {
             train.setControllerForTest(controller)
             world.onOwnerForTest { controller.applyDirection(TrainDriveDirection.FORWARD) }
             controller.setHandle("P2")
-            val startX = train.headLocation.position.x()
+            val startX = train.physicsSnapshotForTest.head.arcLengthInAbMeters
             coordinator.start()
 
             coordinator.stepSimulation(50.0).await()
@@ -621,14 +621,22 @@ class TrainDynamicsTest {
                 9.80665,
                 0.05
             )
-            assertEquals(startX + expected.distance, train.headLocation.position.x(), 1.0e-9)
-            assertEquals(expected.state.speed, train.publishedFrameForTest.speedMetersPerSecond, 1.0e-12)
-            train.publishedFrameForTest.cars.single().let { car ->
+            assertEquals(startX + expected.distance, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 1.0e-9)
+            assertEquals(expected.state.speed, train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-12)
+            train.physicsSnapshotForTest.cars.single().let { car ->
                 assertEquals(expected.state.speed, car.state.velocityX, 1.0e-12)
                 car.bogies.forEach { bogie ->
                     assertEquals(expected.state.speed, bogie.velocityX, 1.0e-12)
                 }
             }
+
+            val movingFrame = world.latestWorldFrame()
+            assertTrue(train.physicsSnapshotForTest.speedMetersPerSecond > 0.0)
+            train.setControllerForTest(null)
+            assertSame(movingFrame, world.latestWorldFrame())
+            assertEquals(0.0, RealisticManualController(train, trainProfile, listOf(carProfile), 9.80665).displaySpeed)
+            assertEquals(0.0, HandleTrainActuator(train, trainProfile, listOf(carProfile), 9.80665).lastDynamicsResult.state.speed)
+            assertEquals(0.0, TrainDynamicsExecutor(train, trainProfile, listOf(carProfile), 9.80665).state.speed)
         } finally {
             coordinator.close()
             (world.tickManager as? AutoCloseable)?.close()
@@ -874,18 +882,18 @@ class TrainDynamicsTest {
             train.setControllerForTest(controller)
             physics.start()
             physics.stepSimulation(50.0).await()
-            assertTrue(train.publishedFrameForTest.speedMetersPerSecond > 0.0)
+            assertTrue(train.physicsSnapshotForTest.speedMetersPerSecond > 0.0)
             val history = data.trainDynamicsHistory.latest(train)!!
             assertTrue(history.state.brakeScale > 0.0 && history.state.brakeScale < 1.0)
             world.onOwnerForTest { controller.publishExternalStop = true }
             physics.stepSimulation(50.0).await()
-            assertEquals(0.0, train.publishedFrameForTest.speedMetersPerSecond)
+            assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
             val hold = world.onOwnerForTest {
                 assertInstanceOf(work.art1st.javarailways.core.api.physics.train.FormationMovementHoldRestoration.Accepted::class.java,
                     world.restoreFormationMovementHold(train.id, train.cars.map { it.id })).hold
             }
             physics.stepSimulation(50.0).await()
-            assertEquals(0.0, train.publishedFrameForTest.speedMetersPerSecond)
+            assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
             val stopped = retained.controlState(0.0)
             assertEquals(0.0, stopped.accelerationMetersPerSecondSquared)
             assertEquals(history.state.brakeScale, stopped.actualBrakeRatio)
@@ -1038,12 +1046,12 @@ class TrainDynamicsTest {
                     val controller = RealisticManualController(train, trainProfile, listOf(carProfile),
                         9.80665, initialSpeedMetersPerSecond = 10.0)
                     train.setControllerForTest(controller)
-                    val before = train.publishedFrameForTest
+                    val before = train.physicsSnapshotForTest
                     controller.tick(0.0)
                     assertTrue(calls.isEmpty())
                     coordinator.start()
                     coordinator.stepSimulation(50.0).await()
-                    val after = train.publishedFrameForTest
+                    val after = train.physicsSnapshotForTest
                     assertEquals(listOf("supervise", "clamp"), calls)
                     assertTrue(requested > 0.02)
                     assertEquals(before.head.arcLengthInAbMeters + 0.02, after.head.arcLengthInAbMeters, 1e-8)

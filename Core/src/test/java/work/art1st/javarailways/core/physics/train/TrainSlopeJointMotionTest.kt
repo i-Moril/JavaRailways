@@ -31,7 +31,7 @@ class TrainSlopeJointMotionTest {
         repeat(60) { index ->
             val ticket = coordinator.stepSimulation(50.0)
             ticket.completion.get(5, TimeUnit.SECONDS)
-            val frame = train.publishedFrameForTest
+            val frame = train.physicsSnapshotForTest
             // Two 10m cars start with their head at 30m; each real step advances 0.5m.
             val distance = 30.0 + 0.5 * (index + 1)
             val onSlope = distance > 50.0
@@ -42,8 +42,8 @@ class TrainSlopeJointMotionTest {
             assertFalse(frame.derailed, "derailed at tick $index")
             assertEquals(if (onSlope) slope.id else level.id, frame.head.railId, "tick $index rail")
             assertEquals(arc, frame.head.arcLengthInAbMeters, Curve.TOLERANCE, "tick $index arc")
-            assertEquals(x, train.headLocation.position.x(), Curve.TOLERANCE, "tick $index x")
-            assertEquals(y, train.headLocation.position.y(), Curve.TOLERANCE, "tick $index height")
+            assertEquals(x, train.head.location.position.x(), Curve.TOLERANCE, "tick $index x")
+            assertEquals(y, train.head.location.position.y(), Curve.TOLERANCE, "tick $index height")
         }
 
         assertTrue(train.head.location.rail == slope, "head should enter slope rail")
@@ -64,7 +64,7 @@ class TrainSlopeJointMotionTest {
         repeat(90) { index ->
             val ticket = coordinator.stepSimulation(50.0)
             ticket.completion.get(5, TimeUnit.SECONDS)
-            val frame = train.publishedFrameForTest
+            val frame = train.physicsSnapshotForTest
             // Four 17.8m cars start with their head at 81.2m; the slope has a 1:10 grade.
             val distance = 81.2 + 0.5 * (index + 1)
             val onSlope = distance > 120.0
@@ -75,8 +75,8 @@ class TrainSlopeJointMotionTest {
             assertFalse(frame.derailed, "derailed at tick $index")
             assertEquals(if (onSlope) slope.id else level.id, frame.head.railId, "tick $index rail")
             assertEquals(arc, frame.head.arcLengthInAbMeters, Curve.TOLERANCE, "tick $index arc")
-            assertEquals(x, train.headLocation.position.x(), Curve.TOLERANCE, "tick $index x")
-            assertEquals(y, train.headLocation.position.y(), Curve.TOLERANCE, "tick $index height")
+            assertEquals(x, train.head.location.position.x(), Curve.TOLERANCE, "tick $index x")
+            assertEquals(y, train.head.location.position.y(), Curve.TOLERANCE, "tick $index height")
         }
 
         assertTrue(train.head.location.rail == slope, "head should enter slope rail")

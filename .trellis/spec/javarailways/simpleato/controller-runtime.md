@@ -57,8 +57,8 @@ SimpleATO继续拥有previous/current observation身份比较、ENTER/UPDATE/PAS
 `current.railView.nextActiveRail === next.railView`，选择变化按原消息失败，不能用扫描时捕获的布尔值代替。
 
 线路速度通过Basic公开`nativeRailSpeedLimit`和`OperationalSpeedLimitTransition`消费，不直接识别具体signal或metadata存储。
-当前限速仍在scan及restriction更新后调用`nativeHeadSpeedLimitContext`读取一次live车头rail/facing，
-只在首次或rail/facing变化时同步metadata；不改成先前的perception frame。PASS按既有稳定距离顺序读取原对象的
+当前限速仍在感知及限制更新后读取一次控制器的 `headRailView`，只在首次或轨道、朝向变化时读取限速。
+PASS按既有稳定距离顺序读取原对象的
 方向与nullable转换值，null解除当前转换上限；可见前方限制也按该观察位置的facing执行同一纯方向判断，
 以覆盖generic RailObjectStore中的转换能力对象，之后才读取限速值并使用同一ref及既有约束key。不影响其感知事件。
 人工保护每段继续先取metadata、再处理方向适用的ACTIVE静态转换、最后处理动态车端；第一段当前转换的

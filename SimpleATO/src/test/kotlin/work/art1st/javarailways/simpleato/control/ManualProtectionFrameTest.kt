@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.control
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import org.joml.Vector3d
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -59,7 +59,7 @@ class ManualProtectionFrameTest {
 
                 assertTrue(approach.viewAB.nextRails.isEmpty())
                 val stop = frame.protectionTargets.single { it.id == "manual/observed-boundary" }
-                assertEquals(150.0 - train.publishedFrameForTest.head.arcLengthInAbMeters, stop.distanceMeters, 1e-9)
+                assertEquals(150.0 - train.physicsSnapshotForTest.head.arcLengthInAbMeters, stop.distanceMeters, 1e-9)
                 assertEquals(0.0, stop.targetSpeedMetersPerSecond)
                 assertTrue(frame.referenceTargets.any { it.id == stop.id && it.targetSpeedMetersPerSecond == 0.0 })
                 assertFalse(train.isDerailed)
@@ -88,10 +88,10 @@ class ManualProtectionFrameTest {
                 // while this one-metre rail lies strictly inside the leading car body.
                 val train = createTrainWithConfig("manual-body-speed", before, world, listOf(10.0, 10.0))
                 assertFalse(train.isDerailed)
-                val published = train.publishedFrameForTest
+                val published = train.physicsSnapshotForTest
                 assertTrue(published.bodyTraversal.any { it.railId == short.id })
                 assertTrue(train.cars.flatMap { it.bogies }.none { it.location.rail === short })
-                assertSame(after, train.headLocation.rail, "the short rail is behind the forward scan")
+                assertEquals(after.id, published.head.railId, "the short rail is behind the forward scan")
                 val equipment = ReferenceEquipmentFixture()
                 val capabilities = VehicleControlCapabilityModel(equipment.profile, equipment.cars, 9.80665)
                     .snapshot(0.0, equipment.carInputs)
@@ -120,7 +120,7 @@ class ManualProtectionFrameTest {
                 val rail = world.createRailForTest(straight(0.0, 150.0))
                 val train = createTrainWithConfig("manual-missing-body", rail, world, listOf(10.0, 10.0))
                 val missing = object : Train by train {
-                    override val publishedFrame: TrainFrameSnapshot? get() = null
+                    override val physicsSnapshot: TrainFrameSnapshot? get() = null
                 }
                 val equipment = ReferenceEquipmentFixture()
                 val capabilities = VehicleControlCapabilityModel(equipment.profile, equipment.cars, 9.80665)
@@ -152,7 +152,7 @@ class ManualProtectionFrameTest {
 
                 val stop = frame.protectionTargets.single { it.id == "manual/observed-boundary" }
                 val expected = 128.0 * (first.curve.totalArcLength + second.curve.totalArcLength) -
-                    train.publishedFrameForTest.head.arcLengthInAbMeters
+                    train.physicsSnapshotForTest.head.arcLengthInAbMeters
                 assertEquals(expected, stop.distanceMeters, 1e-7)
                 assertTrue(stop.distanceMeters < caps.maximumSpeedMetersPerSecond * 30.0)
                 assertEquals(0.0, stop.targetSpeedMetersPerSecond)

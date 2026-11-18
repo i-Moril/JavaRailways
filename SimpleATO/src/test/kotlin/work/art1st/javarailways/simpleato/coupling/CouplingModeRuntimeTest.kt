@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.coupling
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -38,18 +38,18 @@ class CouplingModeRuntimeTest {
     @CsvSource("false,0.0", "true,0.0", "false,0.9", "true,0.9")
     fun `ordinary manual or ATO mode links actual unassigned trains then permits fresh manual takeover`(automatic: Boolean, gap: Double) {
         Fixture(automatic, gap).use { f ->
-            val before = f.moving.publishedFrameForTest.head
+            val before = f.moving.physicsSnapshotForTest.head
             val entered = f.owner { f.mode.enter(f.moving.id, f.target.id) }
             assertInstanceOf(CouplingModeEntryResult.Accepted::class.java, entered, entered.toString())
             f.physics.start()
             var peak = 0.0
             var steps = 0
             while (f.mode.status(f.moving.id)?.phase != CouplingModePhase.COMPLETED && steps++ < 1000) {
-                f.manual?.setHandle(if (f.moving.speed < 0.1) "P" else "N")
+                f.manual?.setHandle(if (f.moving.physicsSnapshotForTest.speedMetersPerSecond < 0.1) "P" else "N")
                 f.targetManual.setHandle("P") // The operation's target hold must retain stationarity.
                 f.tick()
-                peak = maxOf(peak, f.moving.speed)
-                assertTrue(f.moving.speed <= CAP + 0.02, "peak=${f.moving.speed}")
+                peak = maxOf(peak, f.moving.physicsSnapshotForTest.speedMetersPerSecond)
+                assertTrue(f.moving.physicsSnapshotForTest.speedMetersPerSecond <= CAP + 0.02, "peak=${f.moving.physicsSnapshotForTest.speedMetersPerSecond}")
             }
             assertEquals(CouplingModePhase.COMPLETED, f.mode.status(f.moving.id)?.phase,
                 "${f.mode.status(f.moving.id)}; stalls=${f.stalls}; ato=${f.ato?.runtimeDiagnostics}")
@@ -57,9 +57,9 @@ class CouplingModeRuntimeTest {
             assertEquals(2, f.moving.cars.size)
             if (gap > 0.0) {
                 assertTrue(peak > 0.0, "real physical actuation must approach the target")
-                assertNotEquals(before, f.moving.publishedFrameForTest.head)
+                assertNotEquals(before, f.moving.physicsSnapshotForTest.head)
             }
-            assertEquals(0.0, f.moving.speed)
+            assertEquals(0.0, f.moving.physicsSnapshotForTest.speedMetersPerSecond)
             assertNull(f.moving.controller)
             assertFalse(f.moving.movementHeld)
             assertEquals(listOf(f.moving, f.target), f.releasedControls)
@@ -72,10 +72,10 @@ class CouplingModeRuntimeTest {
             // RealisticManualController must drive the actual new body after normal re-acquisition.
             val driver = f.owner { f.newManual(f.moving).also { f.moving.setController(it) } }
             driver.setHandle("P")
-            val stoppedHead = f.moving.publishedFrameForTest.head
+            val stoppedHead = f.moving.physicsSnapshotForTest.head
             repeat(20) { f.tick() }
-            assertNotEquals(stoppedHead, f.moving.publishedFrameForTest.head)
-            assertTrue(f.moving.speed > 0.0)
+            assertNotEquals(stoppedHead, f.moving.physicsSnapshotForTest.head)
+            assertTrue(f.moving.physicsSnapshotForTest.speedMetersPerSecond > 0.0)
             assertFalse(driver.isAtpAcknowledgementRequired)
         }
     }
@@ -144,11 +144,11 @@ class CouplingModeRuntimeTest {
         Fixture(true).use { f ->
             f.owner { assertInstanceOf(CouplingModeEntryResult.Accepted::class.java, f.mode.enter(f.moving.id, f.target.id)) }
             f.red(true)
-            val before = f.moving.publishedFrameForTest.head
+            val before = f.moving.physicsSnapshotForTest.head
             f.physics.start()
             repeat(20) { f.tick() }
-            assertEquals(before, f.moving.publishedFrameForTest.head)
-            assertEquals(0.0, f.moving.speed)
+            assertEquals(before, f.moving.physicsSnapshotForTest.head)
+            assertEquals(0.0, f.moving.physicsSnapshotForTest.speedMetersPerSecond)
             assertEquals(2, f.world.allTrains.size)
             f.red(false)
             var steps = 0
@@ -162,10 +162,10 @@ class CouplingModeRuntimeTest {
     @Test
     fun `entry distance and existing assignment rejection do not change controllers or resources`() {
         Fixture(false, 6.0).use { f ->
-            val frame = f.moving.publishedFrameForTest
+            val frame = f.moving.physicsSnapshotForTest
             val controller = f.moving.controller
             assertInstanceOf(CouplingModeEntryResult.Rejected::class.java, f.owner { f.mode.enter(f.moving.id, f.target.id) })
-            assertSame(frame, f.moving.publishedFrame)
+            assertSame(frame, f.moving.physicsSnapshot)
             assertSame(controller, f.moving.controller)
             assertTrue(f.world.infrastructureCoordination.claimSnapshots().isEmpty())
             assertFalse(f.data.controlRuntime.isMovementHeld(f.moving))

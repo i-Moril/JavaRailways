@@ -59,7 +59,7 @@ class OperationalWorldRuntime private constructor(
         world.publishPendingDerailEvents()
         speedMonitor?.drainRequests(physicsEpoch).orEmpty().forEach { request ->
             val train = world.getTrain(request.trainId) ?: return@forEach
-            if (train.publishedFrame?.physicsEpoch == request.observedPhysicsEpoch) train.derail(request.reason)
+            if (train.physicsSnapshot?.physicsEpoch == request.observedPhysicsEpoch) train.derail(request.reason)
         }
         beforeDispatcher()
         couplingRuntime?.tick()

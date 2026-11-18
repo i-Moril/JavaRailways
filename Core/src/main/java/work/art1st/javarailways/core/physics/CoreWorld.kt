@@ -1691,7 +1691,7 @@ class CoreWorld(
 
     override fun latestWorldFrame(): RailwayWorldFrameSnapshot = publishedWorld.frame
 
-    internal fun publishedFrameOf(train: CoreTrain): TrainFrameSnapshot? =
+    internal fun physicsSnapshotOf(train: CoreTrain): TrainFrameSnapshot? =
         publishedWorld.framesByStream[train.publicationStreamId]
 
     internal fun sweptOccupancyStats(): Pair<Int, Int> =
@@ -1777,7 +1777,7 @@ class CoreWorld(
     ): work.art1st.javarailways.core.api.physics.train.FormationMovementHoldRestoration {
         physicsCoordinator.ensureBetweenFrames("CoreWorld.restoreFormationMovementHold")
         val train = getTrain(trainId)
-        val frame = train?.publishedFrame
+        val frame = train?.physicsSnapshot
         return if (expectedCarIds.isEmpty() || expectedCarIds.any(String::isBlank) ||
             expectedCarIds.distinct().size != expectedCarIds.size || train == null ||
             train.cars.map { it.id } != expectedCarIds ||
@@ -1803,7 +1803,7 @@ class CoreWorld(
     /** Enqueues the current immutable frame after an explicit command-side train commit. */
     fun publishCurrentTrainFrame(trainId: String): Boolean {
         val train = getTrain(trainId) ?: return false
-        val frame = train.publishedFrame ?: return false
+        val frame = train.physicsSnapshot ?: return false
         publishTrainFrame(frame)
         return true
     }

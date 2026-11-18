@@ -588,16 +588,14 @@ public final class SignalApiConsumerPlugin extends JavaPlugin {
         RailPositionSnapshot head,
         work.art1st.javarailways.basic.api.rail.RailObjectStore objects
     ) {
-        var limitContext = work.art1st.javarailways.basic.api.ato.NativeRailSpeedLimitsKt
-            .nativeHeadSpeedLimitContext(train);
-        Double nativeLimit = work.art1st.javarailways.basic.api.ato.NativeRailSpeedLimitsKt
-            .nativeRailSpeedLimit(limitContext.getRail());
         var path = work.art1st.javarailways.basic.api.ato.SelectedTrackAheadKt
             .traceSelectedTrackAhead(train.getWorld(), head, 100.0);
         long topologyRevision = path.getTopologyRevision();
         double coveredLength = path.getCoveredLengthMeters();
         var segment = path.getSegments().getFirst();
         work.art1st.javarailways.core.api.physics.rail.RailView liveView = segment.getRailView();
+        Double nativeLimit = work.art1st.javarailways.basic.api.ato.NativeRailSpeedLimitsKt
+            .nativeRailSpeedLimit(liveView.getRail());
         double intervalLength = segment.getEndArcLength() - segment.getStartArcLength();
         var bounded = work.art1st.javarailways.basic.api.ato.SelectedTrackAheadKt
             .traceBoundedSelectedTrackAhead(train.getWorld(), head, 100.0, 256);
@@ -697,7 +695,7 @@ public final class SignalApiConsumerPlugin extends JavaPlugin {
     private static InspectionClearanceSnapshot compileClearanceValues(
         work.art1st.javarailways.core.api.physics.train.Train train, RailwayStateStamp stamp, RouteSnapshot route
     ) {
-        var frame = train.getPublishedFrame(); // Null explicitly means no physical clearance proof.
+        var frame = train.getPhysicsSnapshot(); // Null explicitly means no physical clearance proof.
         if (frame != null) Objects.requireNonNull(frame.getBodyTraversal());
         return new InspectionClearanceSnapshot("example.signaladdon:main", train.getId(), stamp,
             FrozenRouteBinding.from(route), List.of(new InspectionEntryClearanceState(

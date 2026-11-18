@@ -43,10 +43,10 @@ class CoreTrainConstructionTest {
         })
         val train = world.onOwnerForTest { CoreTrain("bootstrap-unit", listOf(car), world, emptyMap(), extensionDataContainer = extensions) }
         assertEquals(observed, train.composition)
-        assertNull(train.publishedFrame)
+        assertNull(train.physicsSnapshot)
         world.onOwnerForTest { train.commit() }
-        assertEquals(observed, train.publishedFrameForTest.composition)
-        assertSame(world.latestWorldFrame().trains.single(), train.publishedFrame)
+        assertEquals(observed, train.physicsSnapshotForTest.composition)
+        assertSame(world.latestWorldFrame().trains.single(), train.physicsSnapshot)
     }
 
     @Test
@@ -56,7 +56,7 @@ class CoreTrainConstructionTest {
         assertEquals(1, original.units.size)
         assertEquals(train.id, original.units.single().unitId)
         assertEquals(train.cars.map { it.id }, original.units.single().carIds)
-        val frame = train.publishedFrameForTest
+        val frame = train.physicsSnapshotForTest
         world.onOwnerForTest { train.commit() }
         assertSame(original, train.composition, "unchanged composition is reused by each published frame")
         world.onOwnerForTest { train.reverse() }
@@ -98,7 +98,7 @@ class CoreTrainConstructionTest {
         ), memberIds)
         val existing = createTrainWithConfig("Joined", rail, world, listOf(10.0, 10.0),
             composition = composition, carIdPrefix = "joined-car-")
-        val before = existing.publishedFrameForTest
+        val before = existing.physicsSnapshotForTest
         assertNull(world.getTrain("S100-02"))
         assertThrows(IllegalStateException::class.java) { world.validateDefaultTrainCreationIdentity("New") }
         world.onOwnerForTest {
@@ -118,7 +118,7 @@ class CoreTrainConstructionTest {
         }
         assertNull(world.getTrain("S100-02"))
         assertEquals(listOf(existing), world.allTrains.toList())
-        assertSame(before, existing.publishedFrameForTest)
+        assertSame(before, existing.physicsSnapshotForTest)
         assertSame(composition.units[1], existing.composition.units[1])
         existing.cars.forEach { assertSame(existing, it.train) }
     }
@@ -362,7 +362,7 @@ class CoreTrainConstructionTest {
         original.setControllerForTest(controller)
         val destroys = AtomicInteger()
         observeDestruction(original.cars.single(), destroys)
-        val originalFrame = original.publishedFrameForTest
+        val originalFrame = original.physicsSnapshotForTest
         val originalCar = original.cars.single()
         val originalBogieLocations = originalCar.bogies.map { it.location }
         world.drainPublishedTrainFrames()
@@ -383,7 +383,7 @@ class CoreTrainConstructionTest {
             .forEach { assertNull(world.getTrain(it)) }
         assertEquals(listOf(original), world.allTrains.toList())
         assertRailEnds(rail, original.head, original.tail)
-        assertSame(originalFrame, original.publishedFrameForTest)
+        assertSame(originalFrame, original.physicsSnapshotForTest)
         assertSame(originalFrame, world.drainPublishedTrainFrames().single())
         assertSame(controller, original.controller)
         assertSame(originalCar, original.cars.single())
@@ -434,7 +434,7 @@ class CoreTrainConstructionTest {
             val original = createTrainWithConfig("original-id", rail, world, listOf(10.0))
             val originalController = CountingController(original)
             original.setControllerForTest(originalController)
-            val originalFrame = original.publishedFrameForTest
+            val originalFrame = original.physicsSnapshotForTest
             val car = createCar(world, rail, headBogieArc = 72.5, tailBogieArc = 67.5)
             val destroys = AtomicInteger()
             observeDestruction(car, destroys)
@@ -476,7 +476,7 @@ class CoreTrainConstructionTest {
             assertEquals(RailObjectLifecycleState.REMOVED, failedTrain.tail.lifecycleState)
             assertNull(failedTrain.controller)
             assertSame(originalController, original.controller)
-            assertSame(originalFrame, original.publishedFrameForTest)
+            assertSame(originalFrame, original.physicsSnapshotForTest)
             assertSame(originalFrame, world.drainPublishedTrainFrames().single())
             assertEquals(bogieLocations, car.bogies.map { it.location })
             assertEquals(0, destroys.get(), "a failed constructor must leave caller-owned cars intact")
@@ -489,10 +489,10 @@ class CoreTrainConstructionTest {
             assertSame(retry, world.getTrain("Failed"))
             assertSame(car, retry.cars.single())
             assertSame(retry, car.train)
-            assertNull(retry.publishedFrame)
+            assertNull(retry.physicsSnapshot)
             assertRailEnds(rail, original.head, original.tail, retry.head, retry.tail)
             step(world)
-            assertEquals("failed-id", retry.publishedFrameForTest.trainId)
+            assertEquals("failed-id", retry.physicsSnapshotForTest.trainId)
             assertEquals(0, failedController.ticks.get())
             assertEquals(1, originalController.ticks.get())
             assertEquals(1, retryController.ticks.get())

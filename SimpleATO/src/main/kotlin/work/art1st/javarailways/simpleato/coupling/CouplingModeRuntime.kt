@@ -94,7 +94,7 @@ internal class CouplingModeRuntime(private val world: World, private val setting
         if (session.handle == null) {
             for (source in session.sources) {
                 check(world.getTrain(source.train.id) === source.train && source.train.controller === source.controller &&
-                    checkNotNull(source.train.publishedFrame).speedMetersPerSecond == 0.0) { "coupling source or driver changed during preparation" }
+                    checkNotNull(source.train.physicsSnapshot).speedMetersPerSecond == 0.0) { "coupling source or driver changed during preparation" }
                 if (source.grant != null) continue
                 val result = source.pending?.let(session.admission::progress) ?: session.admission.request(
                     RouteResourceIntent("${source.owner.ownerId}/request", source.owner, source.train.id,
@@ -233,7 +233,7 @@ internal class CouplingModeRuntime(private val world: World, private val setting
 
     /** Only unchanged, safely aborted sources return to their original controls automatically. */
     private fun cleanRejected(session: Session) {
-        if (session.sources.any { world.getTrain(it.train.id) !== it.train || checkNotNull(it.train.publishedFrame).speedMetersPerSecond != 0.0 }) return
+        if (session.sources.any { world.getTrain(it.train.id) !== it.train || checkNotNull(it.train.physicsSnapshot).speedMetersPerSecond != 0.0 }) return
         session.handle?.let { handle ->
             val result = session.admission.abortFormationChange(handle)
             if (result !is FormationChangeResult.Accepted || result.snapshot.phase != FormationChangePhase.ABORTED) return
@@ -254,7 +254,7 @@ internal class CouplingModeRuntime(private val world: World, private val setting
 
     private fun active(session: Session) = session.phase != CouplingModePhase.COMPLETED && session.phase != CouplingModePhase.REJECTED
     private fun bodyRoute(train: Train, id: String) = RouteSnapshot(id, 0, world.topologyState.revision,
-        segments(checkNotNull(train.publishedFrame).bodyTraversal))
+        segments(checkNotNull(train.physicsSnapshot).bodyTraversal))
     private fun segments(spans: List<RailTraversalSegmentSnapshot>) = spans.map { span ->
         val rail = world.topologyState.railProjection.getValue(span.railId).single()
         val length = abs(rail.railEndAbMeters - rail.railStartAbMeters)

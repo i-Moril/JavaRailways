@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.station
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.core.physics.train.commitControllerForTest
 import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.Assertions.assertAll
@@ -127,14 +127,14 @@ class StationCallRuntimeTest {
             val ticket = physics.stepSimulation(50.0)
             try {
                 assertTrue(readyToPublish.await(5, TimeUnit.SECONDS))
-                assertSame(before.trainFrame, fixture.train.publishedFrame)
+                assertSame(before.trainFrame, fixture.train.physicsSnapshot)
                 assertEquals(before, ato.publishedState)
                 assertTrue(ato.drainStationCallNotifications().isEmpty())
 
                 if (commitStep) {
                     continuePublication.countDown()
                     ticket.await()
-                    assertSame(fixture.train.publishedFrame, ato.currentTrainFrame)
+                    assertSame(fixture.train.physicsSnapshot, ato.currentTrainFrame)
                     assertEquals(1L, ato.currentMission?.revision)
 
                     physics.stepSimulation(50.0).await()
@@ -149,7 +149,7 @@ class StationCallRuntimeTest {
                 } else {
                     physics.close()
                     assertThrows(ExecutionException::class.java) { ticket.await() }
-                    assertSame(before.trainFrame, fixture.train.publishedFrame)
+                    assertSame(before.trainFrame, fixture.train.physicsSnapshot)
                     assertEquals(before, ato.publishedState)
                 }
                 assertTrue(ato.drainStationCallNotifications().isEmpty())
@@ -286,12 +286,12 @@ class StationCallRuntimeTest {
         assertEquals(
             listOf(StationCallNotificationType.APPROACHING, StationCallNotificationType.BERTHED),
             notifications.map(StationCallNotification::type),
-            "speed=${fixture.train.speed} head=${fixture.train.head.location.arcLengthIn(ViewDirection.AB)} " +
+            "speed=${fixture.train.physicsSnapshotForTest.speedMetersPerSecond} head=${fixture.train.head.location.arcLengthIn(ViewDirection.AB)} " +
                 "berth=${fixture.berth.location.arcLengthIn(ViewDirection.AB)} " +
                 "stall=${fixture.world.simpleAtoWorldData.atoCoordinator.lastStall?.message}"
         )
-        assertEquals(0.0, fixture.train.speed)
-        val held = fixture.actuator.controlState(fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
+        val held = fixture.actuator.controlState(fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(held.lastCommand.brakeRatio > 0.0)
         assertTrue(held.actualBrakeRatio > 0.999999)
         assertTrue(held.devices.all { it.pressureKpa > 0.0 })
@@ -301,7 +301,7 @@ class StationCallRuntimeTest {
             fixture.berth.positionToleranceMeters
         )
         repeat(20) { fixture.tick() }
-        assertEquals(0.0, fixture.train.speed, 1.0e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
         assertTrue(fixture.ato.drainStationCallNotifications().isEmpty())
 
         fixture.ato.grantStationDeparture("call-1", 1L)
@@ -339,7 +339,7 @@ class StationCallRuntimeTest {
         assertTrue(fixture.ato.submitStationCall(resolved) is StationCallSubmissionResult.Accepted)
         fixture.ato.setMovementAuthority(1L, resolved.stoppingDistanceMeters)
 
-        val frame = fixture.train.publishedFrameForTest
+        val frame = fixture.train.physicsSnapshotForTest
         val rail = fixture.train.head.location.rail
         val initialHeadArc = frame.head.arcLengthInAbMeters
         val stamp = RailwayStateStamp(

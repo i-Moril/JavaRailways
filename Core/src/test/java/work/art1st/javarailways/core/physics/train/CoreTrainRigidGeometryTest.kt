@@ -68,7 +68,7 @@ class CoreTrainRigidGeometryTest {
             val expected = requireNotNull(head.forward(0.5))
             val ticket = world.physicsCoordinator.stepSimulation(50.0)
             ticket.completion.get(5, TimeUnit.SECONDS)
-            assertEquals(ticket.epoch, train.publishedFrameForTest.physicsEpoch)
+            assertEquals(ticket.epoch, train.physicsSnapshotForTest.physicsEpoch)
             assertFalse(train.isDerailed, "$shape tick $tick")
             assertEquals(expected.railView, train.headCar.headBogie.location.railView)
             assertEquals(expected.arcLength, train.headCar.headBogie.location.arcLength, 1e-9, "fixed leading target")

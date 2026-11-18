@@ -25,7 +25,7 @@ class TrainNameTest {
 
         world.rebuildSweptOccupancyIndex(0L)
         val previousWorldFrame = world.publishWorldFrame(0L)
-        val previousFrame = first.publishedFrameForTest
+        val previousFrame = first.physicsSnapshotForTest
         assertThrows(IllegalStateException::class.java) {
             world.renameTrain(first, "Outside boundary")
         }
@@ -40,7 +40,7 @@ class TrainNameTest {
         renamed.get(5, TimeUnit.SECONDS)
         assertEquals(first, world.getTrain("Local 1"))
         assertEquals(first, world.getTrain("id-1"))
-        assertSame(previousFrame, first.publishedFrameForTest)
+        assertSame(previousFrame, first.physicsSnapshotForTest)
         assertSame(previousWorldFrame, world.latestWorldFrame())
         assertEquals(emptyList<Any>(), world.drainPublishedTrainFrames())
 
@@ -59,10 +59,10 @@ class TrainNameTest {
 
         world.physicsCoordinator.start()
         world.physicsCoordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
-        assertEquals("Local 1", first.publishedFrameForTest.trainName)
-        assertEquals(previousFrame.revision + 1, first.publishedFrameForTest.revision)
-        assertEquals(1L, first.publishedFrameForTest.physicsEpoch)
-        assertSame(first.publishedFrameForTest, world.latestWorldFrame().trains.single { it.trainId == first.id })
+        assertEquals("Local 1", first.physicsSnapshotForTest.trainName)
+        assertEquals(previousFrame.revision + 1, first.physicsSnapshotForTest.revision)
+        assertEquals(1L, first.physicsSnapshotForTest.physicsEpoch)
+        assertSame(first.physicsSnapshotForTest, world.latestWorldFrame().trains.single { it.trainId == first.id })
         assertEquals("Local 1", world.drainPublishedTrainFrames().single().trainName)
         assertEquals("id-1", previousFrame.trainName)
     }

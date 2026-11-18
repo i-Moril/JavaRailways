@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -50,12 +50,12 @@ class TimetablePublicTrainAccessTest {
                 val origin = if (acquisition == "depot") "depot@one" else "origin"
                 if (acquisition == "depot") {
                     OperationalDestinationService(physicalWorld).register(OperationalDestination(origin,
-                        rail.id, physicalTrain.publishedFrameForTest.head.arcLengthInAbMeters, ViewDirection.AB,
+                        rail.id, physicalTrain.physicsSnapshotForTest.head.arcLengthInAbMeters, ViewDirection.AB,
                         DestinationRole.DepotStablingPointRole("depot", "one")))
                 } else {
-                    data.wayPoints.add(WayPoint(origin, rail.id, physicalTrain.publishedFrameForTest.head.arcLengthInAbMeters))
+                    data.wayPoints.add(WayPoint(origin, rail.id, physicalTrain.physicsSnapshotForTest.head.arcLengthInAbMeters))
                 }
-                data.wayPoints.add(WayPoint("target", rail.id, physicalTrain.publishedFrameForTest.head.arcLengthInAbMeters + 30.0))
+                data.wayPoints.add(WayPoint("target", rail.id, physicalTrain.physicsSnapshotForTest.head.arcLengthInAbMeters + 30.0))
                 val first = when (acquisition) {
                     "id" -> TimetableStep.Check(origin)
                     "waypoint" -> TimetableStep.At(0L, TimetableAction.TakeFromWaypoint(listOf(origin)))
@@ -102,7 +102,7 @@ class TimetablePublicTrainAccessTest {
     }
 
     @Test
-    fun `admission explicitly rejects a train without the frame required by ATO construction`() {
+    fun `admission explicitly rejects a train without a physics snapshot`() {
         TestWorldFixture.create().use { fixture ->
             val physicalWorld = fixture.world
             val data = BasicWorldData()
@@ -112,11 +112,11 @@ class TimetablePublicTrainAccessTest {
                     PrimeCurveGenerator.buildStraight(100.0, segmentCount = 1, step = 1.0))
                 val physicalTrain = createTrainWithConfig("T", rail, physicalWorld, listOf(10.0), carIdPrefix = "T/car-")
                 val publicTrain = object : Train by physicalTrain {
-                    override val publishedFrame get() = null
+                    override val physicsSnapshot get() = null
                 }
                 val world = PublicTrainWorld(physicalWorld, physicalTrain, publicTrain)
-                data.wayPoints.add(WayPoint("origin", rail.id, physicalTrain.publishedFrameForTest.head.arcLengthInAbMeters))
-                data.wayPoints.add(WayPoint("target", rail.id, physicalTrain.publishedFrameForTest.head.arcLengthInAbMeters + 30.0))
+                data.wayPoints.add(WayPoint("origin", rail.id, physicalTrain.physicsSnapshotForTest.head.arcLengthInAbMeters))
+                data.wayPoints.add(WayPoint("target", rail.id, physicalTrain.physicsSnapshotForTest.head.arcLengthInAbMeters + 30.0))
                 world.simpleAtoWorldData.timetables.add(Timetable("no-frame", services = listOf(
                     TimetableService("service", TrainSelector.TrainId(publicTrain.id), listOf(
                         TimetableStep.Check("origin"), TimetableStep.At(0L, TimetableAction.GoTo("target")))))))
@@ -135,7 +135,7 @@ class TimetablePublicTrainAccessTest {
                 )
                 val result = physicalWorld.onOwnerForTest { dispatcher.startService(world, "no-frame", "service") }
                 val failure = assertInstanceOf(TimetableServiceStartResult.Failure::class.java, result)
-                assertTrue(failure.reason.contains("ATO requires a published frame"), failure.toString())
+                assertEquals("train T has no physics snapshot", failure.reason)
                 assertEquals(null, physicalTrain.controller)
                 assertTrue(dispatcher.statuses().isEmpty())
             } finally {

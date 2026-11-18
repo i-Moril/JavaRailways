@@ -29,8 +29,10 @@ import work.art1st.javarailways.bukkit.extension.train.renderer
 import work.art1st.javarailways.bukkit.extension.train.rendererOrNull
 import work.art1st.javarailways.bukkit.render.model.SeatModel
 import work.art1st.javarailways.bukkit.util.BukkitAsyncTasks
+import work.art1st.javarailways.bukkit.util.BukkitThreadGuardBridge
 import work.art1st.javarailways.bukkit.util.HeavyRailQueries
 import work.art1st.javarailways.bukkit.util.PlayerOperationGate
+import work.art1st.javarailways.bukkit.util.locationIn
 import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.api.physics.World
 import work.art1st.javarailways.core.api.physics.train.Train
@@ -390,17 +392,20 @@ object TrainCommand {
 
                 onFailure { coreWorld.basicWorldDataOrNull?.trainSpeedProfiles?.remove(train.id) }
                 publish()
+                val frame = checkNotNull(train.physicsSnapshot)
+                val head = checkNotNull(frame.head.locationIn(coreWorld))
+                val tail = checkNotNull(frame.tail.locationIn(coreWorld))
                 val messages = buildList {
                     add("创建列车成功: ${trainIdentityLabel(train)} (类型: $trainTypeName)")
                     add("手持通用列车钥匙坐在驾驶座上驾驶，可用 /jr train key 获取。")
-                    add("车厢数量: ${cars.size}")
-                    add("列车头部位置: ${formatVector(train.head.location.position)}")
-                    add("列车尾部位置: ${formatVector(train.tail.location.position)}")
-                    cars.forEachIndexed { index, car ->
+                    add("车厢数量: ${frame.cars.size}")
+                    add("列车头部位置: ${formatVector(head.position)}")
+                    add("列车尾部位置: ${formatVector(tail.position)}")
+                    frame.cars.forEachIndexed { index, car ->
                         add(
                             "车厢 ${index + 1}: model=${resourceVersion.composition[index]}, " +
-                                "center=${formatVector(car.position)}, " +
-                                "bogieA=${formatVector(car.bogieA.position)}, bogieB=${formatVector(car.bogieB.position)}"
+                                "center=${formatVector(car.state.positionVector())}, " +
+                                "bogieA=${formatVector(car.bogies[0].positionVector())}, bogieB=${formatVector(car.bogies[1].positionVector())}"
                         )
                     }
                 }
@@ -474,9 +479,11 @@ object TrainCommand {
             check(coreWorld.getTrain(train.id) === train && train.controller === expectedController &&
                 playerControllers[playerId] == null) { "列车或驾驶员控制状态已变化，请重试" }
             val (controlConfig, carControls) = resolveControlProfile(train)
+            val initialSpeedMetersPerSecond = if (train.movementHeld) 0.0 else expectedController?.speed ?: 0.0
             val controller = RealisticManualController(
                 train, controlConfig, carControls,
                 BukkitPlugin.INSTANCE.physicsConfig.track.gravityMetersPerSecondSquared,
+                initialSpeedMetersPerSecond = initialSpeedMetersPerSecond,
                 profileResolver = { car -> car.carRendererOrNull?.resolveCarControl() },
                 initialDeviceSource = train.controller as? work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
             )
@@ -546,7 +553,9 @@ object TrainCommand {
         if (handle == null) {
             sender.sendMessage("用法: /jr train handle <P1..P5|N|B1..B7|EB>")
             sender.sendMessage("当前手柄: ${controller.handle}")
-            sender.sendMessage("当前速度: ${"%.2f".format(controller.speed)} m/s")
+            val speed = controller.controlledTrain.physicsSnapshot?.speedMetersPerSecond
+            val speedLabel = speed?.let { "%.2f m/s".format(it) } ?: "暂无数据"
+            sender.sendMessage("当前速度: $speedLabel")
             sender.sendMessage("当前加速度: ${"%.3f".format(controller.acceleration)} m/s²")
             return true
         }
@@ -828,10 +837,23 @@ object TrainCommand {
         val controller = playerControllers[sender.uniqueId]
         val train = controller?.controlledTrain ?: nearestTrain
         if (train != null) {
+            val (frame, headMessages) = BukkitThreadGuardBridge.runInSimulationContext(train.world) {
+                val frame = train.physicsSnapshot
+                val headMessages = frame?.head?.let { position ->
+                    val head = position.locationIn(train.world) ?: return@let null
+                    val arc = head.arcLengthIn(position.facing)
+                    listOf(
+                        "车头: rail=${position.railId} s=${"%.2f".format(arc)} pos=${formatVector(head.position)}",
+                        "当前 rail 前向连接数: ${head.rail.getView(position.facing).nextRails.size}"
+                    )
+                }
+                frame to headMessages
+            }
             sender.sendMessage("=== 列车状态 ===")
             sender.sendMessage("列车: ${trainIdentityLabel(train)}")
             if (controller != null) {
-                sender.sendMessage("速度: ${"%.2f".format(controller.speed)} m/s")
+                val speedLabel = frame?.speedMetersPerSecond?.let { "%.2f m/s".format(it) } ?: "暂无数据"
+                sender.sendMessage("速度: $speedLabel")
                 sender.sendMessage("加速度: ${"%.3f".format(controller.acceleration)} m/s²")
                 sender.sendMessage("手柄: ${controller.handle}")
                 sender.sendMessage("制动建立: ${"%.2f".format(controller.brakeScale)}")
@@ -844,11 +866,9 @@ object TrainCommand {
             } else {
                 sender.sendMessage("控制器: 未连接")
             }
-            sender.sendMessage("脱轨: ${if (train.isDerailed) "是" else "否"}")
-            (train as? CoreTrain)?.let { coreTrain ->
-                sender.sendMessage("车头: rail=${coreTrain.head.location.rail.id} s=${"%.2f".format(coreTrain.head.location.arcLength)} pos=${formatVector(coreTrain.head.location.position)}")
-                sender.sendMessage("当前 rail 前向连接数: ${coreTrain.head.location.railView.nextRails.size}")
-            }
+            val derailedLabel = frame?.let { if (it.derailed) "是" else "否" } ?: "暂无数据"
+            sender.sendMessage("脱轨: $derailedLabel")
+            headMessages?.forEach(sender::sendMessage)
         }
     }
 

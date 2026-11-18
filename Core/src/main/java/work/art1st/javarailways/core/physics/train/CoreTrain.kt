@@ -20,7 +20,6 @@ import work.art1st.javarailways.core.api.physics.curve.Curve
 import work.art1st.javarailways.core.api.physics.exception.CannotCreateTrainException
 import work.art1st.javarailways.core.api.physics.exception.CannotMoveForwardException
 import work.art1st.javarailways.core.api.physics.exception.PhysicsException
-import work.art1st.javarailways.core.api.physics.rail.RailLocation
 import work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot
 import work.art1st.javarailways.core.api.physics.train.CarFrameSnapshot
 import work.art1st.javarailways.core.api.physics.train.RailTraversalSegmentSnapshot
@@ -76,7 +75,7 @@ open class CoreTrain @MainThread internal constructor(
         TrainComposition.create(it.units, cars.map { car -> car.id })
     } ?: TrainComposition.single(cars.map { it.id }, id)
 
-    override val composition: TrainComposition get() = publishedFrame?.composition ?: structuralComposition
+    override val composition: TrainComposition get() = physicsSnapshot?.composition ?: structuralComposition
 
     /** A split suffix reserves its train identity before extension initialization, but is not committed yet. */
     @Volatile
@@ -176,8 +175,8 @@ open class CoreTrain @MainThread internal constructor(
     private val stagedFrameRef = AtomicReference<TrainFrameSnapshot?>()
     private var stagedPlacementDirection: Boolean? = null
 
-    override val publishedFrame: TrainFrameSnapshot?
-        get() = world.publishedFrameOf(this)
+    override val physicsSnapshot: TrainFrameSnapshot?
+        get() = world.physicsSnapshotOf(this)
 
     /** Latest prepared physical value, used while constructing the next world publication. */
     internal val stagedFrame: TrainFrameSnapshot
@@ -214,12 +213,6 @@ open class CoreTrain @MainThread internal constructor(
     var head: TrainEnd
         protected set
     val tail: TrainEnd
-    override val headLocation: RailLocation
-        get() = head.location
-    override val tailLocation: RailLocation
-        get() = tail.location
-    override val occupiedRailIntervals: List<RailInterval>
-        get() = publishedPlacementIntervals
 
     init {
         world.physicsCoordinator.ensureBetweenFrames("CoreTrain construction")
@@ -291,8 +284,8 @@ open class CoreTrain @MainThread internal constructor(
         get() = activeHeadCar.activeHeadBogie
     private val activeTailBogie: CoreBogie
         get() = activeTailCar.activeTailBogie
-    /* >=0 */
-    override val speed: Double
+    /** Internal scalar speed, in metres per second, sampled during snapshot assembly. */
+    internal val speed: Double
         get() = if (movementHeld) 0.0 else controller?.speed ?: 0.0
 
     /**
@@ -1218,7 +1211,7 @@ open class CoreTrain @MainThread internal constructor(
         frameCars: List<CoreCar> = cars,
         frameHead: RailLocationWithFacing = head.location,
         frameTail: RailLocationWithFacing = tail.location,
-        framePlacementIntervals: List<RailInterval> = occupiedRailIntervals,
+        framePlacementIntervals: List<RailInterval> = publishedPlacementIntervals,
         frameBodyTraversal: List<RailTraversalSegmentSnapshot> = publishedBodyTraversal,
         frameSweptSpans: List<SweptRailSpan> = publishedSweptSpans,
         frameHeadTraversal: List<RailTraversalSegmentSnapshot> = publishedHeadTraversal,

@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.Assertions.assertAll
 import work.art1st.javarailways.core.physics.train.setControllerForTest
@@ -85,7 +85,7 @@ class TimetableInitialPositionerTest {
         }
 
         assertEquals(TimetableInitialPositionResult.Applied(1), result)
-        assertEquals(70.0, train.headLocation.arcLengthIn(ViewDirection.AB), 0.01)
+        assertEquals(70.0, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.01)
         assertEquals(ViewDirection.AB, train.head.location.facing)
         assertFalse(coordinator.isStalled)
     }
@@ -140,15 +140,15 @@ class TimetableInitialPositionerTest {
 
         assertEquals(TimetableInitialPositionResult.Applied(2), result)
         assertEquals(setOf(80.0, 180.0), setOf(
-            first.headLocation.arcLengthIn(ViewDirection.AB),
-            second.headLocation.arcLengthIn(ViewDirection.AB)
+            first.physicsSnapshotForTest.head.arcLengthInAbMeters,
+            second.physicsSnapshotForTest.head.arcLengthInAbMeters
         ))
         assertFalse(coordinator.isStalled)
         val frame = world.latestWorldFrame()
-        assertEquals(listOf(first.publishedFrame, second.publishedFrame), frame.trains)
-        assertEquals(frame.physicsEpoch, first.publishedFrameForTest.physicsEpoch)
-        assertEquals(frame.physicsEpoch, second.publishedFrameForTest.physicsEpoch)
-        assertEquals(setOf(first.publishedFrame, second.publishedFrame), world.drainPublishedTrainFrames().toSet())
+        assertEquals(listOf(first.physicsSnapshot, second.physicsSnapshot), frame.trains)
+        assertEquals(frame.physicsEpoch, first.physicsSnapshotForTest.physicsEpoch)
+        assertEquals(frame.physicsEpoch, second.physicsSnapshotForTest.physicsEpoch)
+        assertEquals(setOf(first.physicsSnapshot, second.physicsSnapshot), world.drainPublishedTrainFrames().toSet())
     }
 
     @Test
@@ -227,7 +227,7 @@ class TimetableInitialPositionerTest {
         }
 
         assertEquals(TimetableInitialPositionResult.Applied(1), result)
-        assertEquals(70.0, train.headLocation.arcLengthIn(ViewDirection.AB), 0.01)
+        assertEquals(70.0, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.01)
         assertFalse(coordinator.isStalled)
     }
 
@@ -255,8 +255,8 @@ class TimetableInitialPositionerTest {
                 TimetableInitialPosition(TimetableObjectSelector.Regex("second"), TimetableObjectSelector.Regex("two"))
             )
         )
-        val beforeFirst = first.publishedFrameForTest
-        val beforeSecond = second.publishedFrameForTest
+        val beforeFirst = first.physicsSnapshotForTest
+        val beforeSecond = second.physicsSnapshotForTest
         val beforeWorld = world.latestWorldFrame()
         world.drainPublishedTrainFrames()
 
@@ -267,8 +267,8 @@ class TimetableInitialPositionerTest {
         }
 
         assertTrue(result is TimetableInitialPositionResult.Failure)
-        assertSame(beforeFirst, first.publishedFrame)
-        assertSame(beforeSecond, second.publishedFrame)
+        assertSame(beforeFirst, first.physicsSnapshot)
+        assertSame(beforeSecond, second.physicsSnapshot)
         assertSame(beforeWorld, world.latestWorldFrame())
         assertTrue(world.drainPublishedTrainFrames().isEmpty())
         assertTrue(coordinator.isStalled)
@@ -287,7 +287,7 @@ class TimetableInitialPositionerTest {
         val train = createTrainWithConfig("train", rail, world, listOf(8.0), isLoop = false)
         world.basicWorldData.wayPoints.add(WayPoint("one", rail.id, 60.0))
         world.basicWorldData.wayPoints.add(WayPoint("two", rail.id, 120.0))
-        val before = train.headLocation.arcLengthIn(ViewDirection.AB)
+        val before = train.physicsSnapshotForTest.head.arcLengthInAbMeters
         val selector = TimetableObjectSelector.Regex("train")
 
         val result = world.onOwnerForTest {
@@ -304,7 +304,7 @@ class TimetableInitialPositionerTest {
         }
 
         assertTrue(result is TimetableInitialPositionResult.Failure)
-        assertEquals(before, train.headLocation.arcLengthIn(ViewDirection.AB), 0.01)
+        assertEquals(before, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.01)
         assertTrue(coordinator.isStalled)
     }
 
@@ -330,10 +330,10 @@ class TimetableInitialPositionerTest {
         }
 
         assertEquals(TimetableInitialPositionResult.Applied(2), result)
-        assertEquals(160.0, first.publishedFrameForTest.head.arcLengthInAbMeters, 0.01)
-        assertEquals(60.0, second.publishedFrameForTest.head.arcLengthInAbMeters, 0.01)
-        assertEquals(listOf(first.publishedFrame, second.publishedFrame), world.latestWorldFrame().trains)
-        assertEquals(setOf(first.publishedFrame, second.publishedFrame), world.drainPublishedTrainFrames().toSet())
+        assertEquals(160.0, first.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.01)
+        assertEquals(60.0, second.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.01)
+        assertEquals(listOf(first.physicsSnapshot, second.physicsSnapshot), world.latestWorldFrame().trains)
+        assertEquals(setOf(first.physicsSnapshot, second.physicsSnapshot), world.drainPublishedTrainFrames().toSet())
         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
 
@@ -351,8 +351,8 @@ class TimetableInitialPositionerTest {
         val timetable = Timetable("occupied", initialPositions = listOf(TimetableInitialPosition(
             TimetableObjectSelector.Regex("first"), TimetableObjectSelector.Regex("occupied")
         )))
-        val beforeFirst = first.publishedFrameForTest
-        val beforeSecond = second.publishedFrameForTest
+        val beforeFirst = first.physicsSnapshotForTest
+        val beforeSecond = second.physicsSnapshotForTest
         val beforeWorld = world.latestWorldFrame()
         world.drainPublishedTrainFrames()
 
@@ -364,8 +364,8 @@ class TimetableInitialPositionerTest {
 
         assertTrue(result is TimetableInitialPositionResult.Failure)
         assertTrue((result as TimetableInitialPositionResult.Failure).reason.contains("overlaps trains"))
-        assertSame(beforeFirst, first.publishedFrame)
-        assertSame(beforeSecond, second.publishedFrame)
+        assertSame(beforeFirst, first.physicsSnapshot)
+        assertSame(beforeSecond, second.physicsSnapshot)
         assertSame(beforeWorld, world.latestWorldFrame())
         assertTrue(world.drainPublishedTrainFrames().isEmpty())
     }
@@ -382,8 +382,8 @@ class TimetableInitialPositionerTest {
         }
         world.basicWorldData.wayPoints.add(WayPoint("one", rail.id, 100.0))
         world.basicWorldData.wayPoints.add(WayPoint("two", rail.id, 2.0))
-        val beforeFirst = first.publishedFrameForTest
-        val beforeSecond = second.publishedFrameForTest
+        val beforeFirst = first.physicsSnapshotForTest
+        val beforeSecond = second.physicsSnapshotForTest
         val beforeWorld = world.latestWorldFrame()
         val beforeFirstBogie = first.cars.single().headBogie.location
         world.drainPublishedTrainFrames()
@@ -396,8 +396,8 @@ class TimetableInitialPositionerTest {
 
         assertTrue(result is TimetableInitialPositionResult.Failure)
         assertTrue((result as TimetableInitialPositionResult.Failure).reason.contains("cannot place train second"), result.reason)
-        assertSame(beforeFirst, first.publishedFrame)
-        assertSame(beforeSecond, second.publishedFrame)
+        assertSame(beforeFirst, first.physicsSnapshot)
+        assertSame(beforeSecond, second.physicsSnapshot)
         assertSame(beforeWorld, world.latestWorldFrame())
         assertSame(beforeFirstBogie, first.cars.single().headBogie.location)
         assertTrue(world.drainPublishedTrainFrames().isEmpty())

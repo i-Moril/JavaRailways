@@ -27,15 +27,15 @@ fun <T> CoreWorld.onOwnerForTest(action: () -> T): T =
 fun CoreTrain.setControllerForTest(controller: TrainController?) =
     world.onOwnerForTest { setController(controller) }
 
-val Train.publishedFrameForTest: TrainFrameSnapshot
-    get() = requireNotNull(publishedFrame) { "Expected committed frame for train $id" }
+val Train.physicsSnapshotForTest: TrainFrameSnapshot
+    get() = requireNotNull(physicsSnapshot) { "Expected committed frame for train $id" }
 
 /** Reuses worker-side value preparation in tests which drive one controller directly. */
 fun TrainController.commitControllerForTest() {
     val world = (train as CoreTrain).world
     world.onOwnerForTest {
         commit()
-        AsyncTickTestSupport.run { preparePhysicsStepResult(train.publishedFrameForTest) }
+        AsyncTickTestSupport.run { preparePhysicsStepResult(train.physicsSnapshotForTest) }
     }
 }
 

@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.core.physics.train.commitControllerForTest
 import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.Assertions.assertAll
@@ -184,11 +184,11 @@ class TimetableDispatcherTest {
             assertTrue(result is TimetableServiceStartResult.Started, result.toString())
             val id = TimetableServiceRunId("extension-first", "s")
             val ato = train.controller as SimpleATO
-            val initialPosition = train.publishedFrameForTest.head
+            val initialPosition = train.physicsSnapshotForTest.head
             repeat(3) {
                 tickAndPublish(ato); world.onOwnerForTest { dispatcher.tick(world) }
                 assertEquals(TimetableServiceRunState.WAITING_EXTENSION_ACTION, dispatcher.status(id)?.state)
-                assertEquals(initialPosition, train.publishedFrameForTest.head)
+                assertEquals(initialPosition, train.physicsSnapshotForTest.head)
                 assertEquals(0L, dispatcher.status(id)?.missionRevision)
             }
             assertEquals(1, starts)
@@ -197,7 +197,7 @@ class TimetableDispatcherTest {
             assertEquals(3, dispatcher.status(id)?.nextStepIndex)
             repeat(10) { tickAndPublish(ato); world.onOwnerForTest { dispatcher.tick(world) } }
             assertEquals(1, starts)
-            assertTrue(train.speed > 0.0, dispatcher.status(id).toString())
+            assertTrue(train.physicsSnapshotForTest.speedMetersPerSecond > 0.0, dispatcher.status(id).toString())
         }
     }
 
@@ -208,7 +208,7 @@ class TimetableDispatcherTest {
         TestSimpleATOWorldDataRegistry.register(world, data)
         val (rail, returnRail) = depotLoop(world)
         val train = createTrainWithConfig("T", rail, world, listOf(10.0), carIdPrefix = "T" + "/car-")
-        val actualHead = train.publishedFrameForTest.head
+        val actualHead = train.physicsSnapshotForTest.head
         val actualArc = actualHead.arcLengthInAbMeters
         // The authored route must go around the loop, without overlapping its own intervals.
         // The accepted 0.1m undershoot also belongs to the LAST occurrence of this rail.
@@ -227,7 +227,7 @@ class TimetableDispatcherTest {
         assertEquals(listOf(rail.id, returnRail.id, rail.id), segments.map { it.railViewRef.railId })
         assertEquals(actualArc, segments.first().startArcLength)
         assertEquals(actualArc + 0.05, segments.last().endArcLength)
-        assertEquals(actualHead, train.publishedFrameForTest.head)
+        assertEquals(actualHead, train.physicsSnapshotForTest.head)
     }
 
     @Test
@@ -286,7 +286,7 @@ class TimetableDispatcherTest {
                 // The mission itself was installed above without re-entering its selector.
                 world.simpleAtoWorldData.routePlanningRestrictions.replaceSources(emptyList())
                 repeat(10) { tickAndPublish(ato); world.onOwnerForTest { dispatcher.tick(world) } }
-                assertTrue(train.speed > 0.0, dispatcher.status(TimetableServiceRunId("retained", "s")).toString())
+                assertTrue(train.physicsSnapshotForTest.speedMetersPerSecond > 0.0, dispatcher.status(TimetableServiceRunId("retained", "s")).toString())
             }
         }
     }
@@ -334,7 +334,7 @@ class TimetableDispatcherTest {
                 world.onOwnerForTest { dispatcher.tick(world) }
                 assertEquals(waitingState, dispatcher.status(id)?.state)
                 assertEquals(startArc, train.head.location.arcLength, 1e-9)
-                assertEquals(0.0, train.speed, 1e-9)
+                assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond, 1e-9)
             }
             tickAndPublish(ato)
             world.onOwnerForTest { dispatcher.tick(world) }
@@ -342,7 +342,7 @@ class TimetableDispatcherTest {
             assertEquals(3, dispatcher.status(id)?.nextStepIndex)
             assertTrue(dispatcher.status(id)?.state != TimetableServiceRunState.DWELLING)
             repeat(10) { tickAndPublish(ato); world.onOwnerForTest { dispatcher.tick(world) } }
-            assertTrue(train.speed > 0.0, dispatcher.status(id).toString())
+            assertTrue(train.physicsSnapshotForTest.speedMetersPerSecond > 0.0, dispatcher.status(id).toString())
         }
     }
 
@@ -400,7 +400,7 @@ class TimetableDispatcherTest {
             tickAndPublish(ato)
             world.onOwnerForTest { dispatcher.tick(world) }
             assertEquals(TimetableServiceRunState.WAITING_TIMETABLE_TIME, dispatcher.status(id)?.state)
-            assertEquals(0.0, train.speed, 1e-9)
+            assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond, 1e-9)
             val hold = ato.runtimeDiagnostics.constraints.single { it.contains("dispatcher:stop/") }
             assertTrue(hold.contains("StopConstraint") && hold.contains("operatingTarget=true"), hold)
         }
@@ -413,7 +413,7 @@ class TimetableDispatcherTest {
             tickAndPublish(ato)
             world.onOwnerForTest { dispatcher.tick(world) }
         }
-        assertTrue(train.speed > 0.0, dispatcher.status(id).toString())
+        assertTrue(train.physicsSnapshotForTest.speedMetersPerSecond > 0.0, dispatcher.status(id).toString())
         assertFalse(ato.runtimeDiagnostics.constraints.any { it.contains("dispatcher:stop/") },
             "the next movement mission must clear the timetable hold")
         assertTrue(world.simpleAtoWorldData.controlRuntime.incidents.isEmpty())
@@ -845,7 +845,7 @@ class TimetableDispatcherTest {
         assertEquals("origin@one", status.currentWayPointId, status.toString())
         val mission = checkNotNull(ato.currentMission)
         val observedOrigin = assertInstanceOf(ObservedAtoMissionOrigin::class.java, mission.origin)
-        assertEquals(train.publishedFrameForTest.head, observedOrigin.position)
+        assertEquals(train.physicsSnapshotForTest.head, observedOrigin.position)
         val firstRoute = mission.legs.first().plannedRoute.expandedRoute
         assertEquals(observedOrigin.id, firstRoute.fromWayPointId)
         assertEquals(70.0, firstRoute.segments.first().startArcLength, 1.0e-7)
@@ -872,7 +872,7 @@ class TimetableDispatcherTest {
         assertTrue(started is TimetableServiceStartResult.Started)
         val ato = train.controller as SimpleATO
         tickAndPublish(ato)
-        assertEquals(0.0, train.speed)
+        assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
 
         world.onOwnerForTest { dispatcher.tick(world) }
         assertEquals(
@@ -881,16 +881,16 @@ class TimetableDispatcherTest {
         )
         assertTrue(dispatcher.status(TimetableServiceRunId("tt", "s1"))?.routeGrantActive == true)
         tickAndPublish(ato)
-        assertTrue(train.speed > 0.0)
+        assertTrue(train.physicsSnapshotForTest.speedMetersPerSecond > 0.0)
         tickAndPublish(ato, 1_000.0)
 
-        assertEquals(1.05, train.speed, 1.0e-9)
+        assertEquals(1.05, train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
 
         repeat(600) {
             tickAndPublish(ato)
             world.onOwnerForTest { dispatcher.tick(world) }
         }
-        assertEquals(0.0, train.speed)
+        assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
         assertEquals(originArc + 30.0, train.head.location.arcLength, 0.4)
         world.onOwnerForTest { dispatcher.tick(world) }
         assertEquals(
@@ -1328,7 +1328,7 @@ class TimetableDispatcherTest {
             world.onOwnerForTest { recovered.restoreCheckpoint(world, checkpoint) })
         assertEquals(1, world.onOwnerForTest { recovered.forceDiscardTimetable(world, "physical-depot") })
         assertTrue(world.simpleAtoWorldData.depots.allFixedUnitAssignments().isEmpty())
-        assertEquals(originArc, train.publishedFrameForTest.head.arcLengthInAbMeters, 0.01)
+        assertEquals(originArc, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.01)
     }
 
     @Test
@@ -1388,7 +1388,7 @@ class TimetableDispatcherTest {
             tickRegistration.close()
         }
         assertTrue(train.isReversed)
-        assertEquals(0.0, train.speed, 1.0e-9)
+        assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
         assertEquals(0.0, stagedAto.lifetimeTravelDistanceMeters, 1.0e-9)
         assertTrue(!world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
@@ -1403,7 +1403,7 @@ class TimetableDispatcherTest {
                 TestSimpleATOWorldDataRegistry.register(world, data)
                 val rail = rail(world, Vector3d(0.0, 0.0, 0.0), Vector3d(140.0, 0.0, 0.0))
                 val train = createTrainWithConfig("reference", rail, world, listOf(10.0), carIdPrefix = "reference" + "/car-")
-                val initial = train.publishedFrameForTest
+                val initial = train.physicsSnapshotForTest
                 OperationalDestinationService(world).register(OperationalDestination("origin", rail.id,
                     initial.head.arcLengthInAbMeters, ViewDirection.AB, DestinationRole.Regular))
                 OperationalDestinationService(world).register(OperationalDestination("behind", rail.id,
@@ -1421,7 +1421,7 @@ class TimetableDispatcherTest {
                     if (!reverse) {
                         assertTrue(result is TimetableServiceStartResult.Failure) { "$mode: $result" }
                         assertFalse(train.isReversed)
-                        assertSame(initial, train.publishedFrame)
+                        assertSame(initial, train.physicsSnapshot)
                         assertNull(train.controller)
                     } else {
                         assertTrue(result is TimetableServiceStartResult.Started) { "$mode: $result" }
@@ -1429,9 +1429,9 @@ class TimetableDispatcherTest {
                         tickAndPublish(ato)
                         world.onOwnerForTest { dispatcher.tick(world) }
                         assertTrue(train.isReversed)
-                        assertEquals(initial.tail.arcLengthInAbMeters, train.publishedFrameForTest.head.arcLengthInAbMeters, 1e-7)
-                        assertEquals(initial.head.arcLengthInAbMeters, train.publishedFrameForTest.tail.arcLengthInAbMeters, 1e-7)
-                        assertEquals(initial.occupiedIntervals.toSet(), train.publishedFrameForTest.occupiedIntervals.toSet())
+                        assertEquals(initial.tail.arcLengthInAbMeters, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 1e-7)
+                        assertEquals(initial.head.arcLengthInAbMeters, train.physicsSnapshotForTest.tail.arcLengthInAbMeters, 1e-7)
+                        assertEquals(initial.occupiedIntervals.toSet(), train.physicsSnapshotForTest.occupiedIntervals.toSet())
                         tickAndPublish(ato)
                         world.onOwnerForTest { dispatcher.tick(world) }
                         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled) {
@@ -1439,7 +1439,7 @@ class TimetableDispatcherTest {
                         }
                         assertTrue(dispatcher.status(TimetableServiceRunId("direction", "duty"))!!.missionRevision > 0L)
                     }
-                    assertEquals(0.0, train.publishedFrameForTest.speedMetersPerSecond)
+                    assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
                 } finally {
                     registration.close()
                 }
@@ -1463,7 +1463,7 @@ class TimetableDispatcherTest {
                     train.setLocation(RailLocationWithFacing(headRail.viewAB, 5.0))
                     train.commitMaintenancePlacement()
                 }
-                val initial = train.publishedFrameForTest
+                val initial = train.physicsSnapshotForTest
                 assertEquals(headRail.id, initial.head.railId)
                 assertEquals(ViewDirection.AB, initial.head.facing)
                 assertEquals(tailRail.id, initial.tail.railId)
@@ -1491,7 +1491,7 @@ class TimetableDispatcherTest {
                     repeat(reverseCount * 2 + 1) {
                         tickAndPublish(ato)
                         world.onOwnerForTest { dispatcher.tick(world) }
-                        val frame = train.publishedFrameForTest
+                        val frame = train.physicsSnapshotForTest
                         if (frame.reversed != previousReversed) {
                             observed++
                             previousReversed = frame.reversed
@@ -1596,8 +1596,8 @@ class TimetableDispatcherTest {
         assertEquals(inboundRail.id, train.head.location.rail.id)
         assertEquals(originArc, train.head.location.arcLength, 0.6)
         assertTrue(world.simpleAtoWorldData.depots.allFixedUnitAssignments().none { it.trainId == train.id })
-        assertEquals(inboundRail.id, train.publishedFrameForTest.head.railId)
-        assertEquals(originArc, train.publishedFrameForTest.head.arcLengthInAbMeters, 0.6)
+        assertEquals(inboundRail.id, train.physicsSnapshotForTest.head.railId)
+        assertEquals(originArc, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.6)
         assertTrue(!world.simpleAtoWorldData.atoCoordinator.isStalled)
 
         data.wayPoints.add(WayPoint("C", returnRail.id, 100.0))
@@ -1636,7 +1636,7 @@ class TimetableDispatcherTest {
         assertEquals(TimetableServiceRunState.COMPLETED, departureStatus.state)
         assertTrue(departureStatus.routeGrantActive)
         assertEquals(train.id, world.simpleAtoWorldData.depots.allFixedUnitAssignments().single { it.trainId == train.id }.trainId)
-        assertTrue(train.publishedFrameForTest.head.railId != inboundRail.id)
+        assertTrue(train.physicsSnapshotForTest.head.railId != inboundRail.id)
         assertTrue(!world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
 
@@ -1717,8 +1717,8 @@ class TimetableDispatcherTest {
 
         assertTrue(coordinator.isStalled)
         assertEquals("DepotAllocationFailure", coordinator.lastStall?.errorType)
-        assertEquals(inboundRail.id, blocker.publishedFrameForTest.head.railId)
-        assertEquals(originArc, blocker.publishedFrameForTest.head.arcLengthInAbMeters, 0.01)
+        assertEquals(inboundRail.id, blocker.physicsSnapshotForTest.head.railId)
+        assertEquals(originArc, blocker.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.01)
         assertEquals(train.id, world.simpleAtoWorldData.depots.allFixedUnitAssignments().single { it.trainId == train.id }.trainId)
     }
 
@@ -1967,7 +1967,7 @@ class TimetableDispatcherTest {
         repeat(4) {
             tickAndPublish(ato)
             world.onOwnerForTest { dispatcher.tick(world) }
-            assertEquals(0.0, train.speed, 1.0e-9)
+            assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
             assertEquals(TimetableServiceRunState.WAITING_TIMETABLE_TIME, dispatcher.status(id)?.state)
         }
         tickAndPublish(ato)
@@ -1975,7 +1975,7 @@ class TimetableDispatcherTest {
         assertEquals(5L, dispatcher.status(id)?.timetableElapsedTicks)
         assertEquals(0L, dispatcher.status(id)?.lastLatenessTicks)
         tickAndPublish(ato)
-        assertTrue(train.speed > 0.0)
+        assertTrue(train.physicsSnapshotForTest.speedMetersPerSecond > 0.0)
 
         val lateWorld = TestWorldFixture.create().also(worldFixtures::add).world
         val lateDispatcher = dispatcher()
@@ -2181,8 +2181,8 @@ class TimetableDispatcherTest {
 
         val status = dispatcher.status(TimetableServiceRunId("tt", "s1"))!!
         assertEquals(TimetableControlMode.FULL_MANUAL, status.controlMode)
-        assertEquals(train.publishedFrameForTest.head.railId.toString(), status.trainHeadRailId)
-        assertEquals(train.publishedFrameForTest.head.arcLengthInAbMeters, status.trainHeadArcLengthInAbMeters)
+        assertEquals(train.physicsSnapshotForTest.head.railId.toString(), status.trainHeadRailId)
+        assertEquals(train.physicsSnapshotForTest.head.arcLengthInAbMeters, status.trainHeadArcLengthInAbMeters)
         assertEquals(TimetableServiceRunState.SUSPENDED, status.state)
         assertFalse(status.routeGrantActive,
             "the tail has cleared the initial short grant; full manual must not acquire another")
@@ -2386,7 +2386,7 @@ class TimetableDispatcherTest {
                 TimetableServiceRunState.COMPLETED
             ) {
                 if (completedHead == null) completedHead = train.head.location.arcLength
-                assertEquals(0.0, train.speed, "a completed service must remain stopped in later physics frames")
+                assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond, "a completed service must remain stopped in later physics frames")
                 assertEquals(completedHead!!, train.head.location.arcLength, 1.0e-9)
                 return@repeat
             }
@@ -2447,7 +2447,7 @@ class TimetableDispatcherTest {
             if (firstRevision < 0L) firstRevision = status.missionRevision
             if (status.state == TimetableServiceRunState.DWELLING) {
                 observedDwell = true
-                assertEquals(0.0, train.speed, "ordinary dwell must retain an actually stopped train")
+                assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond, "ordinary dwell must retain an actually stopped train")
                 if (dwellPosition == null) dwellPosition = train.head.location.arcLength
                 assertEquals(dwellPosition!!, train.head.location.arcLength, 1.0e-9)
                 ato.runtimeDiagnostics.constraints.singleOrNull { it.contains("dispatcher:stop/") }?.let { hold ->
@@ -2499,7 +2499,7 @@ class TimetableDispatcherTest {
         world.onOwnerForTest { dispatcher.tick(world) }
 
         val status = dispatcher.status(TimetableServiceRunId("tt", "s"))
-        assertTrue(status?.routeGrantActive == true, "$status occupied=${train.occupiedRailIntervals}")
+        assertTrue(status?.routeGrantActive == true, "$status occupied=${train.physicsSnapshotForTest.occupiedIntervals}")
         assertSame(branch.viewAB, approach.viewAB.nextActiveRail)
         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
@@ -2568,9 +2568,9 @@ class TimetableDispatcherTest {
             TimetableServiceRunState.WAITING_ROUTE,
             status.state,
             "status=$status blocker=$blockerStatus selected=${approach.viewAB.nextActiveRail} " +
-                "head=${mainTrain.head.location.arcLength} speed=${mainTrain.speed}"
+                "head=${mainTrain.head.location.arcLength} speed=${mainTrain.physicsSnapshotForTest.speedMetersPerSecond}"
         )
-        assertEquals(0.0, mainTrain.speed)
+        assertEquals(0.0, mainTrain.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(mainTrain.head.location.arcLength <= 80.0)
         assertTrue(!world.simpleAtoWorldData.atoCoordinator.isStalled)
         assertSame(blockingBranch.viewAB, approach.viewAB.nextActiveRail)
@@ -2674,9 +2674,9 @@ class TimetableDispatcherTest {
             tickAndPublish(healthyAto)
             world.onOwnerForTest { dispatcher.tick(world) }
         }
-        assertTrue(healthy.speed > 0.0)
+        assertTrue(healthy.physicsSnapshotForTest.speedMetersPerSecond > 0.0)
         assertTrue(dispatcher.status(failedId)!!.routeGrantActive)
-        val speedBefore = healthy.speed
+        val speedBefore = healthy.physicsSnapshotForTest.speedMetersPerSecond
         val headBefore = healthy.head.location.arcLength
         if (manualRouted) {
             assertTrue(world.onOwnerForTest { dispatcher.enterManualRoutedControl(world, failed.id, "driver") }
@@ -2689,7 +2689,7 @@ class TimetableDispatcherTest {
         val failedHead = failed.head.location.arcLength
         world.onOwnerForTest { dispatcher.tick(world) }
         assertFalse(coordinator.isStalled)
-        assertEquals(speedBefore, healthy.speed)
+        assertEquals(speedBefore, healthy.physicsSnapshotForTest.speedMetersPerSecond)
         assertEquals(TimetableServiceRunState.FAILED, dispatcher.status(failedId)!!.state)
         assertTrue(dispatcher.status(failedId)!!.message.orEmpty().contains("test single-train fault"))
         assertNull(failed.controller)
@@ -2698,7 +2698,7 @@ class TimetableDispatcherTest {
             world.onOwnerForTest { dispatcher.tick(world) }
             assertFalse(coordinator.isStalled)
             assertTrue(dispatcher.status(failedId)!!.routeGrantActive)
-            assertTrue(healthy.speed > 0.0)
+            assertTrue(healthy.physicsSnapshotForTest.speedMetersPerSecond > 0.0)
         }
         assertTrue(healthy.head.location.arcLength > headBefore)
         assertEquals(failedHead, failed.head.location.arcLength)
@@ -3165,7 +3165,7 @@ class TimetableDispatcherTest {
         TestSimpleATOWorldDataRegistry.register(world, data)
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(150.0, segmentCount = 1, step = 1.0))
         val train = createTrainWithConfig("T1", rail, world, listOf(10.0), carIdPrefix = "T1" + "/car-")
-        val origin = train.publishedFrameForTest.head.arcLengthInAbMeters
+        val origin = train.physicsSnapshotForTest.head.arcLengthInAbMeters
         listOf("A" to origin, "B" to 50.0, "C" to 60.0, "D" to 100.0).forEach { (id, arc) ->
             data.wayPoints.add(WayPoint(id, rail.id, arc))
         }
@@ -3205,7 +3205,7 @@ class TimetableDispatcherTest {
             assertFalse(status.state in setOf(TimetableServiceRunState.FAILED, TimetableServiceRunState.REPLAN_REQUIRED), status.toString())
         }
         assertEquals(TimetableServiceRunState.COMPLETED, dispatcher.status(id)?.state)
-        assertEquals(100.0, train.publishedFrameForTest.head.arcLengthInAbMeters, 0.5)
+        assertEquals(100.0, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.5)
         assertTrue((if (chooseThen) "B" else "C") in origins, origins.toString())
         assertFalse((if (chooseThen) "C" else "B") in origins, origins.toString())
         assertEquals(0, evaluations)
@@ -3220,7 +3220,7 @@ class TimetableDispatcherTest {
         TestSimpleATOWorldDataRegistry.register(world, data)
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(150.0, segmentCount = 1, step = 1.0))
         val train = createTrainWithConfig("T1", rail, world, listOf(10.0), carIdPrefix = "T1" + "/car-")
-        data.wayPoints.add(WayPoint("A", rail.id, train.publishedFrameForTest.head.arcLengthInAbMeters))
+        data.wayPoints.add(WayPoint("A", rail.id, train.physicsSnapshotForTest.head.arcLengthInAbMeters))
         data.wayPoints.add(WayPoint("D", rail.id, 100.0))
         val station = StationId("station")
         for ((id, arc) in listOf("short" to 60.0, "long" to 60.0)) {
@@ -3255,7 +3255,7 @@ class TimetableDispatcherTest {
         assertTrue(checkNotNull(dispatcher.status(id)).selectedBerthCommitted)
         assertTrue("station@long" in visited)
         assertFalse("station@short" in visited)
-        assertEquals(100.0, train.publishedFrameForTest.head.arcLengthInAbMeters, 0.5)
+        assertEquals(100.0, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.5)
         assertFalse(checkNotNull(dispatcher.status(id)).berthHeld)
     }
 
@@ -3275,7 +3275,7 @@ class TimetableDispatcherTest {
         IsolatedSimulationThreadMarker.run { CoreRail.connect(rail, shortBranch) }
         IsolatedSimulationThreadMarker.run { CoreRail.connect(rail, longBranch) }
         val train = createTrainWithConfig("T1", rail, world, listOf(10.0), carIdPrefix = "T1" + "/car-")
-        data.wayPoints.add(WayPoint("A", rail.id, train.publishedFrameForTest.head.arcLengthInAbMeters))
+        data.wayPoints.add(WayPoint("A", rail.id, train.physicsSnapshotForTest.head.arcLengthInAbMeters))
         data.wayPoints.add(WayPoint("D", rail.id, 10.0))
         val station = StationId("station")
         for ((id, branch) in listOf("short" to shortBranch, "long" to longBranch)) {
@@ -3309,7 +3309,7 @@ class TimetableDispatcherTest {
         assertFalse(checkNotNull(dispatcher.status(id)).selectedBerthCommitted)
         assertNull(dispatcher.status(id)?.stationCallId, "controller call must wait for physical admission")
         val ato = train.controller as SimpleATO
-        val initialHead = train.publishedFrameForTest.head
+        val initialHead = train.physicsSnapshotForTest.head
         val visited = linkedSetOf<String?>()
         var ticks = 0
         while (dispatcher.status(id)?.state != TimetableServiceRunState.COMPLETED && ticks++ < 1600) {
@@ -3319,7 +3319,7 @@ class TimetableDispatcherTest {
             visited += status.currentWayPointId
             if (status.selectedBerthRef == StationBerthRef(station, "long")) {
                 assertFalse(status.selectedBerthCommitted, status.toString())
-                assertEquals(initialHead, train.publishedFrameForTest.head,
+                assertEquals(initialHead, train.physicsSnapshotForTest.head,
                     "the occupied preferred path must be rejected before any movement")
             }
             assertFalse(status.state in setOf(TimetableServiceRunState.FAILED, TimetableServiceRunState.REPLAN_REQUIRED), status.toString())
@@ -3329,7 +3329,7 @@ class TimetableDispatcherTest {
         assertEquals(StationBerthRef(station, "short"), dispatcher.status(id)?.selectedBerthRef)
         assertTrue("station@short" in visited)
         assertFalse("station@long" in visited)
-        assertEquals(10.0, train.publishedFrameForTest.head.arcLengthInAbMeters, 0.6)
+        assertEquals(10.0, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 0.6)
         assertFalse(checkNotNull(dispatcher.status(id)).berthHeld)
     }
 
@@ -3341,7 +3341,7 @@ class TimetableDispatcherTest {
         TestSimpleATOWorldDataRegistry.register(world, data)
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(150.0, segmentCount = 1, step = 1.0))
         val train = createTrainWithConfig("T1", rail, world, listOf(10.0), carIdPrefix = "T1" + "/car-")
-        data.wayPoints.add(WayPoint("A", rail.id, train.publishedFrameForTest.head.arcLengthInAbMeters))
+        data.wayPoints.add(WayPoint("A", rail.id, train.physicsSnapshotForTest.head.arcLengthInAbMeters))
         data.wayPoints.add(WayPoint("D", rail.id, 100.0))
         val station = StationId("station")
         for ((id, arc) in listOf("short" to 60.0, "long" to 60.0)) {
@@ -3368,7 +3368,7 @@ class TimetableDispatcherTest {
         assertFalse(dispatcher.hasStationBerthAllocation(berthRef))
         assertNull(dispatcher.status(id)?.selectedBerthRef)
         assertNull(dispatcher.status(id)?.stationCallId)
-        assertEquals(0.0, train.publishedFrameForTest.speedMetersPerSecond)
+        assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
     }
 
     @Test
@@ -3385,7 +3385,7 @@ class TimetableDispatcherTest {
         TestSimpleATOWorldDataRegistry.register(world, data)
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(150.0, segmentCount = 1, step = 1.0))
         val train = createTrainWithConfig("T1", rail, world, listOf(10.0), carIdPrefix = "T1" + "/car-")
-        data.wayPoints.add(WayPoint("A", rail.id, train.publishedFrameForTest.head.arcLengthInAbMeters))
+        data.wayPoints.add(WayPoint("A", rail.id, train.physicsSnapshotForTest.head.arcLengthInAbMeters))
         data.wayPoints.add(WayPoint("D", rail.id, 100.0))
         val station = StationId("station")
         for ((id, arc) in listOf("short" to 60.0, "long" to 60.0)) {
@@ -3407,7 +3407,7 @@ class TimetableDispatcherTest {
         assertFalse(checkNotNull(dispatcher.status(id)).selectedBerthCommitted)
         assertNull(dispatcher.status(id)?.stationCallId, "controller call must wait for physical admission")
         val ato = train.controller as SimpleATO
-        val initialHead = train.publishedFrameForTest.head
+        val initialHead = train.physicsSnapshotForTest.head
         val berthRef = StationBerthRef(station, "long")
         repeat(12) { tickAndPublish(ato); world.onOwnerForTest { dispatcher.tick(world) } }
         assertEquals(1, starts, "one pending preparation is observed rather than resubmitted")
@@ -3423,8 +3423,8 @@ class TimetableDispatcherTest {
         assertNull(dispatcher.status(id)?.selectedBerthRef)
         assertNull(dispatcher.status(id)?.stationCallId)
         assertEquals(TimetableServiceRunState.STOPPED, dispatcher.status(id)?.state)
-        assertEquals(initialHead, train.publishedFrameForTest.head)
-        assertEquals(0.0, train.publishedFrameForTest.speedMetersPerSecond)
+        assertEquals(initialHead, train.physicsSnapshotForTest.head)
+        assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
     }
 
     private fun dispatcher(

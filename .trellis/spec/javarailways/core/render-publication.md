@@ -32,7 +32,7 @@ data class TrainFrameSnapshot private constructor(
 
 来源：`Core/src/main/java/work/art1st/javarailways/core/api/physics/train/TrainFrameSnapshot.kt`。
 
-公开列车读取入口为 `Train.publishedFrame: TrainFrameSnapshot?`。CoreTrain 返回该实例在最新已提交世界帧中的记录。
+公开列车读取入口为 `Train.physicsSnapshot: TrainFrameSnapshot?`。CoreTrain 返回该实例在最新已提交世界帧中的记录。
 首次发布前、移除后及不提供完整帧的实现返回 null。读取为常数时间，无须求解车身或调用渲染。
 消费方一次捕获该帧并校验 train ID、physics epoch；不得分次读取“最新车头”和“最新车身”。
 例如 SimpleATO 的入口净空检查沿 `bodyTraversal` 累加当前保守车身长度，保留同一 rail 的多次 occurrence，
@@ -60,7 +60,7 @@ occurrence保序且不按rail ID合并。每段保存stable rail UUID、`ViewDir
 
 | 条件 | Core结果 | platform结果 |
 | --- | --- | --- |
-| 完整物理步 | `stageFrame(epoch)` 生成新 revision，世界帧提交后交付刷新通知 | 成功等待本轮后读取当前完整 `publishedFrame` |
+| 完整物理步 | `stageFrame(epoch)` 生成新 revision，世界帧提交后交付刷新通知 | 成功等待本轮后读取当前完整 `physicsSnapshot` |
 | 同train新revision且old pending | mailbox替换，`COALESCED` | 只apply新frame |
 | stale/equal revision | `DROPPED_STALE` | 无side effect |
 | capacity满且新train | 淘汰最老train frame并计metric | 不阻塞publisher |
@@ -93,7 +93,7 @@ if (current != null && current.revision >= frame.revision) {
 
 来源：`Core/src/main/java/work/art1st/javarailways/core/physics/tick/LatestTrainFrameMailbox.kt`。它合并发布通知并拒绝较旧的pending revision；region中的revision gate另行防止迟到task覆盖较新显示状态。
 
-Bukkit把drain结果作为按train ID合并的刷新通知，在world帧间owner中解析当前train并一次捕获其完整`publishedFrame`。队列内的旧快照不再直接用于显示，也不要求与当前帧是同一对象。已删除train的通知跳过；同ID当前实例刷新其自身快照。`drain`在既有mailbox锁下取出并删除本批，之后到达的offer保留给下一批，不在消费结束时另行clear。每批只遍历待刷新列车及其车厢，无全world轮询、重试循环或新状态。
+Bukkit把drain结果作为按train ID合并的刷新通知，在world帧间owner中解析当前train并一次捕获其完整`physicsSnapshot`。队列内的旧快照不再直接用于显示，也不要求与当前帧是同一对象。已删除train的通知跳过；同ID当前实例刷新其自身快照。`drain`在既有mailbox锁下取出并删除本批，之后到达的offer保留给下一批，不在消费结束时另行clear。每批只遍历待刷新列车及其车厢，无全world轮询、重试循环或新状态。
 
 ## 禁止实现
 

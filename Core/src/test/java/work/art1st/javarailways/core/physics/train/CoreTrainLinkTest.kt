@@ -71,8 +71,8 @@ class CoreTrainLinkTest {
             assertEquals(2, world.allTrains.size)
             assertEquals(4, rail.trains.size)
 
-            val originalLeadFrame = lead.publishedFrameForTest
-            val originalFollowerFrame = follower.publishedFrameForTest
+            val originalLeadFrame = lead.physicsSnapshotForTest
+            val originalFollowerFrame = follower.physicsSnapshotForTest
             val originalEnds = rail.trains.toList()
             var successFrame: TrainFrameSnapshot? = null
             var successCalls = 0
@@ -95,7 +95,7 @@ class CoreTrainLinkTest {
                     @HandlesEvent
                     fun succeeded(event: TrainLinkSuccessEvent) {
                         successCalls++
-                        successFrame = event.train.publishedFrameForTest
+                        successFrame = event.train.physicsSnapshotForTest
                         trainsAtSuccess = world.allTrains.map { it.id }
                         ownersAtSuccess = event.train.cars.map { it.train?.id }
                     }
@@ -108,8 +108,8 @@ class CoreTrainLinkTest {
                 if (outcome == "prepare failure") assertSame(preparationFailure, failure.cause)
                 assertEquals(if (outcome == "veto") 0 else 1, preparationCalls)
                 assertEquals(0, successCalls)
-                assertSame(originalLeadFrame, lead.publishedFrameForTest)
-                assertSame(originalFollowerFrame, follower.publishedFrameForTest)
+                assertSame(originalLeadFrame, lead.physicsSnapshotForTest)
+                assertSame(originalFollowerFrame, follower.physicsSnapshotForTest)
                 assertEquals(originalEnds, rail.trains.toList())
                 assertEquals(setOf("lead", "follower"), world.allTrains.map { it.id }.toSet())
                 assertSame(controller, lead.controller)
@@ -121,7 +121,7 @@ class CoreTrainLinkTest {
             assertSame(lead, result.get(5, TimeUnit.SECONDS))
             assertEquals(1, preparationCalls)
             assertEquals(1, successCalls)
-            assertSame(lead.publishedFrameForTest, successFrame)
+            assertSame(lead.physicsSnapshotForTest, successFrame)
             assertEquals(listOf("lead"), trainsAtSuccess)
             assertEquals(listOf("lead", "lead"), ownersAtSuccess)
             assertEquals(lead.cars.map { it.id }, successFrame!!.cars.map { it.carId })
@@ -173,7 +173,7 @@ class CoreTrainLinkTest {
         try {
             val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(100.0))
             val old = createTrainWithConfig("reused", rail, world, listOf(10.0), isLoop = false)
-            val oldFrame = old.publishedFrameForTest
+            val oldFrame = old.physicsSnapshotForTest
             world.onOwnerForTest { world.unregisterTrain(old) }
             val replacement = createTrainWithConfig("reused", rail, world, listOf(10.0), isLoop = false)
             world.publishCurrentTrainFrame(replacement.id)
@@ -181,10 +181,10 @@ class CoreTrainLinkTest {
             world.onOwnerForTest { world.unregisterTrain(old) }
 
             assertSame(replacement, world.getTrain("reused"))
-            assertNull(old.publishedFrame)
-            assertNotSame(oldFrame, replacement.publishedFrame)
-            assertSame(world.latestWorldFrame().trains.single(), replacement.publishedFrame)
-            assertSame(replacement.publishedFrameForTest, world.drainPublishedTrainFrames().single())
+            assertNull(old.physicsSnapshot)
+            assertNotSame(oldFrame, replacement.physicsSnapshot)
+            assertSame(world.latestWorldFrame().trains.single(), replacement.physicsSnapshot)
+            assertSame(replacement.physicsSnapshotForTest, world.drainPublishedTrainFrames().single())
             assertTrue(replacement.cars.single().isOwnedByPublicationStream(replacement.publicationStreamId))
             assertSame(replacement, replacement.cars.single().train)
         } finally {

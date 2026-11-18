@@ -40,9 +40,7 @@ import work.art1st.javarailways.bukkit.tool.TurnoutWandI18n
 import work.art1st.javarailways.bukkit.tool.giveTurnoutWand
 import work.art1st.javarailways.bukkit.util.BukkitThreadGuardBridge
 import work.art1st.javarailways.core.api.physics.World as RailWorld
-import work.art1st.javarailways.core.api.physics.rail.ViewDirection
 import work.art1st.javarailways.core.physics.CoreWorld
-import work.art1st.javarailways.core.physics.rail.RailLocationWithFacing
 import work.art1st.javarailways.core.physics.train.CoreTrain
 import java.util.Locale
 import java.util.UUID
@@ -437,7 +435,7 @@ class JavaRailwaysCommand {
             check(train.controller === expectedController && trainControlManager.sessionFor(train) === expectedSession) {
                 "导航列车的控制权已改变，请重试"
             }
-            val head = train.headLocation as? RailLocationWithFacing
+            val head = train.physicsSnapshot?.head
                 ?: return@navigation listOf("导航失败：无法确定列车当前方向")
             val data = world.basicWorldData
             val destinations = world.simpleAtoWorldData.destinations
@@ -459,8 +457,8 @@ class JavaRailwaysCommand {
             destinationService.register(
                 OperationalDestination(
                     id = originId,
-                    railId = head.rail.id,
-                    arcLengthInAbMeters = head.arcLengthIn(ViewDirection.AB),
+                    railId = head.railId,
+                    arcLengthInAbMeters = head.arcLengthInAbMeters,
                     approachDirection = head.facing,
                     role = DestinationRole.Regular
                 )

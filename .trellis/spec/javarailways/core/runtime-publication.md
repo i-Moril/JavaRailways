@@ -91,7 +91,7 @@ Pre/Post同时携带World实例、epoch及实际delta，Post携带本次已提�
 | --- | --- | --- |
 | 多次 wake 且已有 in-flight | 返回同一 `PhysicsTicket` | capture一次，await该对象 |
 | ticket success | 处理器、占用和本轮世界帧均完成 | 同时可读本轮物理与 ATO 结果，并运行 Dispatcher |
-| worker/processor/publication failure | coordinator `STALLED`，ticket exceptional | `World.latestWorldFrame()` 和 `Train.publishedFrame` 保持上一成功发布的值，不消费本轮通知或运行 Dispatcher |
+| worker/processor/publication failure | coordinator `STALLED`，ticket exceptional | `World.latestWorldFrame()` 和 `Train.physicsSnapshot` 保持上一成功发布的值，不消费本轮通知或运行 Dispatcher |
 | controller reverse请求 | 进入帧间owner队列，不在worker换向 | 执行完成后下一physics epoch正常计算movement |
 | stationary/no controller | 仍参与 pending state/frame publication | 不从controller存在性推断可见性 |
 | deterministic step参数非法 | `require/check`失败，无新epoch | 修正caller输入 |
@@ -104,7 +104,7 @@ Generic TickManager 的 `postTick()` 只 await workers并drain `postTickTasks`�
 
 最终成功路径先持world topology read lock，再持coordinator `stateLock`；确认仍为`RUNNING`且`inFlight === ticket`后，才执行candidate复核/发布、更新metrics与latest-completed、清除in-flight并完成该ticket。失败及overload终态转换也只允许同一running ticket执行，因此close或stall先取得状态边界后，迟到epoch不能再发布世界帧、替换诊断metrics或覆盖终态。不得倒置为state→topology：topology transaction的失败路径已有write-lock→stall/state顺序。
 
-关闭门禁也覆盖控制器缓冲区切换、无控制器列车及单车帧暂存。占用重建、世界候选捕获和最终提交都沿用拓扑读锁到状态锁的顺序，并检查同一个在途步骤。单车处理器和控制器准备在第二轮 worker 工作中显式接收该车候选。公开 `Train.publishedFrame` 在此期间仍读上一份已提交世界帧。信号处理器和单车准备都在提交锁外执行，关闭可在准备尚未返回时阻止本轮提交。已经准备出的内部缓冲和结果由原失败诊断路径保留，渲染和脱轨通知在成功提交后才入队。
+关闭门禁也覆盖控制器缓冲区切换、无控制器列车及单车帧暂存。占用重建、世界候选捕获和最终提交都沿用拓扑读锁到状态锁的顺序，并检查同一个在途步骤。单车处理器和控制器准备在第二轮 worker 工作中显式接收该车候选。公开 `Train.physicsSnapshot` 在此期间仍读上一份已提交世界帧。信号处理器和单车准备都在提交锁外执行，关闭可在准备尚未返回时阻止本轮提交。已经准备出的内部缓冲和结果由原失败诊断路径保留，渲染和脱轨通知在成功提交后才入队。
 
 回归应在真实 worker 准备与信号处理位置暂停当前步骤，分别覆盖提交前查询、成功提交、处理失败、关闭和 overload 恢复。暂停期间公开世界帧及所有公开单车帧保持旧引用，恢复成功时才可同时读取完整结果。建车、移除、同 ID 重建和帧间编辑在相同物理编号内发布新根，验证按发布根及列车实际实例匹配。
 
@@ -226,7 +226,7 @@ shutdown/close/global halt不被复活。每个故意全局halt invocation使用
 
 active continuation不是每tick重扫全图。`RailView.activeRail`的成功引用变化在world-local selection lock内推进一个`Long` runtime revision；Core按`(topologyRevision, selectionRevision)`缓存immutable snapshot。普通未变化epoch在`O(1)`内复用同一对象；仅拓扑或选择变化时遍历当前`P`个turnout port，验证live target仍属于该entry的`legalContinuations`，以`O(P log P)`稳定排序并发布新map。选择在processor期间发生即使最终切回原支路也会推进revision，因此candidate在publication复核时被拒绝，而不会把旧占用与新道岔方向拼接。
 
-列车物理值直接由`Train.publishedFrame`提供，不再定义`TrainSnapshot`摘取模型。消费方一次捕获`TrainFrameSnapshot`，从中读取head/tail各自facing、speed、cars.size及derailReason；不能用live getter补字段或覆盖speed。`CoreTrain`发布时从同一`DerailState`取得derailed/reason。控制tick、感知计数与frame的revision/physicsEpoch各有语义，不能为替换类型而互换。
+列车物理值直接由`Train.physicsSnapshot`提供，不再定义`TrainSnapshot`摘取模型。消费方一次捕获`TrainFrameSnapshot`，从中读取head/tail各自facing、speed、cars.size及derailReason；不能用live getter补字段或覆盖speed。`CoreTrain`发布时从同一`DerailState`取得derailed/reason。控制tick、感知计数与frame的revision/physicsEpoch各有语义，不能为替换类型而互换。
 
 故障报告可保留采样时的不可变frame引用，后续物理更新不会改写该现场；保存历史现场不等于额外物理owner。初始化或不支持完整帧的Train不能被伪造为零车长参加自动准入。删除旧摘取类型只迁移源码使用方，不引入旧API兼容壳或持久化版本。
 

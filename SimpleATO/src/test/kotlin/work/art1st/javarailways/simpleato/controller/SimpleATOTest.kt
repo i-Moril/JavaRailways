@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.controller
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.core.physics.train.commitControllerForTest
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.physics.CoreWorld
@@ -128,7 +128,7 @@ class SimpleATOTest {
         fixture.ato.holdForMovementAuthority(accepted.mission.revision)
         tickAndPublish(fixture.ato, 50.0)
         val runtime = fixture.world.simpleAtoWorldData.controlRuntime
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(runtime.incidents.isEmpty(), runtime.incidents.toString())
         assertFalse(fixture.coordinator.isStalled)
 
@@ -179,26 +179,26 @@ class SimpleATOTest {
         assertFalse(fixture.ato.runtimeDiagnostics.constraints.any { it.contains(key) },
             "external commands take effect at the physics boundary")
         tickAndPublish(fixture.ato, 50.0)
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(fixture.ato.runtimeDiagnostics.constraints.single { it.contains(key) }
             .contains("operatingTarget=true"))
 
         fixture.ato.setSpeedLimit(key, 2.0)
         tickAndPublish(fixture.ato, 1_000.0)
-        assertTrue(fixture.train.speed > 0.0, "replacing the hold must permit departure")
+        assertTrue(fixture.train.physicsSnapshotForTest.speedMetersPerSecond > 0.0, "replacing the hold must permit departure")
         assertTrue(fixture.ato.runtimeDiagnostics.constraints.single { it.contains(key) }
             .contains("maximumSpeedMetersPerSecond=2.0"))
 
         fixture.ato.setOperatingHold(key)
         repeat(40) { tickAndPublish(fixture.ato, 50.0) }
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(fixture.ato.runtimeDiagnostics.constraints.single { it.contains(key) }
             .contains("operatingTarget=true"))
 
         fixture.ato.removeSpeedLimit(key)
         tickAndPublish(fixture.ato, 1_000.0)
         assertFalse(fixture.ato.runtimeDiagnostics.constraints.any { it.contains(key) })
-        assertTrue(fixture.train.speed > 0.0, "removal must release the operating hold")
+        assertTrue(fixture.train.physicsSnapshotForTest.speedMetersPerSecond > 0.0, "removal must release the operating hold")
         assertTrue(fixture.world.simpleAtoWorldData.controlRuntime.incidents.isEmpty())
         assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
     }
@@ -266,7 +266,7 @@ class SimpleATOTest {
         val fixture = fixture("slow-default-margin", atoProfile = profile.copy(
             serviceDecelerationMetersPerSecondSquared = 2.0, safetyDistanceMeters = 5.0),
             maximumSpeedMetersPerSecond = 2.0)
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertEquals(25.0, fixture.ato.routeAllocationTriggerDistanceMeters(
             RouteAllocationTiming(0.25, 0.25, 2.0)), 1e-12,
             "the stopped train retains a positive reserve beyond the global5m safety margin")
@@ -305,7 +305,7 @@ class SimpleATOTest {
         repeat(5) { tickAndPublish(fixture.ato, 1_000.0) }
 
         assertEquals(null, fixture.ato.currentMission)
-        assertEquals(0.0, fixture.train.speed, 1.0e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
         assertEquals(0.0, fixture.ato.lifetimeTravelDistanceMeters, 1.0e-9)
         assertTrue(fixture.ato.isStopped(0.0))
         assertFalse(fixture.ato.isStopped(Double.MIN_VALUE))
@@ -357,7 +357,7 @@ class SimpleATOTest {
         )
         tickAndPublish(fixture.ato, 1_000.0)
 
-        assertEquals(0.0, fixture.train.speed, 1.0e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
         assertTrue(fixture.ato.runtimeDiagnostics.constraints.any {
             it.contains("SIGNALLING/simpleato:external-restrictions:${fixture.train.id}") &&
                 it.contains("simpleato:test-admission/simpleato:grant")
@@ -378,7 +378,7 @@ class SimpleATOTest {
         }
         submitPhysicalMission(fixture, 1L)
         tickAndPublish(fixture.ato, 0.0)
-        val head = fixture.train.publishedFrameForTest.head
+        val head = fixture.train.physicsSnapshotForTest.head
         val rail = fixture.train.head.location.rail
         val headArc = if (head.facing == ViewDirection.AB) head.arcLengthInAbMeters
             else rail.curve.totalArcLength - head.arcLengthInAbMeters
@@ -397,7 +397,7 @@ class SimpleATOTest {
         assertEquals(boundary - 10.0, externalAuthorityDistance(fixture), 1e-12)
         assertTrue(fixture.world.simpleAtoWorldData.controlRuntime.incidents.isEmpty())
         assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
-        assertTrue(fixture.train.speed > 0.0, "old grant permits departure after Mission activation")
+        assertTrue(fixture.train.physicsSnapshotForTest.speedMetersPerSecond > 0.0, "old grant permits departure after Mission activation")
     }
 
     @Test
@@ -406,7 +406,7 @@ class SimpleATOTest {
         fixture.world.onOwnerForTest { fixture.train.moveTrainForward(200.0); fixture.train.commit() }
         submitPhysicalMission(fixture, 1L)
         tickAndPublish(fixture.ato, 0.0)
-        val head = fixture.train.publishedFrameForTest.head
+        val head = fixture.train.physicsSnapshotForTest.head
         val route = RouteSnapshot("retained-reverse", 1L, fixture.world.topologyState.revision,
             listOf(RouteSegmentSnapshot(head.railId, head.facing, head.arcLengthInAbMeters - 10.0,
                 head.arcLengthInAbMeters + 50.0)))
@@ -420,10 +420,10 @@ class SimpleATOTest {
         fixture.world.onOwnerForTest { fixture.train.reverse() }
         repeat(2) { tickAndPublish(fixture.ato, 50.0) }
         assertEquals(20.0, externalAuthorityDistance(fixture), "new tail is the old forward end, not old route end")
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
 
-        val frame = fixture.train.publishedFrameForTest
+        val frame = fixture.train.physicsSnapshotForTest
         val length = fixture.train.head.location.rail.curve.totalArcLength
         val reversedRoute = RouteSnapshot(route.routeId, 2L, route.topologyRevision,
             listOf(RouteSegmentSnapshot(head.railId, ViewDirection.BA,
@@ -441,7 +441,7 @@ class SimpleATOTest {
         val fixture = fixture("authority-real-overrun")
         submitPhysicalMission(fixture, 1L)
         tickAndPublish(fixture.ato, 0.0)
-        val head = fixture.train.publishedFrameForTest.head
+        val head = fixture.train.physicsSnapshotForTest.head
         val route = RouteSnapshot("overrun", 1L, fixture.world.topologyState.revision,
             listOf(RouteSegmentSnapshot(head.railId, head.facing, head.arcLengthInAbMeters,
                 head.arcLengthInAbMeters + 50.0)))
@@ -455,11 +455,11 @@ class SimpleATOTest {
         assertEquals(-0.125, externalAuthorityDistance(fixture))
         val incident = requireNotNull(fixture.world.simpleAtoWorldData.controlRuntime.latestIntervention).event
         assertEquals(-0.125, incident.targets.single { it.id.contains("test:physical-authority") }.distanceMeters)
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
     }
 
     private fun submitPhysicalMission(fixture: Fixture, revision: Long) {
-        val head = fixture.train.publishedFrameForTest.head
+        val head = fixture.train.physicsSnapshotForTest.head
         val rail = fixture.train.head.location.rail
         val start = if (head.facing == ViewDirection.AB) head.arcLengthInAbMeters
             else rail.curve.totalArcLength - head.arcLengthInAbMeters
@@ -492,7 +492,7 @@ class SimpleATOTest {
         val firstLength = first.curve.totalArcLength
         val secondLength = second.curve.totalArcLength
         val lap = firstLength + secondLength
-        val initialHead = train.publishedFrameForTest.head.arcLengthInAbMeters
+        val initialHead = train.physicsSnapshotForTest.head.arcLengthInAbMeters
         val segments = listOf(RouteSegmentSnapshot(first.id, ViewDirection.AB, 0.0, firstLength),
             RouteSegmentSnapshot(second.id, ViewDirection.AB, 0.0, secondLength),
             RouteSegmentSnapshot(first.id, ViewDirection.AB, 0.0, firstLength),
@@ -502,8 +502,8 @@ class SimpleATOTest {
         bindPhysicalAuthority(fixture, route, initialHead, route.totalLengthMeters, 1L)
         tickAndPublish(ato, 0.0)
         world.onOwnerForTest { train.moveTrainForward(lap + 10.0); train.commit() }
-        val actual = lap + train.publishedFrameForTest.head.arcLengthInAbMeters
-        assertTrue(train.publishedFrameForTest.headTraversal.size >= 3, "Core records the actual lap, not just final rail")
+        val actual = lap + train.physicsSnapshotForTest.head.arcLengthInAbMeters
+        assertTrue(train.physicsSnapshotForTest.headTraversal.size >= 3, "Core records the actual lap, not just final rail")
         // Plan twice against the exact same Core frame: its movement evidence must count once.
         AsyncTickTestSupport.run { ato.tick(0.0); ato.tick(0.0) }
         ato.commitControllerForTest()
@@ -541,7 +541,7 @@ class SimpleATOTest {
         val firstLength = first.curve.totalArcLength
         val secondLength = second.curve.totalArcLength
         val lap = firstLength + secondLength
-        val initial = train.publishedFrameForTest.head
+        val initial = train.physicsSnapshotForTest.head
         val physicalSegments = (0 until 6).flatMap { listOf(
             RouteSegmentSnapshot(first.id, ViewDirection.AB, 0.0, firstLength),
             RouteSegmentSnapshot(second.id, ViewDirection.AB, 0.0, secondLength)) }
@@ -564,7 +564,7 @@ class SimpleATOTest {
         coordinator.stall(work.art1st.javarailways.simpleato.api.ato.AtoStallReport(
             coordinator.worldId, train.id, 1, "test", "world failure", "test", null, null, null, null, emptyMap()))
         repeat(200) { tickAndPublish(ato, 50.0) }
-        assertEquals(0.0, train.speed)
+        assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(ato.lifetimeTravelDistanceMeters - before > lap * 0.5,
             "EB must travel far enough to make old occurrence hints ambiguous")
         coordinator.reset()
@@ -580,7 +580,7 @@ class SimpleATOTest {
 
     private fun bindPhysicalAuthority(fixture: Fixture, route: RouteSnapshot, headProgress: Double,
         boundary: Double, missionRevision: Long, publicationRevision: Long = 0L) {
-        val stamp = RailwayStateStamp(fixture.coordinator.worldId, fixture.train.publishedFrameForTest.physicsEpoch,
+        val stamp = RailwayStateStamp(fixture.coordinator.worldId, fixture.train.physicsSnapshotForTest.physicsEpoch,
             fixture.world.topologyState.revision)
         fixture.ato.trainRestrictionPublisher.publish(TrainRestrictionSnapshot("test:admission", publicationRevision,
             fixture.train.id, stamp, FrozenRouteBinding.from(route),
@@ -625,7 +625,7 @@ class SimpleATOTest {
         fixture.ato.commitControllerForTest()
 
         assertEquals(2L, fixture.ato.currentMission?.revision)
-        assertEquals(0.0, fixture.train.speed, 1.0e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
         assertTrue(fixture.ato.publishedState.runtimeDiagnostics.constraints.any {
             it.contains("mission/stop/2/0") && it.contains("stoppingMarginMeters=0.0")
         }, "ordinary mission targets must not be shifted backward by the arrival tolerance")
@@ -636,12 +636,12 @@ class SimpleATOTest {
             fixture.ato.terminalMovementAuthorityLimitMeters(plannedRoute.expandedRoute.totalLength)
         )
         tickAndPublish(fixture.ato, 1_000.0)
-        assertEquals(1.0, fixture.train.speed, 1.0e-9)
+        assertEquals(1.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
 
         assertTrue(fixture.ato.submitMission(request(3L)) is AtoMissionSubmissionResult.Accepted)
         tickAndPublish(fixture.ato, 50.0)
         assertEquals(3L, fixture.ato.currentMission?.revision)
-        assertTrue(fixture.train.speed < 1.0)
+        assertTrue(fixture.train.physicsSnapshotForTest.speedMetersPerSecond < 1.0)
     }
 
     @Test
@@ -701,7 +701,7 @@ class SimpleATOTest {
 
         tickAndPublish(fixture.ato, 1_000.0)
 
-        assertEquals(0.0, fixture.train.speed, 1.0e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
         assertFalse(fixture.coordinator.isStalled)
     }
 
@@ -860,7 +860,7 @@ class SimpleATOTest {
 
         tickAndPublish(fixture.ato, 1_000.0)
 
-        assertEquals(0.0, fixture.train.speed, 1.0e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
 
         fixture.world.onOwnerForTest {
             front.setLocation(fixture.train.head.location.forward(200.0)!!)
@@ -868,7 +868,7 @@ class SimpleATOTest {
         }
         tickAndPublish(fixture.ato, 1_000.0)
 
-        assertEquals(1.0, fixture.train.speed, 1.0e-9)
+        assertEquals(1.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
         assertFalse(fixture.coordinator.isStalled)
     }
 
@@ -888,7 +888,7 @@ class SimpleATOTest {
 
         repeat(600) { tickAndPublish(fixture.ato, 50.0) }
 
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertEquals(targetArc, fixture.train.head.location.arcLength, 0.4)
         assertFalse(fixture.coordinator.isStalled)
     }
@@ -912,7 +912,7 @@ class SimpleATOTest {
 
         assertTrue(fixture.coordinator.isStalled)
         assertTrue(fixture.coordinator.lastStall?.message?.contains("disappeared") == true)
-        assertEquals(0.0, fixture.train.speed, 1.0e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
     }
 
     @Test
@@ -1008,7 +1008,7 @@ class SimpleATOTest {
             }
         }
         fixture.data.railObjects.register(target)
-        val headBefore = fixture.train.publishedFrameForTest.head
+        val headBefore = fixture.train.physicsSnapshotForTest.head
         changeOnRead = true
 
         tickAndPublish(fixture.ato, 50.0)
@@ -1018,8 +1018,8 @@ class SimpleATOTest {
         assertTrue(fixture.coordinator.isStalled)
         assertEquals("turnout changed while ATO was planning at rail ${approach.id}",
             fixture.coordinator.lastStall?.message)
-        assertEquals(headBefore, fixture.train.publishedFrameForTest.head)
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(headBefore, fixture.train.physicsSnapshotForTest.head)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
     }
 
     @ParameterizedTest
@@ -1029,10 +1029,10 @@ class SimpleATOTest {
             val fixture = fixture("registered-contact-$mode", physicsCoordinator = physics)
             val train = fixture.train
             val world = fixture.world
-            val rail = checkNotNull(world.getRail(train.publishedFrameForTest.head.railId))
+            val rail = checkNotNull(world.getRail(train.physicsSnapshotForTest.head.railId))
             val target = createTrainWithConfig("contact-target", rail, world, listOf(10.0), carIdPrefix = "target-")
             val proof = world.onOwnerForTest {
-                target.setLocation(RailLocationWithFacing(rail.viewAB, train.publishedFrameForTest.head.arcLengthInAbMeters + 12.0))
+                target.setLocation(RailLocationWithFacing(rail.viewAB, train.physicsSnapshotForTest.head.arcLengthInAbMeters + 12.0))
                 target.commitMaintenancePlacement()
                 org.junit.jupiter.api.Assertions.assertInstanceOf(
                     work.art1st.javarailways.core.api.physics.train.CouplingApproachInspection.Accepted::class.java,
@@ -1054,7 +1054,7 @@ class SimpleATOTest {
                 .couplingContactAuthority("test:contact", proof, boundary, 0.2)
             world.simpleAtoWorldData.controlRuntime.registerCouplingAuthority(train, authority)
             if (mode != "no-route") {
-                val stamp = RailwayStateStamp(fixture.coordinator.worldId, train.publishedFrameForTest.physicsEpoch,
+                val stamp = RailwayStateStamp(fixture.coordinator.worldId, train.physicsSnapshotForTest.physicsEpoch,
                     world.topologyState.revision)
                 val route = RouteSnapshot("contact-frozen", 1L, world.topologyState.revision,
                     listOf(RouteSegmentSnapshot(rail.id, head.facing, proof.approachingFrame.tail.arcLengthInAbMeters,
@@ -1064,21 +1064,21 @@ class SimpleATOTest {
                     mission.revision, TrainRestrictionSnapshotProvider { emptyList() })
             }
             if (mode == "stale-target") world.onOwnerForTest {
-                target.setLocation(RailLocationWithFacing(rail.viewAB, target.publishedFrameForTest.head.arcLengthInAbMeters + 0.5))
+                target.setLocation(RailLocationWithFacing(rail.viewAB, target.physicsSnapshotForTest.head.arcLengthInAbMeters + 0.5))
                 target.commitMaintenancePlacement()
             }
-            val before = train.publishedFrameForTest
+            val before = train.physicsSnapshotForTest
             physics.start()
             physics.stepSimulation(50.0).await()
             if (mode == "valid") {
                 assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
-                assertTrue(train.publishedFrameForTest.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
-                assertTrue(train.publishedFrameForTest.speedMetersPerSecond <= 0.2)
+                assertTrue(train.physicsSnapshotForTest.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
+                assertTrue(train.physicsSnapshotForTest.speedMetersPerSecond <= 0.2)
                 assertTrue(world.simpleAtoWorldData.controlRuntime.incidents.isEmpty())
             } else {
                 assertTrue(fixture.coordinator.isStalled)
-                assertEquals(before.head, train.publishedFrameForTest.head)
-                assertEquals(0.0, train.publishedFrameForTest.speedMetersPerSecond)
+                assertEquals(before.head, train.physicsSnapshotForTest.head)
+                assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
                 val message = fixture.coordinator.lastStall?.message.orEmpty()
                 assertTrue(message.contains(if (mode == "no-route") "requires a bound restriction route"
                     else "does not match the current mission"), message)
@@ -1099,7 +1099,7 @@ class SimpleATOTest {
             try {
                 submitPhysicalMission(fixture, 1L)
                 fixture.ato.attachTransferredProtection()
-                val before = fixture.train.publishedFrameForTest
+                val before = fixture.train.physicsSnapshotForTest
                 physics.start()
                 physics.stepSimulation(50.0).await()
                 val planned = fixture.ato.publishedState
@@ -1111,12 +1111,12 @@ class SimpleATOTest {
                 assertTrue(runtime.incidents.isEmpty())
                 first.close()
                 physics.stepSimulation(50.0).await()
-                assertEquals(before.head, fixture.train.publishedFrameForTest.head)
+                assertEquals(before.head, fixture.train.physicsSnapshotForTest.head)
                 assertTrue(runtime.isMovementHeld(fixture.train))
                 assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
                 second.close()
                 repeat(5) { physics.stepSimulation(50.0).await() }
-                assertTrue(fixture.train.publishedFrameForTest.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
+                assertTrue(fixture.train.physicsSnapshotForTest.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
                 assertTrue(fixture.data.trainDynamicsHistory.latest(fixture.train) != null)
                 assertSame(fixture.ato, fixture.train.controller)
                 assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
@@ -1141,7 +1141,7 @@ class SimpleATOTest {
         fixture.ato.stopAt("retained-stop", target, 1.0)
         val replacement = SimpleATO(fixture.train, fixture.world,
             KinematicTrainActuator(10.0, profile), profile) { 0.0 }
-        val before = fixture.train.publishedFrameForTest
+        val before = fixture.train.physicsSnapshotForTest
         fixture.world.onOwnerForTest {
             fixture.ato.transferOperationalProtectionTo(replacement)
             fixture.train.setController(replacement)
@@ -1156,7 +1156,7 @@ class SimpleATOTest {
         assertTrue(constraints.any { it.contains("retained-stop") && it.contains("remainingDistanceMeters=19.0") },
             constraints.toString())
         assertNull(replacement.currentMission, "only external operational inputs may transfer")
-        assertEquals(before.head, fixture.train.publishedFrameForTest.head)
+        assertEquals(before.head, fixture.train.physicsSnapshotForTest.head)
         assertEquals(0.0, replacement.lifetimeTravelDistanceMeters)
         assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
         replacement.removeSpeedLimit("retained-hold")
@@ -1174,7 +1174,7 @@ class SimpleATOTest {
 
         repeat(600) { tickAndPublish(fixture.ato, 50.0) }
 
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertEquals(
             fixture.train.head.location.rail.curve.totalArcLength,
             fixture.train.head.location.arcLength,
@@ -1191,7 +1191,7 @@ class SimpleATOTest {
             val fixture = fixture("formation-origin-$reversed-$stale", physicsCoordinator = physics)
             val train = fixture.train
             if (reversed) fixture.world.onOwnerForTest { train.reverse() }
-            val anchor = train.publishedFrameForTest.head
+            val anchor = train.physicsSnapshotForTest.head
             val rail = train.head.location.rail
             val origin = AtoMissionOrigin.FormationOutput("cycle-0/split", "first", anchor)
             val start = if (anchor.facing == ViewDirection.AB) anchor.arcLengthInAbMeters
@@ -1205,20 +1205,20 @@ class SimpleATOTest {
             fixture.ato.setMovementAuthority(mission.revision, 5.0)
             assertNull(fixture.ato.currentMission, "submission is queued, not evidence of activation")
             if (stale) fixture.world.onOwnerForTest { train.moveTrainForward(1.0); train.commit() }
-            val before = train.publishedFrameForTest.head
+            val before = train.physicsSnapshotForTest.head
             fixture.world.physicsCoordinator.start()
             repeat(2) { fixture.world.physicsCoordinator.stepSimulation(50.0).await() }
             if (stale) {
                 assertTrue(fixture.coordinator.isStalled)
                 assertTrue(fixture.coordinator.lastStall?.message?.contains("formation Mission origin changed before activation") == true)
                 assertNull(fixture.ato.currentMission)
-                assertEquals(before, train.publishedFrameForTest.head)
-                assertEquals(0.0, train.publishedFrameForTest.speedMetersPerSecond)
+                assertEquals(before, train.physicsSnapshotForTest.head)
+                assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond)
             } else {
                 assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
                 assertSame(mission, fixture.ato.currentMission)
-                assertTrue(train.publishedFrameForTest.head != before, "the activated mission must drive real Core publication")
-                assertEquals(anchor.facing, train.publishedFrameForTest.head.facing)
+                assertTrue(train.physicsSnapshotForTest.head != before, "the activated mission must drive real Core publication")
+                assertEquals(anchor.facing, train.physicsSnapshotForTest.head.facing)
             }
         }
     }
@@ -1312,25 +1312,25 @@ class SimpleATOTest {
         repeat(6000) { tick ->
             tickAndPublish(fixture.ato, 50.0)
             if ((tick < 100 && tick % 10 == 0) || tick % 500 == 0) trace +=
-                "tick=$tick speed=${fixture.train.speed} handle=${actuator.selectedHandle} head=${fixture.train.head.location.arcLength - origin} " +
+                "tick=$tick speed=${fixture.train.physicsSnapshotForTest.speedMetersPerSecond} handle=${actuator.selectedHandle} head=${fixture.train.head.location.arcLength - origin} " +
                     "device=${actuator.dynamicsDeviceStateFor(source)} demand=${fixture.ato.runtimeDiagnostics.permittedSpeedMetersPerSecond}"
             assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
             val progress = fixture.train.head.location.arcLength - origin
             assertTrue(progress <= 100.3 + 1e-6, "actual head crossed independent authority: $progress")
-            peak = maxOf(peak, fixture.train.speed)
+            peak = maxOf(peak, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         }
         assertTrue(peak > 1.0, "held-brake departure must not remain neutral: peak=$peak\n${trace.joinToString("\n")}")
         assertEquals(100.0, fixture.train.head.location.arcLength - origin, 0.15)
-        assertTrue(fixture.ato.isStopped(fixture.train.speed))
+        assertTrue(fixture.ato.isStopped(fixture.train.physicsSnapshotForTest.speedMetersPerSecond))
     }
 
     @Test
     fun `world Stall retains real EB travel until planning resumes and leaves queued work untouched`() {
         val fixture = fixture("stall-odometer")
-        val origin = fixture.train.publishedFrameForTest.head.arcLengthInAbMeters
+        val origin = fixture.train.physicsSnapshotForTest.head.arcLengthInAbMeters
         authorizeMovement(fixture)
         repeat(40) { tickAndPublish(fixture.ato, 50.0) }
-        assertTrue(fixture.train.speed > 1.0)
+        assertTrue(fixture.train.physicsSnapshotForTest.speedMetersPerSecond > 1.0)
         val mission = fixture.ato.currentMission
         val before = fixture.ato.publishedState
         fixture.coordinator.stall(work.art1st.javarailways.simpleato.api.ato.AtoStallReport(
@@ -1338,9 +1338,9 @@ class SimpleATOTest {
             null, null, null, null, emptyMap()))
         fixture.ato.setSpeedLimit("queued-during-stall", 0.0)
         repeat(100) { tickAndPublish(fixture.ato, 50.0) }
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(fixture.ato.lifetimeTravelDistanceMeters > before.lifetimeTravelDistanceMeters)
-        assertEquals(fixture.train.publishedFrameForTest.head.arcLengthInAbMeters - origin,
+        assertEquals(fixture.train.physicsSnapshotForTest.head.arcLengthInAbMeters - origin,
             fixture.ato.lifetimeTravelDistanceMeters, 1e-9)
         assertSame(mission, fixture.ato.currentMission)
         assertFalse(fixture.ato.runtimeDiagnostics.constraints.any { it.contains("queued-during-stall") })

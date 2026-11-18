@@ -296,7 +296,7 @@ internal object TimetableMetadataValidator {
                         TrainSelector.AnyTrain -> when(take) {
                             is TimetableAction.TakeFromDepot -> take.selector.matches(world.simpleAtoWorldData.candidateFacts(train),train.cars.size)
                             is TimetableAction.TakeFromWaypoint -> {
-                                val head = train.publishedFrame?.head ?: return@filter false
+                                val head = train.physicsSnapshot?.head ?: return@filter false
                                 take.wayPointIds.any { id ->
                                     val point=world.simpleAtoWorldData.destinations[id]
                                     point != null && point.railId == head.railId &&

@@ -48,7 +48,7 @@ class RailDirectionRestrictionTest {
         val train = createTrainWithConfig("one-way-boundary", first, world, listOf(17.2))
         train.world.onOwnerForTest {
             train.setLocation(second.viewAB.getRailLocationAt(5.0))
-            assertEquals(first.id, train.tailLocation.rail.id)
+            assertEquals(first.id, train.tail.location.rail.id)
             AsyncTickTestSupport.run { train.moveTrainForward(0.54) }
             train.commit()
         }

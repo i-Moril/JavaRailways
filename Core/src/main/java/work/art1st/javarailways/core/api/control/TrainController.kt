@@ -3,6 +3,7 @@ package work.art1st.javarailways.core.api.control
 import work.art1st.javarailways.core.api.util.tick.Synchronizable
 import work.art1st.javarailways.core.api.util.tick.TickProfiled
 import work.art1st.javarailways.core.api.util.tick.TickingObject
+import work.art1st.javarailways.core.api.physics.rail.RailView
 import work.art1st.javarailways.core.api.physics.train.Train
 import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import work.art1st.javarailways.core.api.physics.train.Car
@@ -32,7 +33,7 @@ abstract class TrainController(
     private val speedBuffer = CommitBuffer(0.0)
     private var speedDirty: Boolean = false
 
-    /** Published speed in metres per second. The setter is available to controller subclasses. */
+    /** Controller speed buffer in metres per second. Read [Train.physicsSnapshot] for world-committed speed. */
     var speed: Double
         get() = speedBuffer.get()
         protected set(value) {
@@ -42,6 +43,20 @@ abstract class TrainController(
 
     protected val activeSpeed: Double
         get() = if (speedDirty) speedBuffer.getActive() else speedBuffer.get()
+
+    /**
+     * The live rail view from this Core train's operating head location buffer. Sample this
+     * during the worker's control calculation when using live rail metadata or continuations.
+     *
+     * @throws IllegalStateException if the controlled train is not a Core train.
+     */
+    protected val headRailView: RailView
+        get() {
+            val controlledTrain = train as? CoreTrain
+                ?: error("Reading the live head rail view requires a Core train")
+            return controlledTrain.head.location.railView
+        }
+
     private val reverseRequestLock = Any()
     private var pendingReverseRequests = 0
     private var pendingReverse: CompletableFuture<Unit>? = null

@@ -1195,7 +1195,7 @@ class TimetableValidator(
                     val selector = it
                     val origins = depotValidationOrigins(selector).map { point -> point.point.destinationId }.toSet()
                     val candidates = world.allTrains.filter { train ->
-                        val frame = train.publishedFrame ?: return@filter false
+                        val frame = train.physicsSnapshot ?: return@filter false
                         selector.matches(world.simpleAtoWorldData.candidateFacts(train), train.cars.size) &&
                             origins.any { id -> world.wayPoints[id]?.let { origin ->
                                 frame.head.railId == origin.railId &&
@@ -1411,7 +1411,7 @@ class TimetableValidator(
         world.simpleAtoWorldData.depots.stablingPoints(selector.depotId).filter { point ->
             val waypoint = world.wayPoints[point.point.destinationId] ?: return@filter false
             world.allTrains.any { train ->
-                val frame = train.publishedFrame ?: return@any false
+                val frame = train.physicsSnapshot ?: return@any false
                 frame.head.railId == waypoint.railId &&
                     abs(frame.head.arcLengthInAbMeters - waypoint.arcLength) <= 0.5 &&
                     selector.matches(world.simpleAtoWorldData.candidateFacts(train), train.cars.size)

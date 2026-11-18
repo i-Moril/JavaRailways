@@ -1,6 +1,6 @@
 package work.art1st.javarailways.core.persistence
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import kotlinx.serialization.SerializationException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -77,11 +77,11 @@ class WorldPersistenceRoundTripTest {
                 assertEquals(originalCarIds, restoredTrain.cars.map { it.id })
                 assertEquals("persist-t1", restoredTrain.composition.units.single().unitId)
                 assertEquals(sourceTrain.composition, restoredTrain.composition)
-                assertEquals(sourceTrain.composition, restoredTrain.publishedFrameForTest.composition)
-                assertEquals(18.0, restoredTrain.publishedFrameForTest.head.arcLengthInAbMeters, 1e-9)
-                assertEquals(10.0, restoredTrain.publishedFrameForTest.tail.arcLengthInAbMeters, 1e-9)
+                assertEquals(sourceTrain.composition, restoredTrain.physicsSnapshotForTest.composition)
+                assertEquals(18.0, restoredTrain.physicsSnapshotForTest.head.arcLengthInAbMeters, 1e-9)
+                assertEquals(10.0, restoredTrain.physicsSnapshotForTest.tail.arcLengthInAbMeters, 1e-9)
                 assertEquals(14.0, restoredTrain.cars.single().position.x(), 1e-9)
-                assertEquals(ViewDirection.AB, restoredTrain.publishedFrameForTest.head.facing)
+                assertEquals(ViewDirection.AB, restoredTrain.physicsSnapshotForTest.head.facing)
                 assertEquals(false, restoredTrain.isReversed)
             }
         }

@@ -164,7 +164,7 @@ class TrainControlManager internal constructor(
             null
         }
         val transferOwner = playerId.toString()
-        val transferSpeedMetersPerSecond = coreTrain.speed
+        val transferSpeedMetersPerSecond = coreTrain.controller?.speed ?: 0.0
         val timetableMode = when (val transfer =
             coreTrain.world.simpleAtoWorldData.dispatcher.enterManualRoutedControl(
                 coreTrain.world,

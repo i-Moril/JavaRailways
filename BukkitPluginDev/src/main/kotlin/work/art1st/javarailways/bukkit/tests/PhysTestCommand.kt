@@ -233,17 +233,20 @@ class PhysTestCommand(
     }
 
     private fun showInfo(sender: Player, world: CoreWorld) {
-        val t = train
+        val t = train?.physicsSnapshot
         if (t == null) { sender.sendMessage("No train"); return }
-        sender.sendMessage("--- ${t.id} ---")
-        sender.sendMessage("  speed=${"%.2f".format(t.speed)} m/s  derailed=${t.isDerailed}")
+        sender.sendMessage("--- ${t.trainId} ---")
+        sender.sendMessage("  speed=${"%.2f".format(t.speedMetersPerSecond)} m/s  derailed=${t.derailed}")
         for ((i, car) in t.cars.withIndex()) {
+            val state = car.state
+            val bogieA = car.bogies[0]
+            val bogieB = car.bogies[1]
             sender.sendMessage("  car$i pos=(%.1f,%.1f,%.1f) dir=(%.2f,%.2f,%.2f)".format(
-                car.position.x(), car.position.y(), car.position.z(),
-                car.direction.x(), car.direction.y(), car.direction.z()))
+                state.positionX, state.positionY, state.positionZ,
+                state.directionX, state.directionY, state.directionZ))
             sender.sendMessage("    bA=(%.1f,%.1f,%.1f)  bB=(%.1f,%.1f,%.1f)".format(
-                car.bogieA.position.x(), car.bogieA.position.y(), car.bogieA.position.z(),
-                car.bogieB.position.x(), car.bogieB.position.y(), car.bogieB.position.z()))
+                bogieA.positionX, bogieA.positionY, bogieA.positionZ,
+                bogieB.positionX, bogieB.positionY, bogieB.positionZ))
         }
     }
 

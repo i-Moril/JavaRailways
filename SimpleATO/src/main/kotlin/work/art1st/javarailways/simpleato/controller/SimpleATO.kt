@@ -45,7 +45,6 @@ import work.art1st.javarailways.simpleato.api.station.StationCallResolutionFailu
 import work.art1st.javarailways.simpleato.api.station.StationCallSubmissionResult
 import work.art1st.javarailways.simpleato.timetable.LineMaximumSpeedResolver
 import work.art1st.javarailways.simpleato.timetable.TimetableService
-import work.art1st.javarailways.basic.api.ato.nativeHeadSpeedLimitContext
 import work.art1st.javarailways.basic.api.ato.nativeRailSpeedLimit
 import work.art1st.javarailways.basic.api.rail.OperationalSpeedLimitTransition
 import work.art1st.javarailways.basic.api.rail.railObjects
@@ -265,7 +264,7 @@ class SimpleATO(
         signalSnapshots: TrainRestrictionSnapshotProvider,
         inspectionBinding: InspectionRuntime.TrainBinding = world.simpleAtoWorldData.inspectionRuntime.bindingFor(train.id)
     ) {
-        val frame = requireNotNull(train.publishedFrame)
+        val frame = requireNotNull(train.physicsSnapshot)
         val previous = restrictionRoute
         val oldSegments = previous?.frozenRoute?.selection?.route?.segments
         val newSegments = route.selection.route.segments
@@ -504,7 +503,7 @@ class SimpleATO(
         physical.world.physicsCoordinator.ensureBetweenFrames("SimpleATO.retireMissionForFormation")
         check(physical.world.getTrain(train.id) === physical && physical.controller === this &&
             physical.hasFormationMovementHold) { "formation retirement requires the current structurally held controller" }
-        val frame = checkNotNull(physical.publishedFrame) { "formation retirement requires a published train" }
+        val frame = checkNotNull(physical.physicsSnapshot) { "formation retirement requires a published train" }
         check(!frame.derailed && frame.speedMetersPerSecond == 0.0 &&
             (frame.headTraversal + frame.tailTraversal).none { it.startArcLengthInAbMeters != it.endArcLengthInAbMeters } &&
             frame.cars.all { car -> (car.bogies + car.state).all {
@@ -556,7 +555,7 @@ class SimpleATO(
     override fun processPendingCommands() {
         missionCommands.drain().lastOrNull()?.command?.let { mission ->
             (mission.origin as? work.art1st.javarailways.simpleato.api.mission.AtoMissionOrigin.Physical)?.let { origin ->
-                check(train.publishedFrame?.head == origin.position) { "formation Mission origin changed before activation" }
+                check(train.physicsSnapshot?.head == origin.position) { "formation Mission origin changed before activation" }
             }
             constraintManager.remove(MISSION_OWNER)
             missionProgressMeters = 0.0
@@ -582,7 +581,7 @@ class SimpleATO(
                 resolved = resolved,
                 missionLayout = stationMissionLayout,
                 projectedProgressMeters = stationMissionLayout.project(
-                    requireNotNull(train.publishedFrame).head
+                    requireNotNull(train.physicsSnapshot).head
                 )
             )
             activeCurrentStationCall = resolved
@@ -702,7 +701,7 @@ class SimpleATO(
         missionProgressMeters = activeLifetimeTravelDistance - missionStartLifetimeTravelDistanceMeters
         val restriction = restrictionRoute
         val hasClearanceRequirements = restriction?.inspectionBinding?.entryClearances?.sourceIds?.isNotEmpty() == true
-        val frame = requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" }
+        val frame = requireNotNull(train.physicsSnapshot) { "ATO requires a published frame for ${train.id}" }
         val progress = restriction?.let { restrictionRouteProgress(it, frame) }
         missionRouteLayout?.let { layout ->
             missionProjectedProgressMeters = if (restriction?.missionRevision == layout.mission.revision) {
@@ -808,7 +807,7 @@ class SimpleATO(
             world.getTrain(train.id) === train) {
             "operational protection handoff requires the same exact physical train"
         }
-        val frame = requireNotNull(train.publishedFrame)
+        val frame = requireNotNull(train.physicsSnapshot)
         check(!frame.derailed && frame.speedMetersPerSecond == 0.0 &&
             (frame.headTraversal + frame.tailTraversal).all { it.startArcLengthInAbMeters == it.endArcLengthInAbMeters } &&
             frame.cars.all { car -> (car.bogies + car.state).all {
@@ -1220,15 +1219,15 @@ class SimpleATO(
     }
 
     private fun synchronizeInfrastructureLimitWithHead() {
-        val head = nativeHeadSpeedLimitContext(train)
+        val head = headRailView
         val railChanged = infrastructureLimitRailId != head.rail.id
-        val directionChanged = infrastructureLimitDirection != head.facing
+        val directionChanged = infrastructureLimitDirection != head.viewDirection
         if (!infrastructureLimitInitialized || railChanged || directionChanged) {
             activeInfrastructureLimitMetersPerSecond =
                 nativeRailSpeedLimit(head.rail)
             infrastructureLimitInitialized = true
             infrastructureLimitRailId = head.rail.id
-            infrastructureLimitDirection = head.facing
+            infrastructureLimitDirection = head.viewDirection
         }
     }
 

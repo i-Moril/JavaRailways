@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.core.physics.train.commitControllerForTest
 import kotlinx.serialization.json.JsonObject
 import work.art1st.javarailways.simpleato.api.timetable.*
@@ -120,7 +120,7 @@ class TimetableStationCallDispatcherTest {
             val origin = f.dispatcher.captureUnitDisplays(world).single()
             assertEquals("end", origin.currentRun!!.terminalStationId)
             assertEquals(listOf("origin-call", "central-call", "end-call"), origin.display!!.plannedStops.map { it.call.id })
-            assertEquals(f.train.publishedFrameForTest.cars.map { it.carId }, origin.carIds)
+            assertEquals(f.train.physicsSnapshotForTest.cars.map { it.carId }, origin.carIds)
             if (explicitUnitTrip) assertEquals("trip", origin.display.operationalTripId)
             else {
                 assertEquals(f.train.composition.units.map { it.unitId }, world.simpleAtoWorldData.depots.allFixedUnits().map { it.id })
@@ -149,7 +149,7 @@ class TimetableStationCallDispatcherTest {
                     assertNull(context.doorSide,"actual departure clears the origin's effective opening side")
                 }
                 if (context.progress == TimetableDisplayProgress(TimetableDisplayPhase.AT_STATION,1)) {
-                    assertEquals(0.0,f.train.publishedFrameForTest.speedMetersPerSecond)
+                    assertEquals(0.0,f.train.physicsSnapshotForTest.speedMetersPerSecond)
                     assertEquals(DoorSide.NONE,context.doorSide)
                     val target = (f.train.controller as SimpleATO).currentMission?.legs?.lastOrNull()?.point?.target?.id
                     if (target == "end@one") arrivedCentralWithFutureMission = true
@@ -180,7 +180,7 @@ class TimetableStationCallDispatcherTest {
             initialActions = listOf(TimetableAction.OpenDoors(), TimetableAction.CloseDoors))
         val world = fixture.world
         world.onOwnerForTest {
-            val carIds = fixture.train.publishedFrameForTest.cars.map { it.carId }
+            val carIds = fixture.train.physicsSnapshotForTest.cars.map { it.carId }
             assertEquals(fixture.train.composition.units.single().unitId,
                 fixture.dispatcher.captureUnitDisplays(world).single().unitId)
             val contextless = fixture.dispatcher.captureUnitDisplays(world).single()
@@ -199,9 +199,9 @@ class TimetableStationCallDispatcherTest {
         for (tick in 0 until 1000) {
             gateway.tickets.toList().forEach { it.succeed() }
             fixture.tick()
-            if (fixture.train.publishedFrameForTest.speedMetersPerSecond > 0.0) break
+            if (fixture.train.physicsSnapshotForTest.speedMetersPerSecond > 0.0) break
         }
-        assertTrue(fixture.train.publishedFrameForTest.speedMetersPerSecond > 0.0, "real controller must have departed the origin")
+        assertTrue(fixture.train.physicsSnapshotForTest.speedMetersPerSecond > 0.0, "real controller must have departed the origin")
         world.onOwnerForTest {
             val moved = fixture.dispatcher.captureUnitDisplays(world).single()
             assertEquals(fixture.train.composition.units.single().unitId,moved.unitId)
@@ -245,13 +245,13 @@ class TimetableStationCallDispatcherTest {
             fixture.tick()
             val status = fixture.dispatcher.status(id) ?: break
             if (status.routeGrantActive && status.state == TimetableServiceRunState.DWELLING &&
-                fixture.train.speed == 0.0
+                fixture.train.physicsSnapshotForTest.speedMetersPerSecond == 0.0
             ) break
         }
         val status = fixture.dispatcher.status(id)!!
         assertEquals(TimetableServiceRunState.DWELLING, status.state)
         assertTrue(status.routeGrantActive)
-        assertEquals(0.0, fixture.train.speed, 1.0e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
 
         assertEquals(1, world.onOwnerForTest {
             fixture.dispatcher.forceDiscardTimetables(world, setOf("tt"), true)
@@ -288,12 +288,12 @@ class TimetableStationCallDispatcherTest {
         assertEquals(listOf(TrainOperation.OpenDoors(DoorSide.RIGHT)), gateway.requests.map { it.operation })
         repeat(5) { fixture.tick() }
         assertEquals(TimetableServiceRunState.WAITING_DOOR_OPERATION, fixture.dispatcher.status(id)!!.state)
-        assertEquals(0.0, fixture.train.speed, 1e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1e-9)
         gateway.tickets[0].succeed()
         fixture.tick()
         assertEquals(TrainOperation.CloseDoors(DoorSide.BOTH), gateway.requests[1].operation)
         repeat(5) { fixture.tick() }
-        assertEquals(0.0, fixture.train.speed, 1e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1e-9)
         gateway.tickets[1].succeed()
         repeat(1500) { if (fixture.dispatcher.status(id)!!.state != TimetableServiceRunState.COMPLETED) fixture.tick() }
         assertEquals(TimetableServiceRunState.COMPLETED, fixture.dispatcher.status(id)!!.state)
@@ -339,7 +339,7 @@ class TimetableStationCallDispatcherTest {
         fixture.tick()
         assertTrue(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
         assertTrue(fixture.dispatcher.status(TimetableServiceRunId("tt", "service"))!!.message!!.contains("door closing"))
-        assertEquals(0.0, fixture.train.speed, 1e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1e-9)
     }
 
     @Test fun `ordinary door pending timeout cancels and fails without launching movement`() {
@@ -363,7 +363,7 @@ class TimetableStationCallDispatcherTest {
         gateway.tickets.last().fail("close animation failed")
         fixture.tick()
         assertTrue(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
-        assertEquals(0.0, fixture.train.speed, 1e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1e-9)
     }
 
     @Test fun `completed canonical arrival establishes default side and reversal swaps it`() {
@@ -490,7 +490,7 @@ class TimetableStationCallDispatcherTest {
                 if(request.operation is TrainOperation.CloseDoors && closedAt==null)closedAt=status.timetableElapsedTicks
                 gateway.tickets[index].succeed()
             }
-            if(closedAt!=null && status.timetableElapsedTicks<1000L)assertEquals(0.0,fixture.train.speed,1e-8)
+            if(closedAt!=null && status.timetableElapsedTicks<1000L)assertEquals(0.0,fixture.train.physicsSnapshotForTest.speedMetersPerSecond,1e-8)
             if(status.state==TimetableServiceRunState.COMPLETED)break
         }
         assertNotNull(openedAt)
@@ -518,7 +518,7 @@ class TimetableStationCallDispatcherTest {
             fixture.tick()
             val status = fixture.dispatcher.status(id)!!
             if (gateway.requests.isNotEmpty() && closeTick == null) closeTick = status.timetableElapsedTicks
-            assertEquals(0.0, fixture.train.speed, 1e-8)
+            assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1e-8)
             assertFalse(status.state == TimetableServiceRunState.COMPLETED)
         }
         assertEquals(60L, closeTick)
@@ -671,7 +671,7 @@ class TimetableStationCallDispatcherTest {
         repeat(49) { fixture.tick(); assertEquals(0, starts) }
         repeat(10) { fixture.tick() }
         assertEquals(1, starts)
-        assertEquals(0.0, fixture.train.speed, 1e-8)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1e-8)
     }
 
     @Test fun `origin station program after reversal does not recheck the old head waypoint`() {
@@ -725,7 +725,7 @@ class TimetableStationCallDispatcherTest {
             }
             override fun start(parameters: JsonObject, context: TimetableRuntimeContext): TimetableExtensionActionStartResult {
                 assertEquals(observed.size + 1, validations)
-                assertEquals(kotlinx.serialization.json.JsonPrimitive(fixture.train.publishedFrameForTest.trainName), parameters["name"])
+                assertEquals(kotlinx.serialization.json.JsonPrimitive(fixture.train.physicsSnapshotForTest.trainName), parameters["name"])
                 assertEquals(kotlinx.serialization.json.JsonPrimitive(cars.size), parameters["cars"])
                 observed += parameters
                 return TimetableExtensionActionStartResult.Accepted(object : TimetableExtensionActionTicket {
@@ -762,7 +762,7 @@ class TimetableStationCallDispatcherTest {
         assertTrue(reversing)
         assertTrue(fixture.train.isReversed)
         assertEquals(TimetableServiceRunState.COMPLETED,fixture.dispatcher.status(id)!!.state)
-        assertEquals(0.0,fixture.train.speed,1e-8)
+        assertEquals(0.0,fixture.train.physicsSnapshotForTest.speedMetersPerSecond,1e-8)
         assertFalse(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
 
@@ -787,7 +787,7 @@ class TimetableStationCallDispatcherTest {
             if (gateway.requests.isNotEmpty()) {
                 val actualArc = fixture.train.head.location.arcLengthIn(ViewDirection.AB)
                 if (stoppedArrivalArc == null) stoppedArrivalArc = actualArc
-                assertEquals(0.0, fixture.train.speed, 1e-8)
+                assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1e-8)
                 assertEquals(checkNotNull(stoppedArrivalArc), actualArc, 1e-8, "train moved after terminal door operation began")
             }
             gateway.tickets.forEach { it.succeed() }
@@ -798,7 +798,7 @@ class TimetableStationCallDispatcherTest {
         assertTrue(status.message.orEmpty().contains("successful door closing"),status.toString())
         assertEquals(1,gateway.requests.size)
         assertTrue(gateway.requests.single().operation is TrainOperation.OpenDoors)
-        assertEquals(0.0,fixture.train.speed,1e-8)
+        assertEquals(0.0,fixture.train.physicsSnapshotForTest.speedMetersPerSecond,1e-8)
         assertNotNull(stoppedArrivalArc)
         assertEquals(checkNotNull(stoppedArrivalArc),fixture.train.head.location.arcLengthIn(ViewDirection.AB),1e-8)
     }
@@ -858,7 +858,7 @@ class TimetableStationCallDispatcherTest {
         assertEquals(1,gateway.requests.size)
         fixture.dispatcher.cancelPendingActionsForShutdown(fixture.world)
         assertEquals(TrainOperationTicketState.CANCELLED,gateway.tickets.single().snapshot().state)
-        assertEquals(0.0,fixture.train.speed,1e-8)
+        assertEquals(0.0,fixture.train.physicsSnapshotForTest.speedMetersPerSecond,1e-8)
     }
 
     @Test fun `station program failure leaves departure hold and cancels every live operation`() {
@@ -872,7 +872,7 @@ class TimetableStationCallDispatcherTest {
         gateway.tickets.single().fail("blocked door")
         fixture.tick()
         assertEquals(TimetableServiceRunState.FAILED,fixture.dispatcher.status(id)!!.state)
-        assertEquals(0.0,fixture.train.speed,1e-8)
+        assertEquals(0.0,fixture.train.physicsSnapshotForTest.speedMetersPerSecond,1e-8)
         assertEquals(1,gateway.requests.size)
     }
 
@@ -997,7 +997,7 @@ class TimetableStationCallDispatcherTest {
                 val ato = fixture.train.controller as SimpleATO
                 AsyncTickTestSupport.run { ato.tick(50.0) }
                 ato.commitControllerForTest()
-                if (fixture.train.speed == 0.0 && fixture.train.head.location.arcLength > fixture.targetArc - 1.0) {
+                if (fixture.train.physicsSnapshotForTest.speedMetersPerSecond == 0.0 && fixture.train.head.location.arcLength > fixture.targetArc - 1.0) {
                     fixture.world.onOwnerForTest {
                         fixture.train.moveTrainForward(3.0)
                         fixture.train.commit()
@@ -1214,7 +1214,7 @@ class TimetableStationCallDispatcherTest {
         var status = fixture.dispatcher.status(id)!!
         while (status.timetableElapsedTicks < 300L) {
             assertEquals(TimetableServiceRunState.WAITING_TIMETABLE_TIME, status.state)
-            assertEquals(0.0, fixture.train.speed, 1.0e-9)
+            assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
             fixture.tick()
             status = fixture.dispatcher.status(id)!!
         }
@@ -1255,7 +1255,7 @@ class TimetableStationCallDispatcherTest {
             if (status.state == TimetableServiceRunState.DOORS_CLOSING && !closingCompleted) {
                 assertEquals(2, gateway.requests.size)
                 assertTrue(gateway.requests.last().operation is TrainOperation.CloseDoors)
-                assertEquals(0.0, fixture.train.speed)
+                assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
                 gateway.tickets.last().succeed()
                 closingCompleted = true
             }
@@ -1532,7 +1532,7 @@ class TimetableStationCallDispatcherTest {
         assertEquals(TimetableServiceRunState.FAILED, status.state)
         assertEquals(TrainOperationTicketState.CANCELLED, status.operationTicketState)
         assertTrue(status.berthHeld)
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(status.message!!.contains("timed out"))
         repeat(20) { fixture.tick() }
         assertEquals(TimetableServiceRunState.FAILED, fixture.dispatcher.status(id)?.state)
@@ -1627,7 +1627,7 @@ class TimetableStationCallDispatcherTest {
         assertEquals(TimetableServiceRunState.FAILED, status.state)
         assertEquals(TrainOperationTicketState.FAILED, status.operationTicketState)
         assertFalse(status.state == TimetableServiceRunState.DEPARTING)
-        assertEquals(0.0, fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(status.berthHeld)
         assertTrue(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
         assertEquals("TrainOperationFailure", fixture.world.simpleAtoWorldData.atoCoordinator.lastStall?.errorType)
@@ -1967,7 +1967,7 @@ class TimetableStationCallDispatcherTest {
         assertTrue(TimetableServiceRunState.READY_TO_DEPART in observed)
         assertTrue(TimetableServiceRunState.DEPARTING in observed)
         assertEquals(TimetableServiceRunState.WAITING_ROUTE, dispatcher.status(mainId)?.state)
-        assertEquals(0.0, mainTrain.speed)
+        assertEquals(0.0, mainTrain.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(dispatcher.status(mainId)?.berthHeld == true)
         assertTrue(dispatcher.status(blockerId)?.routeGrantActive == true)
         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled)
@@ -2052,7 +2052,7 @@ class TimetableStationCallDispatcherTest {
         assertTrue(dispatcher.status(firstId)?.berthHeld == true)
         assertTrue(dispatcher.status(secondId)?.berthHeld == true)
         assertTrue(dispatcher.saveCheckpoint().runs.all { it.stationCallSubmittedToAto == true })
-        assertEquals(0.0, secondTrain.speed, 1.0e-9)
+        assertEquals(0.0, secondTrain.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
 
         assertTrue(world.onOwnerForTest { dispatcher.stopService(world, firstId) })
         tick(firstTrain.controller as SimpleATO)

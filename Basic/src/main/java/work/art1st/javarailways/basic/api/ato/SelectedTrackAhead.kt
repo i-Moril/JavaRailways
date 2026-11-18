@@ -1,6 +1,7 @@
 package work.art1st.javarailways.basic.api.ato
 
 import work.art1st.javarailways.basic.api.rail.RailObjectStore
+import work.art1st.javarailways.basic.control.effectiveControlSpeed
 import work.art1st.javarailways.core.api.physics.World
 import work.art1st.javarailways.core.api.physics.rail.RailObject
 import work.art1st.javarailways.core.api.physics.rail.RailObjectLifecycleState
@@ -166,7 +167,11 @@ fun observeTrackObjects(
                 snapshot = RailObjectSnapshot.capture(railObject, view.viewDirection),
                 distanceMeters = distance,
                 relativeSpeedMetersPerSecond = otherTrain?.let {
-                    val speedAlongRoute = if (trainEnd.location.facing == view.viewDirection) it.speed else 0.0
+                    val speedAlongRoute = if (trainEnd.location.facing == view.viewDirection) {
+                        effectiveControlSpeed(it)
+                    } else {
+                        0.0
+                    }
                     speedAlongRoute - observerSpeedMetersPerSecond
                 }
             )

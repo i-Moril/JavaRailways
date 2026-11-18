@@ -37,11 +37,11 @@ class CoreTrainPersistenceStateTest {
             train.setControllerForTest(controller)
             val coordinator = world.physicsCoordinator
             coordinator.start()
-            var previousFrame = train.publishedFrameForTest
+            var previousFrame = train.physicsSnapshotForTest
             repeat(6) { tick ->
                 val ticket = coordinator.stepSimulation(50.0)
                 val metrics = ticket.completion.get(5, TimeUnit.SECONDS)
-                val frame = train.publishedFrameForTest
+                val frame = train.physicsSnapshotForTest
                 assertEquals(tick + 1, controller.ticks, "controller must actually run")
                 assertEquals(ticket.epoch, metrics.epoch)
                 assertEquals(ticket.epoch, frame.physicsEpoch)
@@ -84,8 +84,8 @@ class CoreTrainPersistenceStateTest {
                 assertTrue(expected.lengthSquared() > 1.0, "expected test train to be away from origin")
                 assertEquals(0.0, actual.distance(expected), 1e-9)
                 assertEquals(Vector3d(75.0, 0.0, 0.0), actual)
-                assertEquals(80.0, loadedTrain.publishedFrameForTest.head.arcLengthInAbMeters, 1e-9)
-                assertEquals(70.0, loadedTrain.publishedFrameForTest.tail.arcLengthInAbMeters, 1e-9)
+                assertEquals(80.0, loadedTrain.physicsSnapshotForTest.head.arcLengthInAbMeters, 1e-9)
+                assertEquals(70.0, loadedTrain.physicsSnapshotForTest.tail.arcLengthInAbMeters, 1e-9)
             }
         }
     }

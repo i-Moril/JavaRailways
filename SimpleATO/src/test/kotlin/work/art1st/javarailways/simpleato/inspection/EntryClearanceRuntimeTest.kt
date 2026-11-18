@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.inspection
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -213,7 +213,7 @@ class EntryClearanceRuntimeTest {
             assertEquals(1, envelopeLengths.distinct().size)
             floorTokens.forEach { assertSame(floorTokens.first(), it, "unchanged conservative geometry must reuse compiled floors") }
             assertEquals(1, calls, "continuous straight motion alone must not wake unchanged signal readiness")
-            assertNull(host.bindingFor(train.id).currentTrainLength(null, train.id, train.publishedFrameForTest.physicsEpoch))
+            assertNull(host.bindingFor(train.id).currentTrainLength(null, train.id, train.physicsSnapshotForTest.physicsEpoch))
         } finally {
             world.physicsCoordinator.close()
             (world.tickManager as? AutoCloseable)?.close()

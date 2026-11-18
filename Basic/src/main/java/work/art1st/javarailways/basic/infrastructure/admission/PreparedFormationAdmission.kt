@@ -326,7 +326,7 @@ internal class PreparedFormationAdmission(
         val observation = latestObservation() ?: return reject("no coherent formation observation")
         if (observation.stamp.worldId != worldId) return reject("formation belongs to another world")
         val frames = bindings.map { binding ->
-            val frame = host.getTrain(binding.grant.trainId)?.publishedFrame ?: return reject("source train is absent")
+            val frame = host.getTrain(binding.grant.trainId)?.physicsSnapshot ?: return reject("source train is absent")
             if (!matchesObservation(frame, observation) || !stopped(frame)) return reject("sources must be coherently stopped")
             if (!bodyCovered(frame, binding)) return reject("source body is not covered by its retained grant")
             frame
@@ -446,8 +446,8 @@ internal class PreparedFormationAdmission(
         if (intent == null || state.phase != FormationChangePhase.PUBLICATION_SEALED ||
             state.bindings.any { it.isInvalidated() } ||
             setOf(event.firstTrain.id, event.secondTrain.id) != state.sources.map { it.trainId }.toSet() ||
-            identity(checkNotNull(event.firstTrain.publishedFrame)) !in state.sources ||
-            identity(checkNotNull(event.secondTrain.publishedFrame)) !in state.sources) {
+            identity(checkNotNull(event.firstTrain.physicsSnapshot)) !in state.sources ||
+            identity(checkNotNull(event.secondTrain.physicsSnapshot)) !in state.sources) {
             event.reject("physical link does not match the sealed fixed event")
             return
         }
@@ -462,7 +462,7 @@ internal class PreparedFormationAdmission(
             return
         }
         val target = if (firstApproaches) event.secondTrain else event.firstTrain
-        val targetFrame = checkNotNull(target.publishedFrame)
+        val targetFrame = checkNotNull(target.physicsSnapshot)
         if (!samePlacement(targetFrame, intent.proof.stationaryFrame)) {
             event.reject("stationary participant moved from the prepared contact geometry")
             return
@@ -505,7 +505,7 @@ internal class PreparedFormationAdmission(
         }
         val state = participants.single()
         if (state.intent !is FixedFormationChangeIntent.Couple ||
-            event.movementHold == null || listOf(identity(checkNotNull(event.train.publishedFrame))) != state.outputs) {
+            event.movementHold == null || listOf(identity(checkNotNull(event.train.physicsSnapshot))) != state.outputs) {
             recovery(state, "published coupling does not match the prepared held output")
             return
         }
@@ -518,8 +518,8 @@ internal class PreparedFormationAdmission(
         if (event.world !== world) return
         val state = participating(event.train.id) ?: return
         if (state.intent !is FixedFormationChangeIntent.Split || event.retainedMovementHold == null ||
-            event.separatedMovementHold == null || listOf(identity(checkNotNull(event.train.publishedFrame)),
-                identity(checkNotNull(event.separatedTrain.publishedFrame))) != state.outputs) {
+            event.separatedMovementHold == null || listOf(identity(checkNotNull(event.train.physicsSnapshot)),
+                identity(checkNotNull(event.separatedTrain.physicsSnapshot))) != state.outputs) {
             recovery(state, "published split does not match both prepared held outputs")
             return
         }
@@ -542,7 +542,7 @@ internal class PreparedFormationAdmission(
                 continue
             }
             if (state.phase == FormationChangePhase.PHYSICAL_OBSERVED || state.phase == FormationChangePhase.OUTPUTS_HELD) {
-                val outputFrames = state.outputs.map { world?.getTrain(it.trainId)?.publishedFrame }
+                val outputFrames = state.outputs.map { world?.getTrain(it.trainId)?.physicsSnapshot }
                 if (outputFrames.any { it == null } || outputFrames.filterNotNull().map(::identity) != state.outputs ||
                     outputFrames.filterNotNull().any { !stopped(it) }) {
                     recovery(state, "formation outputs differ from the committed physical evidence")
@@ -550,10 +550,10 @@ internal class PreparedFormationAdmission(
                     state.phase = FormationChangePhase.OUTPUTS_HELD
                 }
             } else if (!unchangedSourceIdentities(state) || state.sources.any {
-                    world?.getTrain(it.trainId)?.publishedFrame?.derailed != false
+                    world?.getTrain(it.trainId)?.physicsSnapshot?.derailed != false
                 }) {
                 val details = state.sources.joinToString("; ") { source ->
-                    val frame = world?.getTrain(source.trainId)?.publishedFrame
+                    val frame = world?.getTrain(source.trainId)?.physicsSnapshot
                     when {
                         frame == null -> "${source.trainId}: missing"
                         frame.derailed -> "${source.trainId}: derailed (${frame.derailReason}), speed=${frame.speedMetersPerSecond}"
@@ -563,9 +563,9 @@ internal class PreparedFormationAdmission(
                 }
                 recovery(state, "source disappeared or changed without matched physical publication: $details")
             } else if (state.intent is FixedFormationChangeIntent.Couple &&
-                (!samePlacement(checkNotNull(world?.getTrain(state.intent.proof.request.stationaryTrainId)?.publishedFrame),
+                (!samePlacement(checkNotNull(world?.getTrain(state.intent.proof.request.stationaryTrainId)?.physicsSnapshot),
                     state.intent.proof.stationaryFrame) || state.approachGrant?.let { grant ->
-                    world?.getTrain(grant.trainId)?.publishedFrame?.speedMetersPerSecond?.let {
+                    world?.getTrain(grant.trainId)?.physicsSnapshot?.speedMetersPerSecond?.let {
                         it > checkNotNull(grant.maximumSpeedMetersPerSecond)
                     } != false
                 } == true)) {
@@ -697,7 +697,7 @@ internal class PreparedFormationAdmission(
             current.cars == original.cars
 
     private fun unchangedSourceIdentities(state: State): Boolean = state.sources.all { expected ->
-        world?.getTrain(expected.trainId)?.publishedFrame?.let(::identity) == expected
+        world?.getTrain(expected.trainId)?.physicsSnapshot?.let(::identity) == expected
     }
 
     /** Queued Core publication runs before the host refreshes its external observation. */
@@ -714,7 +714,7 @@ internal class PreparedFormationAdmission(
                 claims.none { it.owner == owner && it.footprint.resources.toSet() == resources + otherOriginals }
             }) return false
         return state.frames.zip(state.bindings).all { (original, binding) ->
-            val current = world.getTrain(original.trainId)?.publishedFrame ?: return false
+            val current = world.getTrain(original.trainId)?.physicsSnapshot ?: return false
             publication.trains.any { it === current } && samePlacement(current, original) &&
                 current.bodyTraversal == original.bodyTraversal && current.occupiedIntervals == original.occupiedIntervals &&
                 stopped(current) && bodyCovered(current, binding)
@@ -724,7 +724,7 @@ internal class PreparedFormationAdmission(
     private fun unchangedStoppedSources(state: State): Boolean {
         val observation = latestObservation() ?: return false
         return state.bindings.none { it.isInvalidated() } && state.frames.all { original ->
-            val current = world?.getTrain(original.trainId)?.publishedFrame ?: return false
+            val current = world?.getTrain(original.trainId)?.physicsSnapshot ?: return false
             identity(current) == identity(original) && current.head == original.head && current.tail == original.tail &&
                 stopped(current) && matchesObservation(current, observation)
         }

@@ -42,7 +42,7 @@ internal class FixedFormationOutputHandoff private constructor(
         (world as? CoreWorld)?.physicsCoordinator?.ensureBetweenFrames("formation output reversal publication")
         check(trainId !in recordedReversals) { "output reversal already recorded" }
         val train = checkNotNull(world.getTrain(trainId)) as work.art1st.javarailways.core.physics.train.CoreTrain
-        check(train.hasFormationMovementHold && train.publishedFrame?.speedMetersPerSecond == 0.0)
+        check(train.hasFormationMovementHold && train.physicsSnapshot?.speedMetersPerSecond == 0.0)
         val token = checkNotNull(reversing[trainId])
         val updated = depots.recordPendingFormationReversal(token, physical(), directions())
         currentOwners[trainId] = updated.owner

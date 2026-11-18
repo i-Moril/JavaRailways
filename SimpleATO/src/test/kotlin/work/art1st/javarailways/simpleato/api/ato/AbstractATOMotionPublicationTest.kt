@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.api.ato
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.core.physics.train.commitControllerForTest
 import work.art1st.javarailways.core.physics.train.setControllerForTest
 
@@ -111,7 +111,7 @@ class AbstractATOMotionPublicationTest {
                 atoCoordinator
             )
             train.setControllerForTest(ato)
-            val startX = train.headLocation.position.x()
+            val startX = train.physicsSnapshotForTest.head.arcLengthInAbMeters
             val initial = ato.initialTrainFrame
             physics.start()
             fun step() {
@@ -123,21 +123,21 @@ class AbstractATOMotionPublicationTest {
 
             step()
 
-            assertEquals(startX + 0.00125, train.headLocation.position.x(), 1.0e-9)
-            assertEquals(0.05, train.publishedFrameForTest.speedMetersPerSecond, 1.0e-12)
-            assertSame(train.publishedFrame, ato.currentTrainFrame)
-            assertEquals(train.publishedFrameForTest.head, ato.currentTrainFrame.head)
-            assertEquals(train.publishedFrameForTest.tail, ato.currentTrainFrame.tail)
+            assertEquals(startX + 0.00125, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 1.0e-9)
+            assertEquals(0.05, train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-12)
+            assertSame(train.physicsSnapshot, ato.currentTrainFrame)
+            assertEquals(train.physicsSnapshotForTest.head, ato.currentTrainFrame.head)
+            assertEquals(train.physicsSnapshotForTest.tail, ato.currentTrainFrame.tail)
             assertTrue(ato.currentTrainFrame.bodyTraversal.isNotEmpty())
-            val moving = train.publishedFrameForTest
+            val moving = train.physicsSnapshotForTest
             assertFrameVelocity(train, 0.05)
 
             ato.failValidation = true
             step()
 
             assertTrue(atoCoordinator.isStalled)
-            assertEquals(0.0, train.publishedFrameForTest.speedMetersPerSecond, 0.0)
-            assertSame(train.publishedFrame, ato.currentTrainFrame)
+            assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond, 0.0)
+            assertSame(train.physicsSnapshot, ato.currentTrainFrame)
             assertSame(initial, atoCoordinator.lastStall!!.initialTrain)
             assertSame(moving, atoCoordinator.lastStall!!.currentTrain)
             assertEquals(0.05, moving.speedMetersPerSecond)
@@ -157,7 +157,7 @@ class AbstractATOMotionPublicationTest {
         train: work.art1st.javarailways.core.physics.train.CoreTrain,
         expectedX: Double
     ) {
-        train.publishedFrameForTest.cars.single().let { car ->
+        train.physicsSnapshotForTest.cars.single().let { car ->
             assertEquals(expectedX, car.state.velocityX, 1.0e-12)
             car.bogies.forEach { bogie ->
                 assertEquals(expectedX, bogie.velocityX, 1.0e-12)

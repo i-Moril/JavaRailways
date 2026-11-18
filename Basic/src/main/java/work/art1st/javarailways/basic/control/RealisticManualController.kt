@@ -27,7 +27,7 @@ class RealisticManualController(
     controlProfile: TrainDynamicsProfile,
     carProfiles: List<CarDynamicsProfile>,
     gravityMetersPerSecondSquared: Double,
-    initialSpeedMetersPerSecond: Double = train.speed,
+    initialSpeedMetersPerSecond: Double = effectiveControlSpeed(train),
     profileResolver: ((Car) -> CarDynamicsProfile?)? = null,
     initialDeviceSource: DynamicsProfileSource? = null
 ) : TrainController(train), DynamicsProfileSource, TrainConfigurationController {

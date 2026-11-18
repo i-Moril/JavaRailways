@@ -8,6 +8,8 @@ import org.joml.Vector3d
 import org.joml.Vector3dc
 import work.art1st.javarailways.bukkit.BukkitPlugin
 import work.art1st.javarailways.bukkit.extension.bukkitWorldDataOrNull
+import work.art1st.javarailways.bukkit.util.locationIn
+import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import work.art1st.javarailways.core.physics.CoreWorld
 import work.art1st.javarailways.core.physics.train.CoreTrain
 import work.art1st.javarailways.core.physics.train.SavedTrainV1
@@ -18,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Visual marker for trains that failed restore/update or are derailed.
  *
  * Rendering can be unavailable for a broken train because car transforms may fail before the
- * Bukkit model tree is built. This marker uses saved/live bogie and train-end positions instead,
+ * Bukkit model tree is built. This marker uses saved/committed bogie and train-end positions instead,
  * so operators can still find the problematic consist in-world.
  */
 object AbnormalTrainMarker {
@@ -65,9 +67,10 @@ object AbnormalTrainMarker {
     }
 
     fun tick(coreWorld: CoreWorld, bukkitWorld: BukkitWorld, nowMs: Long = System.currentTimeMillis()) {
-        coreWorld.allTrains.forEach { train ->
-            if (train.isDerailed) {
-                val marker = markersFor(bukkitWorld).getOrPut(train.id) { Marker(train.id, "derailed") }
+        val trains = coreWorld.latestWorldFrame().trains
+        trains.forEach { train ->
+            if (train.derailed) {
+                val marker = markersFor(bukkitWorld).getOrPut(train.trainId) { Marker(train.trainId, "derailed") }
                 if (marker.reason != "derailed") marker.reason = "derailed"
                 marker.staticPositions = null
             }
@@ -75,29 +78,29 @@ object AbnormalTrainMarker {
 
         val worldMarkers = markers[bukkitWorld.uid] ?: return
         if (worldMarkers.isEmpty()) return
-        val liveById = coreWorld.allTrains.associateBy { it.id }
+        val trainsById = trains.associateBy { it.trainId }
         val iterator = worldMarkers.iterator()
         while (iterator.hasNext()) {
             val (_, marker) = iterator.next()
-            val liveTrain = liveById[marker.trainId]
-            if (liveTrain == null && marker.staticPositions == null) {
+            val frame = trainsById[marker.trainId]
+            if (frame == null && marker.staticPositions == null) {
                 iterator.remove()
                 continue
             }
             if (nowMs - marker.lastSpawnMs < SPAWN_INTERVAL_MS) continue
             marker.lastSpawnMs = nowMs
-            val positions = liveTrain?.let(::trainMarkerPositions) ?: marker.staticPositions.orEmpty()
+            val positions = frame?.let { trainMarkerPositions(coreWorld, it) } ?: marker.staticPositions.orEmpty()
             spawnMarkers(bukkitWorld, positions)
         }
     }
 
-    private fun trainMarkerPositions(train: CoreTrain): List<Vector3d> {
+    private fun trainMarkerPositions(world: CoreWorld, train: TrainFrameSnapshot): List<Vector3d> {
         val positions = mutableListOf<Vector3d>()
-        runCatching { positions.add(Vector3d(train.head.location.position)) }
-        runCatching { positions.add(Vector3d(train.tail.location.position)) }
+        runCatching { train.head.locationIn(world)?.let { positions.add(Vector3d(it.position)) } }
+        runCatching { train.tail.locationIn(world)?.let { positions.add(Vector3d(it.position)) } }
         train.cars.forEach { car ->
-            car.bogies.forEach { bogie -> positions.add(Vector3d(bogie.position)) }
-            val carPosition = car.position
+            car.bogies.forEach { bogie -> positions.add(bogie.positionVector()) }
+            val carPosition = car.state.positionVector()
             if (carPosition.lengthSquared() > 1e-9) positions.add(Vector3d(carPosition))
         }
         return distinctPositions(positions)

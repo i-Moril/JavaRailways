@@ -1,6 +1,6 @@
 package work.art1st.javarailways.simpleato.admission
 
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.basic.api.ato.CarDynamicsProfile
 import work.art1st.javarailways.basic.api.ato.TrainDynamicsProfile
 import org.junit.jupiter.api.Assertions.*
@@ -49,12 +49,12 @@ class AdmittedCouplingPhysicalIntegrationTest {
     @ValueSource(booleans = [false, true])
     fun `real contact grant obeys independent zero cap then physically couples`(curved: Boolean) {
         Fixture(curved).use { f ->
-            val before = f.moving.publishedFrameForTest.head
+            val before = f.moving.physicsSnapshotForTest.head
             f.red(true)
             f.physics.start()
             repeat(12) { f.tick() }
-            assertEquals(before, f.moving.publishedFrameForTest.head)
-            assertEquals(0.0, f.moving.publishedFrameForTest.speedMetersPerSecond)
+            assertEquals(before, f.moving.physicsSnapshotForTest.head)
+            assertEquals(0.0, f.moving.physicsSnapshotForTest.speedMetersPerSecond)
             assertEquals(2, f.world.allTrains.size)
             val owners = f.world.infrastructureCoordination.claimSnapshots().map { it.owner }.toSet()
             f.red(false)
@@ -72,14 +72,14 @@ class AdmittedCouplingPhysicalIntegrationTest {
                     f.tick()
                     if (steps < 20 || steps % 50 == 0) {
                         val diagnostics = f.ato.runtimeDiagnostics
-                        trace += "step=$steps head=${f.moving.publishedFrameForTest.head} speed=${f.moving.speed} " +
+                        trace += "step=$steps head=${f.moving.physicsSnapshotForTest.head} speed=${f.moving.physicsSnapshotForTest.speedMetersPerSecond} " +
                             "selected=${f.actuator.selectedHandle} " +
                             "device=${f.actuator.dynamicsDeviceStateFor(f.moving.cars.first())} " +
                             "cap=${diagnostics.permittedSpeedMetersPerSecond} " +
                             "remaining=${diagnostics.movementAuthorityLimitMeters - (diagnostics.projectedProgressMeters ?: 0.0)}"
                     }
-                    peakSpeed = maxOf(peakSpeed, f.moving.publishedFrameForTest.speedMetersPerSecond)
-                    assertTrue(f.moving.publishedFrameForTest.speedMetersPerSecond <= CAP + 0.01)
+                    peakSpeed = maxOf(peakSpeed, f.moving.physicsSnapshotForTest.speedMetersPerSecond)
+                    assertTrue(f.moving.physicsSnapshotForTest.speedMetersPerSecond <= CAP + 0.01)
                 }
             }
             assertTrue(peakSpeed > CAP * 0.5, "real handle dynamics must accelerate the physical body")
@@ -88,7 +88,7 @@ class AdmittedCouplingPhysicalIntegrationTest {
             assertSame(f.moving, f.world.allTrains.single())
             assertEquals(setOf("moving-car", "target-car"), f.moving.cars.map { it.id }.toSet())
             assertTrue(f.moving.movementHeld)
-            assertEquals(0.0, f.moving.publishedFrameForTest.speedMetersPerSecond)
+            assertEquals(0.0, f.moving.physicsSnapshotForTest.speedMetersPerSecond)
             assertEquals(owners, f.world.infrastructureCoordination.claimSnapshots().map { it.owner }.toSet())
             assertEquals(FormationChangePhase.OUTPUTS_HELD, f.owner {
                 assertInstanceOf(FormationChangeResult.Accepted::class.java,
@@ -107,7 +107,7 @@ class AdmittedCouplingPhysicalIntegrationTest {
             f.red(true)
             f.physics.start()
             repeat(4) { f.tick() }
-            val before = f.moving.publishedFrameForTest.head
+            val before = f.moving.physicsSnapshotForTest.head
             f.owner {
                 f.target.setLocation(RailLocationWithFacing(f.rail.viewAB, 110.6))
                 f.target.commitMaintenancePlacement()
@@ -116,8 +116,8 @@ class AdmittedCouplingPhysicalIntegrationTest {
             assertFalse(f.owner { f.world.validateCouplingApproach(f.proof) })
             f.red(false)
             repeat(30) { f.tick() }
-            assertEquals(before, f.moving.publishedFrameForTest.head)
-            assertEquals(0.0, f.moving.publishedFrameForTest.speedMetersPerSecond)
+            assertEquals(before, f.moving.physicsSnapshotForTest.head)
+            assertEquals(0.0, f.moving.physicsSnapshotForTest.speedMetersPerSecond)
             assertEquals(2, f.world.allTrains.size)
             assertTrue(f.ato.runtimeDiagnostics.permittedSpeedMetersPerSecond == 0.0)
             assertTrue(f.stalls.any { it == "coupling target moved or approaching speed exceeded its admitted cap" },
@@ -190,7 +190,7 @@ class AdmittedCouplingPhysicalIntegrationTest {
         private val movingOwner = InfrastructureOwner("test:owner/moving", 1)
         val operation = owner {
             fun source(train: CoreTrain, sourceOwner: InfrastructureOwner): RouteGrantSnapshot {
-                val frame = train.publishedFrameForTest
+                val frame = train.physicsSnapshotForTest
                 return assertInstanceOf(RouteAdmissionResult.Granted::class.java, runtime.request(requester,
                     RouteResourceIntent("test:request/${train.id}", sourceOwner, train.id, observation.stamp,
                         RouteSnapshot("test:source/${train.id}", 1, world.topologyState.revision,

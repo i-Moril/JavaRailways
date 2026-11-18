@@ -28,15 +28,19 @@
 
 世界快照与 ATO 发布部分已验证。Core 633 项、Basic 526 项、SimpleATO 919 项、BukkitPlugin 978 项、SimpleSignals 672 项、WebUI 后端 71 项和 TunnelBridgeBuilder 34 项通过。WebUI 前端离线构建与 537 项测试通过。BukkitPlugin 启用仓库 S100 模型的停车精度实验，六个场景全部通过。Core、Basic 与 SimpleATO Dokka、Java 模块外消费者编译及模块边界检查通过。
 
-范围待确认：独立的位置、速度和占用属性仍直接取物理缓冲。将这些属性也迁到世界帧会同时改变一部分 worker 和帧间调用方的读时机。
+独立速度、端点位置和占用属性已收回，单车快照属性已改为 Train.physicsSnapshot。同步调用方迁到现有快照值。控制器通过受保护的 headRailView 取得原限速采样点的实际轨道和朝向，前视与接管保留当前绑定的控制速度。
+
+复验 7 个 JVM 模块共 3,832 项通过，BukkitPluginDev 编译通过。Java 消费者、Core／Basic／SimpleATO Dokka、模块边界及 S100 六个停车场景均通过。回归覆盖控制器解绑后快照保持原引用、跟车和控制初速度取零，以及 BA 方向位置投影。
 
 - 原样保留：RailwayWorldFrameSnapshot、TrainFrameSnapshot、CarFrameSnapshot、RailwayOccupancySnapshot 的值用途与世界 Pre/Post 时序。
-- 简化后公开：World 完整世界快照查询。Train.publishedFrame 保留签名，从相同世界快照按车取值。多车查询捕获一次。
+- 简化后公开：World.latestWorldFrame() 和 Train.physicsSnapshot。两个入口从相同的世界发布根取值，多车查询捕获一次。
 - 转 Internal：单车计算暂存、候选构建、处理器注册、渲染通知。收回独立公开发布。
 - 迁移：PhysicsCoordinator、CoreWorld 及建车、移除、反向、TP、编组发布路径。Basic SpeedSafetyMonitor 显式接收本轮单车候选，SignalEpochRuntime 继续处理完整候选。ATO 在 worker 准备控制结果，使用世界成功提交的边界决定结果与停站通知的可见性。Bukkit RailMapPreviewService 从同一世界快照读取。Dispatcher 保持原帧间读点。
 - 校验：:Core:test :Basic:test :SimpleATO:test :BukkitPlugin:test，以及渲染和 WebUI 相关测试。验证提交前、提交后、失败、帧间变更和渲染通知，无未提交的新单车状态泄漏。
 
 ## 4. Core · 单车 TP 与 SimpleATO 批量摆位
+
+已确认停帧由调用方负责。现有维护摆位当场切换车端位置和轨道索引。worker 内摆位的支持批次待定。该路径需沿用普通物理步的暂存和统一交付，使同轮其他车辆持续读取旧位置。
 
 - 原样保留：RailPositionSnapshot、RailInterval、整车摆位算法、停帧范围内统一发布与失败回滚。
 - 简化后公开：Train.canTeleport(target)、Train.teleport(target)、目标占用只读查询。普通可摆位查询只判断选定轨道的整车几何，跨列车政策由调用方负责。

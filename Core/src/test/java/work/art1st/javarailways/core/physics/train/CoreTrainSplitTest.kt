@@ -23,7 +23,9 @@ import work.art1st.javarailways.core.api.control.ControllerConsistState
 import work.art1st.javarailways.core.api.control.PreparedControllerStateUpdate
 import work.art1st.javarailways.core.api.physics.train.Car
 import work.art1st.javarailways.core.api.physics.exception.CannotCreateTrainException
+import work.art1st.javarailways.core.api.physics.rail.RailInterval
 import work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot
+import work.art1st.javarailways.core.api.physics.rail.ViewDirection
 import work.art1st.javarailways.core.api.physics.train.Train
 import work.art1st.javarailways.core.api.physics.train.TrainExtension
 import work.art1st.javarailways.core.api.threading.host.ThreadGuardHost
@@ -123,8 +125,8 @@ class CoreTrainSplitTest {
                             assertNull(world.getTrain("admission-suffix"))
                         } else {
                             val detached = executeSplit(train, "car-2", "admission-suffix")
-                            assertEquals(previous.epoch, train.publishedFrameForTest.physicsEpoch)
-                            assertEquals(previous.epoch, detached.publishedFrameForTest.physicsEpoch)
+                            assertEquals(previous.epoch, train.physicsSnapshotForTest.physicsEpoch)
+                            assertEquals(previous.epoch, detached.physicsSnapshotForTest.physicsEpoch)
                         }
                     }
                     // Listener assertions belong outside dispatch, whose exception isolation must
@@ -151,8 +153,8 @@ class CoreTrainSplitTest {
     ) = withConsist { world, _, train ->
         if (originalReversed) reverse(train)
         val originalCars = train.cars.toList()
-        val originalStates = train.publishedFrameForTest.cars
-        val originalFrame = train.publishedFrameForTest
+        val originalStates = train.physicsSnapshotForTest.cars
+        val originalFrame = train.physicsSnapshotForTest
         var decision: TrainSplitEvent? = null
         var success: TrainSplitSuccessEvent? = null
         var successCalls = 0
@@ -171,10 +173,10 @@ class CoreTrainSplitTest {
                 val detached = it.separatedTrain as CoreTrain
                 completeAtSuccess = world.getTrain(train.id) === train &&
                     world.getTrain(detached.id) === detached &&
-                    train.publishedFrameForTest.reversed == retainedReversed &&
-                    detached.publishedFrameForTest.reversed == separatedReversed &&
-                    train.publishedFrameForTest.cars.map { car -> car.carId } == listOf("car-0", "car-1") &&
-                    detached.publishedFrameForTest.cars.map { car -> car.carId } == listOf("car-2", "car-3") &&
+                    train.physicsSnapshotForTest.reversed == retainedReversed &&
+                    detached.physicsSnapshotForTest.reversed == separatedReversed &&
+                    train.physicsSnapshotForTest.cars.map { car -> car.carId } == listOf("car-0", "car-1") &&
+                    detached.physicsSnapshotForTest.cars.map { car -> car.carId } == listOf("car-2", "car-3") &&
                     train.cars.all { car -> car.isOwnedByPublicationStream(train.publicationStreamId) } &&
                     detached.cars.all { car -> car.isOwnedByPublicationStream(detached.publicationStreamId) } &&
                     world.drainPublishedTrainFrames().map { frame -> frame.trainId }.toSet() == setOf(train.id, detached.id)
@@ -189,25 +191,25 @@ class CoreTrainSplitTest {
             assertEquals(separatedReversed, detached.isReversed)
             assertEquals(originalCars.take(2), train.cars)
             assertEquals(originalCars.drop(2), detached.cars)
-            assertEquals(originalFrame.physicsEpoch, train.publishedFrameForTest.physicsEpoch)
-            assertEquals(originalFrame.physicsEpoch, detached.publishedFrameForTest.physicsEpoch)
-            assertCarFramesEqual(originalStates, train.publishedFrameForTest.cars + detached.publishedFrameForTest.cars)
+            assertEquals(originalFrame.physicsEpoch, train.physicsSnapshotForTest.physicsEpoch)
+            assertEquals(originalFrame.physicsEpoch, detached.physicsSnapshotForTest.physicsEpoch)
+            assertCarFramesEqual(originalStates, train.physicsSnapshotForTest.cars + detached.physicsSnapshotForTest.cars)
             listOf(train, detached).forEach { result ->
-                assertEquals(result.isReversed, result.publishedFrameForTest.reversed)
+                assertEquals(result.isReversed, result.physicsSnapshotForTest.reversed)
                 assertEquals(result.isReversed, result.cars.first().isReversed)
                 assertEquals(
                     RailPositionSnapshot.capture(result.head.location, result.head.location.facing),
-                    result.publishedFrameForTest.head
+                    result.physicsSnapshotForTest.head
                 )
                 assertEquals(
                     RailPositionSnapshot.capture(result.tail.location, result.tail.location.facing),
-                    result.publishedFrameForTest.tail
+                    result.physicsSnapshotForTest.tail
                 )
-                assertEquals(result.head.location.facing, result.publishedFrameForTest.bodyTraversal.single().facing)
-                assertEquals(result.publishedFrameForTest.tail.arcLengthInAbMeters,
-                    result.publishedFrameForTest.bodyTraversal.single().startArcLengthInAbMeters, 1e-9)
-                assertEquals(result.publishedFrameForTest.head.arcLengthInAbMeters,
-                    result.publishedFrameForTest.bodyTraversal.single().endArcLengthInAbMeters, 1e-9)
+                assertEquals(result.head.location.facing, result.physicsSnapshotForTest.bodyTraversal.single().facing)
+                assertEquals(result.physicsSnapshotForTest.tail.arcLengthInAbMeters,
+                    result.physicsSnapshotForTest.bodyTraversal.single().startArcLengthInAbMeters, 1e-9)
+                assertEquals(result.physicsSnapshotForTest.head.arcLengthInAbMeters,
+                    result.physicsSnapshotForTest.bodyTraversal.single().endArcLengthInAbMeters, 1e-9)
                 result.cars.forEach { car ->
                     assertEquals(result.head.location.facing, car.bogieA.location.facing)
                     assertEquals(0.0, car.bogieA.direction.distance(originalCars.first().bogieA.direction), 1e-9)
@@ -336,7 +338,7 @@ class CoreTrainSplitTest {
         withConsist { world, rail, train ->
             if (reversed) reverse(train)
             val originalStorageOrder = train.cars.toList()
-            val originalFrame = train.publishedFrameForTest
+            val originalFrame = train.physicsSnapshotForTest
             val sourceExtension = RecordingSplitExtension()
             train.extensionDataContainer.setExtensionDataAt(2, sourceExtension)
 
@@ -353,24 +355,28 @@ class CoreTrainSplitTest {
             assertEquals(setOf(train, separated), world.allTrains.toSet())
             assertEquals(4, rail.trains.size)
             assertEquals(setOf(train, separated), rail.trains.map { it.train }.toSet())
-            assertEquals(train.cars.map { it.id }, train.publishedFrameForTest.cars.map { it.carId })
-            assertEquals(separated.cars.map { it.id }, separated.publishedFrameForTest.cars.map { it.carId })
-            assertEquals(originalFrame.revision + 1L, train.publishedFrameForTest.revision)
-            assertEquals(originalFrame.physicsEpoch, train.publishedFrameForTest.physicsEpoch)
+            assertEquals(train.cars.map { it.id }, train.physicsSnapshotForTest.cars.map { it.carId })
+            assertEquals(separated.cars.map { it.id }, separated.physicsSnapshotForTest.cars.map { it.carId })
+            assertEquals(originalFrame.revision + 1L, train.physicsSnapshotForTest.revision)
+            assertEquals(originalFrame.physicsEpoch, train.physicsSnapshotForTest.physicsEpoch)
             assertEquals(
                 RailPositionSnapshot.capture(train.head.location, train.head.location.facing),
-                train.publishedFrameForTest.head
+                train.physicsSnapshotForTest.head
             )
             assertEquals(
                 RailPositionSnapshot.capture(train.tail.location, train.tail.location.facing),
-                train.publishedFrameForTest.tail
+                train.physicsSnapshotForTest.tail
             )
-            assertEquals(train.occupiedRailIntervals, train.publishedFrameForTest.occupiedIntervals)
-            assertEquals(separated.occupiedRailIntervals, separated.publishedFrameForTest.occupiedIntervals)
-            assertTrue(train.publishedFrameForTest.bodyTraversal.isNotEmpty())
-            assertTrue(separated.publishedFrameForTest.bodyTraversal.isNotEmpty())
-            assertTrue(train.publishedFrameForTest.sweptSpans.isNotEmpty())
-            assertTrue(separated.publishedFrameForTest.sweptSpans.isNotEmpty())
+            listOf(train, separated).forEach { output ->
+                val headArc = output.head.location.arcLengthIn(ViewDirection.AB)
+                val tailArc = output.tail.location.arcLengthIn(ViewDirection.AB)
+                val interval = RailInterval(rail.id, minOf(headArc, tailArc), maxOf(headArc, tailArc))
+                assertEquals(listOf(interval), output.physicsSnapshotForTest.occupiedIntervals)
+            }
+            assertTrue(train.physicsSnapshotForTest.bodyTraversal.isNotEmpty())
+            assertTrue(separated.physicsSnapshotForTest.bodyTraversal.isNotEmpty())
+            assertTrue(train.physicsSnapshotForTest.sweptSpans.isNotEmpty())
+            assertTrue(separated.physicsSnapshotForTest.sweptSpans.isNotEmpty())
             train.cars.forEach { car ->
                 assertSame(train, car.train)
                 assertTrue(car.isOwnedByPublicationStream(train.publicationStreamId))
@@ -390,8 +396,8 @@ class CoreTrainSplitTest {
             assertEquals("separated", sourceExtension.observedNewId)
             val mailboxFrames = world.drainPublishedTrainFrames().associateBy { it.trainId }
             assertEquals(setOf(train.id, separated.id), mailboxFrames.keys)
-            assertSame(train.publishedFrameForTest, mailboxFrames[train.id])
-            assertSame(separated.publishedFrameForTest, mailboxFrames[separated.id])
+            assertSame(train.physicsSnapshotForTest, mailboxFrames[train.id])
+            assertSame(separated.physicsSnapshotForTest, mailboxFrames[separated.id])
 
             world.onOwnerForTest { world.unregisterTrain(train) }
             train.cars.forEach { assertNull(it.train) }
@@ -432,9 +438,9 @@ class CoreTrainSplitTest {
                     train.setControllerForTest(ConstantSpeedController(train, 10.0))
                     coordinator.start()
                     val completedEpoch = coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS).epoch
-                    assertEquals(completedEpoch, train.publishedFrameForTest.physicsEpoch)
-                    assertEquals(10.0, train.publishedFrameForTest.speedMetersPerSecond)
-                    assertTrue(train.publishedFrameForTest.cars.all { it.state.velocityX > 0.0 })
+                    assertEquals(completedEpoch, train.physicsSnapshotForTest.physicsEpoch)
+                    assertEquals(10.0, train.physicsSnapshotForTest.speedMetersPerSecond)
+                    assertTrue(train.physicsSnapshotForTest.cars.all { it.state.velocityX > 0.0 })
 
                     lateinit var separated: CoreTrain
                     var coherentAtSuccess = false
@@ -442,7 +448,7 @@ class CoreTrainSplitTest {
                     withEvents(onDecision = { it.requestRetainedDirection(reverseRetained) }, onSuccess = { event ->
                         val observation = world.latestWorldFrame()
                         coherentAtSuccess = listOf(event.train, event.separatedTrain).all { result ->
-                            val frame = result.publishedFrameForTest
+                            val frame = result.physicsSnapshotForTest
                             observation.trains.any { it === frame } && frame != null &&
                                 observation.occupancy.blockingTrainIds(frame.occupiedIntervals).contains(result.id)
                         }
@@ -456,19 +462,19 @@ class CoreTrainSplitTest {
                     assertFalse(requireNotNull(deferredRename).isDone, "success callback submission belongs to the next batch")
                     assertEquals("stopped-separated", separated.name)
 
-                    assertEquals(completedEpoch, train.publishedFrameForTest.physicsEpoch)
-                    assertEquals(completedEpoch, separated.publishedFrameForTest.physicsEpoch)
-                    assertEquals(10.0, train.publishedFrameForTest.speedMetersPerSecond)
+                    assertEquals(completedEpoch, train.physicsSnapshotForTest.physicsEpoch)
+                    assertEquals(completedEpoch, separated.physicsSnapshotForTest.physicsEpoch)
+                    assertEquals(10.0, train.physicsSnapshotForTest.speedMetersPerSecond)
                     assertEquals(reverseRetained, train.isReversed)
                     assertTrue(train.controller is ConstantSpeedController)
-                    train.publishedFrameForTest.cars.forEach { car ->
+                    train.physicsSnapshotForTest.cars.forEach { car ->
                         assertEquals(if (reverseRetained) 0.0 else 10.0, car.state.velocityX, 1e-9)
                         car.bogies.forEach { bogie ->
                             assertEquals(if (reverseRetained) 0.0 else 10.0, bogie.velocityX, 1e-9)
                         }
                     }
-                    assertEquals(0.0, separated.publishedFrameForTest.speedMetersPerSecond)
-                    separated.publishedFrameForTest.cars.forEach { car ->
+                    assertEquals(0.0, separated.physicsSnapshotForTest.speedMetersPerSecond)
+                    separated.physicsSnapshotForTest.cars.forEach { car ->
                         assertEquals(0.0, car.state.velocityX)
                         assertEquals(0.0, car.state.velocityY)
                         assertEquals(0.0, car.state.velocityZ)
@@ -482,18 +488,18 @@ class CoreTrainSplitTest {
                         setOf(train.id, separated.id),
                         world.drainPublishedTrainFrames().mapTo(linkedSetOf()) { it.trainId }
                     )
-                    val retained = train.publishedFrameForTest
-                    val detached = separated.publishedFrameForTest
+                    val retained = train.physicsSnapshotForTest
+                    val detached = separated.physicsSnapshotForTest
                     world.onOwnerForTest { coordinator.drainBetweenFramesOperations() }
                     requireNotNull(deferredRename).get(5, TimeUnit.SECONDS)
                     assertEquals("After split", separated.name)
-                    assertSame(detached, separated.publishedFrameForTest)
+                    assertSame(detached, separated.physicsSnapshotForTest)
                     coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
-                    assertEquals(completedEpoch + 1L, train.publishedFrameForTest.physicsEpoch)
+                    assertEquals(completedEpoch + 1L, train.physicsSnapshotForTest.physicsEpoch)
                     assertEquals(retained.head.arcLengthInAbMeters + if (reverseRetained) -0.5 else 0.5,
-                        train.publishedFrameForTest.head.arcLengthInAbMeters, 1e-6)
-                    assertEquals(detached.head, separated.publishedFrameForTest.head)
-                    assertEquals("After split", separated.publishedFrameForTest.trainName)
+                        train.physicsSnapshotForTest.head.arcLengthInAbMeters, 1e-6)
+                    assertEquals(detached.head, separated.physicsSnapshotForTest.head)
+                    assertEquals("After split", separated.physicsSnapshotForTest.trainName)
                 }
             }
         }
@@ -531,11 +537,11 @@ class CoreTrainSplitTest {
                 atRest.completion.get(5, TimeUnit.SECONDS)
                 assertEquals(1, calls.get())
                 assertEquals(0, collisions.get(), "resting contact is not an impact")
-                val beforeClosing = separated.publishedFrameForTest
+                val beforeClosing = separated.physicsSnapshotForTest
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 assertEquals(2, calls.get())
                 assertEquals(beforeClosing.head.arcLengthInAbMeters + 0.1,
-                    separated.publishedFrameForTest.head.arcLengthInAbMeters, 1e-6)
+                    separated.physicsSnapshotForTest.head.arcLengthInAbMeters, 1e-6)
                 assertEquals(0, collisions.get(), "prepass still observes the previous stationary frame")
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 assertEquals(1, collisions.get(), "actual inward movement must be detected on the next prepass")
@@ -582,9 +588,9 @@ class CoreTrainSplitTest {
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 assertEquals(2, calls.get())
                 assertEquals(0, collisions.get())
-                assertTrue(listOf(train, separated).all { it.publishedFrameForTest.speedMetersPerSecond > 0.0 })
+                assertTrue(listOf(train, separated).all { it.physicsSnapshotForTest.speedMetersPerSecond > 0.0 })
                 assertFalse(world.latestWorldFrame().occupancy
-                    .blockingTrainIds(train.publishedFrameForTest.occupiedIntervals, train.id).contains(separated.id),
+                    .blockingTrainIds(train.physicsSnapshotForTest.occupiedIntervals, train.id).contains(separated.id),
                     "the two nonzero connectors must contact while body intervals remain apart")
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 assertEquals(1, collisions.get(), "any actual closing motion must count, even below geometry tolerance")
@@ -859,7 +865,7 @@ class CoreTrainSplitTest {
             assertSame(tail, train.tail)
             assertSame(headLocation, train.head.location)
             assertSame(tailLocation, train.tail.location)
-            assertSame(frame, train.publishedFrame)
+            assertSame(frame, train.physicsSnapshot)
             assertEquals(reversed, train.isReversed)
             assertEquals(carDirections, train.cars.map { it.isReversed })
             cars.flatMap { it.bogies }.zip(bogieLocations).forEach { (bogie, location) ->
@@ -885,7 +891,7 @@ class CoreTrainSplitTest {
                 tail = train.tail,
                 headLocation = train.head.location,
                 tailLocation = train.tail.location,
-                frame = train.publishedFrame,
+                frame = train.physicsSnapshot,
                 reversed = train.isReversed,
                 carDirections = train.cars.map { it.isReversed },
                 bogieLocations = train.cars.flatMap { it.bogies }.map { it.location },

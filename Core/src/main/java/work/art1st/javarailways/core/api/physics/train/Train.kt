@@ -3,8 +3,6 @@ package work.art1st.javarailways.core.api.physics.train
 import org.jetbrains.annotations.ApiStatus
 import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.api.physics.WorldElement
-import work.art1st.javarailways.core.api.physics.rail.RailInterval
-import work.art1st.javarailways.core.api.physics.rail.RailLocation
 import work.art1st.javarailways.core.api.util.Destroyable
 import work.art1st.javarailways.core.api.util.annotation.MainThread
 import work.art1st.javarailways.core.api.util.plugin.Extendable
@@ -14,8 +12,8 @@ import java.util.concurrent.Future
 /**
  * Ordered set of rigid cars moving along connected rails.
  *
- * Position and speed are published physics state. A platform renderer may commit the corresponding
- * visible entities later on its main thread.
+ * Read position, speed, and occupancy together from [physicsSnapshot]. A platform renderer may
+ * commit the corresponding visible entities later on its main thread.
  */
 interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExtension> {
     /** Stable runtime and persistence identity. */
@@ -29,7 +27,7 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
 
     /** Physical fixed-unit partition captured with the same immutable published frame. */
     val composition: TrainComposition
-        get() = requireNotNull(publishedFrame) { "Train composition requires a published frame" }.composition
+        get() = requireNotNull(physicsSnapshot) { "Train composition requires a published frame" }.composition
 
     /** Whether the operating direction is opposite to the stable [cars] order. */
     val isReversed: Boolean
@@ -37,9 +35,6 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
     /** Cars from the current operating head to tail, derived without introducing mutable state. */
     val operatingCars: List<Car>
         get() = if (isReversed) cars.asReversed() else cars
-
-    /** Published speed in metres per second; non-negative. */
-    val speed: Double
 
     /**
      * Current live controller binding, or null when none is installed. This constant-time identity
@@ -82,21 +77,12 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
     /** Number of cars. */
     val length: Int
 
-    /** Published location at the current head end. */
-    val headLocation: RailLocation
-
-    /** Published location at the current tail end. */
-    val tailLocation: RailLocation
-
-    /** Direction-independent conservative placement at the latest published epoch end, not its swept envelope. */
-    val occupiedRailIntervals: List<RailInterval>
-
     /**
      * This exact train's immutable record in its world's latest complete physics publication.
      * Returns null when that publication does not include this train or the implementation
      * does not publish frames. Capture the world frame once for a consistent multi-train query.
      */
-    val publishedFrame: TrainFrameSnapshot? get() = null
+    val physicsSnapshot: TrainFrameSnapshot? get() = null
 
     /** Move along the selected rail path by [deltaS] metres. Called by the owning physics worker. */
     fun moveTrainForward(deltaS: Double)

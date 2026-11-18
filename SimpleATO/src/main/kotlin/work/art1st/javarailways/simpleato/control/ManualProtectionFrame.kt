@@ -24,7 +24,7 @@ internal fun manualProtectionFrame(train: Train, capabilities: VehicleControlCap
                 "manual coupling contact geometry is no longer available"
             }
         }
-        val physicalFrame = requireNotNull(train.publishedFrame) { "manual ATP requires a published frame" }
+        val physicalFrame = requireNotNull(train.physicsSnapshot) { "manual ATP requires a published frame" }
         val bodyLimits = nativeBodySpeedLimits(train, physicalFrame)
         val horizon = maxOf(100.0, capabilities.maximumSpeedMetersPerSecond * 30.0)
         val segments = traceBoundedSelectedTrackAhead(train.world, physicalFrame.head, horizon, 256)

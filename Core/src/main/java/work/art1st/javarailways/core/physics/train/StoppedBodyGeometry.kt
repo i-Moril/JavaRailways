@@ -47,7 +47,7 @@ class StoppedBodyGeometry private constructor(private val world: World,
     private fun requireFrameConfiguration(frame: TrainFrameSnapshot, selected: List<Member>) {
         val expectedCarIds = selected.map { it.id }
         val current = requireNotNull(world.getTrain(frame.trainId)) { "stopped-body geometry train disappeared" }
-        require(frame === current.publishedFrame && frame.cars.map { it.carId } == expectedCarIds &&
+        require(frame === current.physicsSnapshot && frame.cars.map { it.carId } == expectedCarIds &&
             stoppedBody(frame) && current.cars.size == selected.size &&
             current.cars.zip(selected).all { (car, witness) -> car === witness.car && witness.unchanged() &&
                     (car.isReversed xor frame.reversed) == witness.orientationParity }) {
@@ -322,7 +322,7 @@ class StoppedBodyGeometry private constructor(private val world: World,
 
         fun capture(train: Train): StoppedBodyGeometry {
             require(train is CoreTrain) { "stopped-body geometry requires Core cars" }
-            val frame = requireNotNull(train.publishedFrame) { "stopped-body geometry requires a published train" }
+            val frame = requireNotNull(train.physicsSnapshot) { "stopped-body geometry requires a published train" }
             require(!frame.derailed && frame.speedMetersPerSecond == 0.0 && stoppedBody(frame) && frame.bodyTraversal.isNotEmpty())
             // Inclusive body-end bogies are supported. In either operating orientation,
             // tailOffset >= 0 and length-tailOffset > 0 (A>B); nonnegative connectors therefore
@@ -338,7 +338,7 @@ class StoppedBodyGeometry private constructor(private val world: World,
                     car.connectorLengthAtA, car.connectorLengthAtB, car.isReversed xor frame.reversed, java.util.List.copyOf(car.bogies))
             }
             require(members.map { it.id } == frame.cars.map { it.carId } && members.map { it.id }.distinct().size == members.size)
-            require(train.publishedFrame === frame) { "stopped-body publication changed during capture" }
+            require(train.physicsSnapshot === frame) { "stopped-body publication changed during capture" }
             val immutable = java.util.List.copyOf(members)
             return StoppedBodyGeometry(train.world, listOf(Root(frame, immutable)), immutable)
         }

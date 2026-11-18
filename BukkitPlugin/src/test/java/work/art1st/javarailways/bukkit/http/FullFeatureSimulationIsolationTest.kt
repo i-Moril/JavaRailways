@@ -32,7 +32,7 @@ import work.art1st.javarailways.core.api.util.tick.TickingObject
 import work.art1st.javarailways.core.physics.CoreWorld
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.physics.train.*
-import work.art1st.javarailways.core.physics.train.publishedFrameForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.simpleato.SimpleATOPlugin
 import work.art1st.javarailways.simpleato.SimpleATOWorldData
 import work.art1st.javarailways.simpleato.api.ato.AtoWorldCoordinator
@@ -86,7 +86,7 @@ class FullFeatureSimulationIsolationTest {
             OperationalDestinationService(source).register(OperationalDestination(
                 "station", terminalRail.id, 50.0, ViewDirection.AB, DestinationRole.Regular))
             val liveTrain = createTrainWithConfig("live-transient", rail, source, listOf(10.0))
-            val liveFrame = liveTrain.publishedFrameForTest
+            val liveFrame = liveTrain.physicsSnapshotForTest
             val feature = SimpleSignalsSimulationFeatureFactory.fourLightFeature(
                 signalPackDirectory, getViewsInOrder(rail, false).map { it.rail.id },
                 getViewsInOrder(rail, false).map { it.curve.totalArcLength }, 300.0)
@@ -155,7 +155,7 @@ class FullFeatureSimulationIsolationTest {
                     }
                 }
             }
-            assertSame(liveFrame, liveTrain.publishedFrameForTest)
+            assertSame(liveFrame, liveTrain.physicsSnapshotForTest)
             assertNull(liveTrain.controller)
             assertTrue(source.simpleAtoWorldData.dispatcher.statuses().isEmpty())
         }

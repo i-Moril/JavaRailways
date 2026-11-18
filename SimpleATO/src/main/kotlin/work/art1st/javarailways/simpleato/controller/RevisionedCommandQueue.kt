@@ -1,9 +1,9 @@
-package work.art1st.javarailways.basic.api.ato.command
+package work.art1st.javarailways.simpleato.controller
 
 import java.util.Collections
 
 /** Immutable command envelope ordered by a monotonic producer revision. */
-data class RevisionedCommand<C>(
+internal data class RevisionedCommand<C>(
     val revision: Long,
     val command: C
 ) {
@@ -12,7 +12,7 @@ data class RevisionedCommand<C>(
     }
 }
 
-enum class CommandOfferResult {
+internal enum class CommandOfferResult {
     ACCEPTED,
     STALE
 }
@@ -28,7 +28,7 @@ enum class CommandOfferResult {
  * This queue transfers immutable command values; it does not make a mutable command payload safe to
  * share between threads.
  */
-class RevisionedCommandQueue<C>(initialRevision: Long = -1L) {
+internal class RevisionedCommandQueue<C>(initialRevision: Long = -1L) {
     init {
         require(initialRevision >= -1L) { "initialRevision must be at least -1" }
     }

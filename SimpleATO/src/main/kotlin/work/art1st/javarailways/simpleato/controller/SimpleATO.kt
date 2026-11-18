@@ -15,8 +15,6 @@ import work.art1st.javarailways.simpleato.api.ato.MinimumConstraintPlanner
 import work.art1st.javarailways.basic.api.ato.TrainActuator
 import work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
 import work.art1st.javarailways.core.api.physics.train.Car
-import work.art1st.javarailways.basic.api.ato.command.CommandOfferResult
-import work.art1st.javarailways.basic.api.ato.command.RevisionedCommandQueue
 import work.art1st.javarailways.simpleato.api.constraint.AtoConstraint
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintKey
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintManager

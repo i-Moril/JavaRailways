@@ -233,6 +233,18 @@ Dispatcher的物理状态和状态展示必须直接读取当前Core帧，不依
 成功publication还记录本次已完成inspection的冻结route。新binding的Basic申请/推进/扩权必须等controller已检查该route，
 且完整publication包含所需horizon；不得用旧路线结果或上一个较短perception放宽准入。
 
+## 控制命令队列
+
+`RevisionedCommandQueue<C>` 位于 SimpleATO 的 `controller` 包。控制命令、任务和站点停靠各有一条队列，调用方继续使用控制器的提交方法。队列、`RevisionedCommand<C>` 和 `CommandOfferResult` 均为模块内部类型。
+
+生产者提交不可变命令，物理线程在本车物理步开始时消费。每条队列用同一把锁串行化入队、分配版本和批量取出，保证接受的命令按版本递增。队列只管理命令的引用，载荷的不可变性由调用方保证。
+
+- `offer(revision, command)` 要求非负版本。严格大于最近接受版本才入队并返回 `ACCEPTED`，重复或更旧的命令返回 `STALE`，队列不变。
+- `enqueue(command)` 在锁内分配下一版本并入队。默认首个版本是 0。达到 `Long.MAX_VALUE` 后再请求分配会失败。
+- `drain()` 一次取出当时的全部命令并返回只读列表。非空批次更新最近取出版本。取出不重置最近接受版本，因此不能重新提交已经消费的旧命令。
+
+提交的队列操作成本为摊销 O(1)，单次非空取出为 O(n)。运行时版本不影响存档。现有 `RevisionedCommandQueueTest` 验证 100 个并发提交产生 0..99 的完整序列，以及新版本提交后拒绝旧版本，取出后仍继续分配新版本。
+
 ## Failure与禁止实现
 
 - mission resolve失败或stale revision不改变active mission，也不误触发world Stall；

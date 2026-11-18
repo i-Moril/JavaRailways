@@ -2,10 +2,6 @@
 
 ATO 规划输入使用的不可变 Route 与 Perception 快照。集合在构造时防御性复制。
 
-# Package work.art1st.javarailways.basic.api.ato.command
-
-主线程或插件向物理 worker 提交命令的 revisioned queue。payload 必须由调用方保证不可变。
-
 # Package work.art1st.javarailways.basic.api.ato
 
 自动/手动控制共用的控制需求、车辆 Actuator 和坡度感知制动包络。它们不选择 mission、ATO安全参数或信号策略。

@@ -23,15 +23,7 @@ main owner await exact PhysicsTicket success
 → apply safety requests、drain frames、Dispatcher.tick(world)
 ```
 
-`RevisionedCommandQueue<C>`真实contract：`offer(revision,command): ACCEPTED|STALE`；`enqueue(command)`原子分配next revision；`drain()`返回immutable revision-ordered list。revision必须`>=0`且strictly greater；overflow fail。
-
-```kotlin
-if (revision <= latestAcceptedRevision) return CommandOfferResult.STALE
-pending.addLast(RevisionedCommand(revision, command))
-latestAcceptedRevision = revision
-```
-
-来源：`Basic/src/main/java/work/art1st/javarailways/basic/api/ato/command/RevisionedCommandQueue.kt`。Queue只安全传envelope，不使mutable payload线程安全。
+命令队列是 [SimpleATO 控制器的内部实现](../simpleato/controller-runtime.md#控制命令队列)。Basic 承接控制需求和动力学执行，不管理这三条队列。
 
 ## 控制器设备状态
 
@@ -109,7 +101,7 @@ final override fun onPhysicsStatePublished() {
 
 ## 必需测试与验证
 
-- `PhaseAFoundationTest.kt`：100 producers得到`0..99` revisions、stale rejection、defensive copy。
+- SimpleATO `RevisionedCommandQueueTest.kt`：并发提交分配连续版本，过期命令不改变队列。
 - SimpleATO `SimpleATOTest.kt`：tick后commit前published state不变，commit后mission revision/state同时更新。
 - SimpleATO `AtoPolicyTest.kt`：world Stall独立、first failure/reset和Basic interlock桥接。
 - Bukkit tick-order test：await exact ticket后才safety/frame/Dispatcher；failure无后续side effect。
@@ -117,6 +109,6 @@ final override fun onPhysicsStatePublished() {
 
 ```bash
 ./gradlew :Basic:test --tests '*PhaseAFoundationTest' --tests '*WorldSafetyInterlockTest'
-./gradlew :SimpleATO:test --tests '*AtoPolicyTest' --tests '*SimpleATOTest'
+./gradlew :SimpleATO:test --tests '*RevisionedCommandQueueTest' --tests '*AtoPolicyTest' --tests '*SimpleATOTest'
 ./gradlew :BukkitPlugin:test --tests '*WorldManager*' --tests '*BukkitThreadGuardBridgeTest'
 ```

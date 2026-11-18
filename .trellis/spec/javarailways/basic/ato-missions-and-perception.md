@@ -2,8 +2,8 @@
 
 ## 状态与 owner
 
-Basic拥有自动行车和资源校验共用的不可变`RouteSnapshot`、`PerceptionSnapshot`、
-`RevisionedCommandQueue`及下述第一方物理前视查询。`AtoMissionRequest`、mission resolver、mission route progress以及mission
+Basic拥有自动行车和资源校验共用的不可变`RouteSnapshot`、`PerceptionSnapshot`
+及下述第一方物理前视查询。`AtoMissionRequest`、mission resolver、mission route progress以及mission
 submission属于SimpleATO，见[SimpleATO ATO policy runtime](../simpleato/ato-policy-runtime.md)。Basic不得重新建立
 mission mirror、resolver facade或SimpleATO forwarding accessor。
 
@@ -22,9 +22,6 @@ topology root与physics publication构造这些值，Basic资源校验只消费�
 `epoch`是感知自身计数，不冒充`train.physicsEpoch`或`train.revision`；诊断分别从所属上下文取值。
 旧感知引用的帧不会随列车运动变化，读取历史感知时不能重新查询最新train来补字段。
 此迁移不改变route、observation单位、排序和防御性复制规则，不新增物理缓存或schema版本。
-
-`RevisionedCommandQueue`只提供严格递增revision、原子enqueue和physics boundary drain；payload不可变性由owner保证。
-它不解释mission、provider或constraint。
 
 ## 选定物理线路的两阶段前视查询
 

@@ -4,6 +4,8 @@
 
 ## 1. Basic → SimpleATO · 命令队列
 
+已完成。队列源码只改包名和可见性，原有两个回归测试原样迁移。Basic 526 项和 SimpleATO 915 项测试通过，Basic 和 SimpleATO 的 Dokka、Java 插件示例编译及模块边界检查均通过。离线边界验证跳过 WebUI 前端安装和构建。
+
 - 原样保留：命令、任务提交、版本拒绝及消费顺序。
 - 简化后公开：无。
 - 转 Internal：RevisionedCommandQueue、RevisionedCommand、CommandOfferResult 移入 SimpleATO。
@@ -11,6 +13,8 @@
 - 校验：:Basic:test :SimpleATO:test。
 
 ## 2. SimpleATO / Basic · ATO 继承与动力学
+
+等待确认第三方保护能力。现有 protected motionControlFrame 允许替换整份参考目标、ATP 目标及坡度输入。保留完整替换只需整理现有值契约。仅允许追加限制则需要区分内置控制器与第三方的扩展入口，并保留由宿主提供的基础保护目标。
 
 - 原样保留：TrainController.prepareConsistChange、ControllerConsistState、PreparedControllerStateUpdate、TrainActuator、ControlDemand 及车辆控制数据。
 - 简化后公开：AbstractATO 继续支持外部继承，普通子类用 plan 提供需求，保护目标以必要的值契约提供；停靠和手动接管时机保留。

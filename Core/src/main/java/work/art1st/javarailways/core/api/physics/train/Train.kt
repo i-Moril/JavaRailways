@@ -121,7 +121,7 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
      */
     fun teleport(target: RailPositionSnapshot)
 
-    /** Move along the selected rail path by [deltaS] metres. Called by the owning physics worker. */
+    /** Move along the selected rail path by [deltaS] metres during the owning controller's tick. */
     fun moveTrainForward(deltaS: Double)
 
     /**

@@ -68,25 +68,27 @@ data class RenderableFrameSnapshot(
             velocity.x, velocity.y, velocity.z
         )
 
-        fun capture(renderable: Renderable): RenderableFrameSnapshot {
-            val position = renderable.position
-            val direction = renderable.direction
-            val normal = renderable.normal
-            val velocity = renderable.velocity
-            return RenderableFrameSnapshot(
-                positionX = position.x(),
-                positionY = position.y(),
-                positionZ = position.z(),
-                directionX = direction.x(),
-                directionY = direction.y(),
-                directionZ = direction.z(),
-                normalX = normal.x(),
-                normalY = normal.y(),
-                normalZ = normal.z(),
-                velocityX = velocity.x(),
-                velocityY = velocity.y(),
-                velocityZ = velocity.z()
-            )
-        }
+        fun capture(renderable: Renderable): RenderableFrameSnapshot =
+            capture(renderable.position, renderable.direction, renderable.normal, renderable.velocity)
+
+        internal fun capture(
+            position: Vector3dc,
+            direction: Vector3dc,
+            normal: Vector3dc,
+            velocity: Vector3dc
+        ): RenderableFrameSnapshot = RenderableFrameSnapshot(
+            positionX = position.x(),
+            positionY = position.y(),
+            positionZ = position.z(),
+            directionX = direction.x(),
+            directionY = direction.y(),
+            directionZ = direction.z(),
+            normalX = normal.x(),
+            normalY = normal.y(),
+            normalZ = normal.z(),
+            velocityX = velocity.x(),
+            velocityY = velocity.y(),
+            velocityZ = velocity.z()
+        )
     }
 }

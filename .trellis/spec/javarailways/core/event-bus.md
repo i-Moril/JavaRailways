@@ -22,6 +22,16 @@ Pre/Post沿用普通listener异常隔离，不是可以阻止发布的安全proc
 
 `RenderableEvent`继续作为分组接口保留；具体模型生命周期事件不在本批范围，没有独立publisher不是删除理由。阶段通知复用既有物理发布事实，不增加第二份观察计算或新的事件框架。
 
+## 逐车物理事件
+
+`TrainPreTickEvent(train, epoch, deltaMillis)` 和 `TrainPostTickEvent(train, epoch, deltaMillis, frame)` 由 Core 在每辆车所属的物理 worker 上同步派发。两者复用 `PhysicsTrainEvent`，从 `train.world` 取得所属世界。`deltaMillis` 与本轮世界事件相同，是实际参与计算的毫秒数。
+
+本车计算开始前发 Pre，完成移动或冻结后从本车的计算缓冲生成完整 `TrainFrameSnapshot`，随即在同一线程发 Post。冻结及无控制器的列车也走这个流程。不同列车的回调可并行。监听器若共享状态，需要自行保证线程安全。回调耗时计入当前物理步。
+
+例如 A 车算完时，B 车仍可以在计算。A 车的 Post 已能从 `frame.headTraversal` 和 `frame.tailTraversal` 读出本轮按顺序经过的轨道区间。此时公开 `Train.physicsSnapshot` 及世界帧仍是上一份提交结果。正常提交复用 Post 中的同一份快照，并发出世界 Post。失败的步骤保留此时的公开结果。手动恢复过载时可提交暂存快照，沿用原有行为，本轮的逐车事件和世界 Post 均不补发。逐车 Post 只表示本车计算结束。提交、过载恢复与索引更新顺序见[运行时发布](./runtime-publication.md#epoch-顺序与结果矩阵)。
+
+监听器使用事件观察结果，列车动作继续由各自的调用阶段负责。例如 `Train.moveTrainForward` 属于本车控制器的运动计算，逐车 Post 返回后只提交已经组装的结果。停帧摆位由世界所有者建立停帧范围；worker 内的摆位需独立设计。两个逐车事件与世界事件一样复用普通 listener 异常隔离，listener 异常被记录，后续 listener 继续执行。列车计算或组装失败时，该车不会发出这一轮的 Post。
+
 ## Owner、签名与 lifecycle
 
 解编已接入`TrainSplitEvent`与`TrainSplitSuccessEvent`，联结已接入`TrainLinkEvent`与`TrainLinkSuccessEvent`。提交前允许插件单向拒绝及指定结果，完整提交后才通知成功；相关接口/事件标记`ApiStatus.Experimental`（unstable）。业务流程、冲突、异常及测试规则由[train physics](./train-physics.md#解编事务)拥有，不增加公开通用取消协议。
@@ -68,6 +78,8 @@ token的`isClosed`是原子可见的close标记，不是派发/清理完成屏�
 | `CollisionEvent(epoch,world,trainAId,trainBId,relativeSpeed)` | physics，World来源与stable列车IDs/value | 默认 `DERAIL`；`requestLink()` 原子改为 `LINK`；decision 下一 epoch应用；模拟同样派发 |
 | `PreTickEvent` | coordinator physics，World/epoch/实际delta | 本epoch计算前一次；不是宿主tick通知 |
 | `PostTickEvent` | coordinator physics，World/epoch/delta/已提交frame | 只通知成功epoch；在提交锁外，await不等待listener |
+| `TrainPreTickEvent` | 本车 worker，Train / epoch / delta | 本车移动或冻结前触发 |
+| `TrainPostTickEvent` | 同一 worker，另含完整 `TrainFrameSnapshot` | 本车计算完成后触发，世界提交复用该快照 |
 | `PassSignalEvent` | physics，含 live `Train/Signal` | listener只生成 stable request；不得 mutate/platform I/O |
 | main `DerailEvent` | published state 后 main context | 每次 derail 只发一次 |
 | `TrainSwitchDirectionEvent` | 帧间owner，带live Train与World | 方向确实变化并一致发布后才发 |
@@ -103,6 +115,7 @@ fun requestLink() {
 - `CollisionEventTest.kt`/`PhysicsCoordinatorTest.kt`：pair每 epoch一次、LINK、下一 epoch decision。
 - `WorldEventTest.kt`：8类运行事件在两种模式下保留实际World实例，同名列车不混淆来源。
 - `PhysicsEpochEventsTest.kt`：普通/fallback/模拟和空World；Pre先于计算、Post携带相同已提交frame；合并、失败、关闭、listener异常和锁外callback。
+- `PhysicsEpochEventsTest.kt` 和 `FormationHeldControllerPreparationTest.kt`：阻塞另一列车的 worker 时本车仍能发 Post；事件位于同一 worker 并跨车并行；位移、实际经过区间及车厢和转向架状态可读；查询仍读旧世界，提交后复用同一快照；无控制器或冻结时仍发出事件；验证失败和监听器异常。
 - `CoreTrainCollisionCouplingTest.kt`：两种模式复用真实碰撞，默认DERAIL及listener请求LINK结果一致。
 - Bukkit `SimulationEventBoundaryTest.kt`：模拟事件不进入renderer/CSV，LIVE路径仍执行原consumer。
 - `CoreTrainDerailEventTest.kt`：physics publication后 main event 且只一次。

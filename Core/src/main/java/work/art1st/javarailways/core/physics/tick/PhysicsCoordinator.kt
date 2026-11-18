@@ -4,6 +4,8 @@ import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.api.event.CollisionEvent
 import work.art1st.javarailways.core.api.event.PreTickEvent
 import work.art1st.javarailways.core.api.event.PostTickEvent
+import work.art1st.javarailways.core.api.event.TrainPreTickEvent
+import work.art1st.javarailways.core.api.event.TrainPostTickEvent
 import work.art1st.javarailways.core.api.event.CollisionResolution
 import work.art1st.javarailways.core.api.event.processor.PhysicsRailEventBus
 import work.art1st.javarailways.core.api.physics.RailwayWorldFrameSnapshot
@@ -70,6 +72,10 @@ private class PreparedEpochPublication(
     val renderFrames: List<TrainFrameSnapshot>,
     val newlyDerailedTrains: List<CoreTrain>
 )
+
+private class TrainPhysicsStep(val train: CoreTrain, val controller: TrainController?) {
+    lateinit var frame: TrainFrameSnapshot
+}
 
 private class BetweenFramesOperation<T>(val action: () -> T) {
     val result = CompletableFuture<T>()
@@ -644,27 +650,22 @@ class PhysicsCoordinator(
         return true
     }
 
-    private fun prepareEpochResults(
-        trains: List<CoreTrain>,
-        controllersByTrainId: Map<String, TrainController>,
-        physicsEpoch: Long
-    ) {
+    private fun prepareEpochResults(steps: List<TrainPhysicsStep>, physicsEpoch: Long) {
         val processors = publishedFrameProcessors.toList()
-        if (processors.isEmpty() && controllersByTrainId.isEmpty()) return
-        val futures = partition(trains, workerCount).map { batch ->
+        if (processors.isEmpty() && steps.none { it.controller != null }) return
+        val futures = partition(steps, workerCount).map { batch ->
             workerPool.submit {
                 AsyncTickThreadMarker.runInAsyncTickContext {
-                    batch.forEach { train ->
-                        val frame = train.stagedFrame
-                        controllersByTrainId[train.id]?.preparePhysicsStepResult(frame)
-                        processors.forEach { it.process(frame) }
+                    batch.forEach { step ->
+                        step.controller?.preparePhysicsStepResult(step.frame)
+                        processors.forEach { it.process(step.frame) }
                     }
                 }
             }
         }
         awaitWorkers(futures)
         if (processors.isNotEmpty()) {
-            val liveTrainIds = trains.mapTo(linkedSetOf(), CoreTrain::id)
+            val liveTrainIds = steps.mapTo(linkedSetOf()) { it.train.id }
             processors.forEach { it.completeEpoch(liveTrainIds, physicsEpoch) }
         }
     }
@@ -675,18 +676,48 @@ class PhysicsCoordinator(
         publication.renderFrames.forEach(world::publishTrainFrame)
     }
 
-    private fun shouldPublishMotionFrame(
-        train: CoreTrain,
-        previousFrame: work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
-    ): Boolean {
-        if (train.speed > 0.0) {
-            trainsPublishingMotionFrames.add(train.id)
+    private fun shouldPublishMotionFrame(frame: TrainFrameSnapshot, previousFrame: TrainFrameSnapshot): Boolean {
+        if (frame.speedMetersPerSecond > 0.0) {
+            trainsPublishingMotionFrames.add(frame.trainId)
             return true
         }
-        return trainsPublishingMotionFrames.remove(train.id) ||
-            previousFrame.trainName != train.name ||
-            previousFrame.derailed != train.isDerailed ||
-            previousFrame.reversed != train.isReversed
+        return trainsPublishingMotionFrames.remove(frame.trainId) ||
+            previousFrame.trainName != frame.trainName ||
+            previousFrame.derailed != frame.derailed ||
+            previousFrame.reversed != frame.reversed
+    }
+
+    @OptIn(AsyncEventApi::class)
+    private fun runTrainPhysicsStep(
+        step: TrainPhysicsStep,
+        epoch: Long,
+        deltaMillis: Double,
+        controllerDurations: MutableMap<String, Long>
+    ) {
+        val train = step.train
+        val controller = step.controller
+        PhysicsRailEventBus.publish(TrainPreTickEvent(train, epoch, deltaMillis))
+        if (controller == null) {
+            train.clearActiveMotionFromPhysics()
+        } else {
+            val collisionPending = controller.profileId in trainsPendingCollision
+            if (!collisionPending && !train.movementHeld) {
+                val controllerStart = nanoTime()
+                controller.tick(deltaMillis)
+                controllerDurations[controller.profileId] = nanoTime() - controllerStart
+            } else {
+                try {
+                    if (!collisionPending && train.canPrepareWhileFormationHeld) {
+                        controller.prepareWhileFormationHeld(deltaMillis)
+                    }
+                } finally {
+                    controller.freezeMotionForPhysicsEpoch()
+                }
+            }
+        }
+        val frame = train.preparePhysicsStepFrame(epoch)
+        step.frame = frame
+        PhysicsRailEventBus.publish(TrainPostTickEvent(train, epoch, deltaMillis, frame))
     }
 
     private fun relativeSpeed(first: CoreTrain, second: CoreTrain): Double {
@@ -764,15 +795,18 @@ class PhysicsCoordinator(
             runningEpoch = ticket.epoch
             collisionClaims.clear()
             epochCandidateChecks.set(0L)
-            val snapshot = controllers.values.sortedBy { it.profileId }
+            val controlledSteps = controllers.values.sortedBy { it.profileId }.map { controller ->
+                TrainPhysicsStep(controller.train as CoreTrain, controller)
+            }
             // Freeze both participants before a controller can move away from the observed frame.
             // This is the old published-index query, not a prediction of this epoch's movement.
             AsyncTickThreadMarker.runInAsyncTickContext {
-                snapshot.forEach { controller ->
-                    (controller.train as? CoreTrain)?.let(::detectSweptCollision)
-                }
+                controlledSteps.forEach { detectSweptCollision(it.train) }
             }
-            val batches = partition(snapshot, workerCount)
+            val steps = controlledSteps + attachedWorld.allTrains.filter { it.controller == null }.map {
+                TrainPhysicsStep(it, null)
+            }
+            val batches = partition(steps, workerCount)
             val workerDurations = LongArray(batches.size)
             val controllerDurations = ConcurrentHashMap<String, Long>()
             val futures = ArrayList<Future<*>>(batches.size)
@@ -781,23 +815,9 @@ class PhysicsCoordinator(
                 futures += workerPool.submit {
                     AsyncTickThreadMarker.runInAsyncTickContext {
                         val workerStart = nanoTime()
-                        batch.forEach { controller ->
+                        batch.forEach { step ->
                             RailwaySimulationHalt.ensureRunning()
-                            if (controller.profileId !in trainsPendingCollision &&
-                                (controller.train as? CoreTrain)?.movementHeld != true) {
-                                val controllerStart = nanoTime()
-                                controller.tick(deltaMillis)
-                                controllerDurations[controller.profileId] = nanoTime() - controllerStart
-                            } else {
-                                try {
-                                    if (controller.profileId !in trainsPendingCollision &&
-                                        (controller.train as? CoreTrain)?.canPrepareWhileFormationHeld == true) {
-                                        controller.prepareWhileFormationHeld(deltaMillis)
-                                    }
-                                } finally {
-                                    controller.freezeMotionForPhysicsEpoch()
-                                }
-                            }
+                            runTrainPhysicsStep(step, ticket.epoch, deltaMillis, controllerDurations)
                         }
                         workerDurations[index] = nanoTime() - workerStart
                     }
@@ -806,24 +826,8 @@ class PhysicsCoordinator(
             awaitWorkers(futures)
 
             val coordinatorStart = nanoTime()
-            // Flip physical buffers only after every worker has finished reading the previous epoch.
-            val stagedTrains = LinkedHashSet<CoreTrain>()
-            snapshot.forEach { controller ->
-                val published = attachedWorld.withRailTopologyReadLock {
-                    synchronized(stateLock) {
-                        if (RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) {
-                            false
-                        } else {
-                            controller.publishPhysicsBuffers()
-                            (controller.train as? CoreTrain)?.let(stagedTrains::add)
-                            true
-                        }
-                    }
-                }
-                if (!published) return
-            }
-            // Collision decisions can mutate a stationary train without a controller. Its pending
-            // state belongs to this epoch and must cross the same publication boundary.
+            // Every worker has finished reading the prior epoch. Install the new physical buffers
+            // and endpoint indices alongside the exact frame objects already captured by workers.
             val renderFrames = ArrayList<TrainFrameSnapshot>()
             val newlyDerailedTrains = ArrayList<CoreTrain>()
             val framesStaged = attachedWorld.withRailTopologyReadLock {
@@ -831,18 +835,16 @@ class PhysicsCoordinator(
                     if (RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) {
                         false
                     } else {
-                        attachedWorld.allTrains.filterIsInstance<CoreTrain>().forEach { train ->
-                            // Detached trains capture stopped state rather than old controller velocity.
-                            if (train.controller == null) train.clearActiveMotionFromPhysics()
-                            if (stagedTrains.add(train)) train.publishPhysicsState()
-                        }
-                        stagedTrains.forEach { train ->
+                        steps.forEach { step ->
+                            val train = step.train
                             val previousFrame = train.stagedFrame
-                            val frame = train.stageFrame(ticket.epoch)
+                            step.controller?.publishPhysicsSpeed()
+                            val frame = step.frame
+                            train.installPhysicsStepFrame(frame)
                             if (!previousFrame.derailed && frame.derailed) {
                                 newlyDerailedTrains += train
                             }
-                            if (shouldPublishMotionFrame(train, previousFrame)) {
+                            if (shouldPublishMotionFrame(frame, previousFrame)) {
                                 renderFrames += frame
                             }
                         }
@@ -852,7 +854,7 @@ class PhysicsCoordinator(
             }
             if (!framesStaged) return
             if (RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING) return
-            prepareEpochResults(stagedTrains.toList(), snapshot.associateBy { it.train.id }, ticket.epoch)
+            prepareEpochResults(steps, ticket.epoch)
             val capturedWorldFrame = attachedWorld.withRailTopologyReadLock {
                 synchronized(stateLock) {
                     if (RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) {
@@ -889,7 +891,7 @@ class PhysicsCoordinator(
                 workerMaxNanos = workerDurations.maxOrNull() ?: 0L,
                 workerTotalNanos = workerDurations.sum(),
                 coordinatorNanos = coordinatorNanos,
-                activeTrainCount = snapshot.size,
+                activeTrainCount = controlledSteps.size,
                 totalTrainCount = world?.allTrains?.size ?: 0,
                 spanCount = occupancyStats.first,
                 bucketReferenceCount = occupancyStats.second,

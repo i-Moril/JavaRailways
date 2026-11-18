@@ -60,7 +60,7 @@ occurrence保序且不按rail ID合并。每段保存stable rail UUID、`ViewDir
 
 | 条件 | Core结果 | platform结果 |
 | --- | --- | --- |
-| 完整物理步 | `stageFrame(epoch)` 生成新 revision，世界帧提交后交付刷新通知 | 成功等待本轮后读取当前完整 `physicsSnapshot` |
+| 完整物理步 | 本车 worker 组装带新 revision 的快照，世界帧提交后交付刷新通知 | 成功等待本轮后读取当前完整 `physicsSnapshot` |
 | 同train新revision且old pending | mailbox替换，`COALESCED` | 只apply新frame |
 | stale/equal revision | `DROPPED_STALE` | 无side effect |
 | capacity满且新train | 淘汰最老train frame并计metric | 不阻塞publisher |

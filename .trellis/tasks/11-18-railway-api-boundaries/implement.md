@@ -52,10 +52,12 @@
 
 ## 5. Core · 逐车物理事件
 
+已完成。八个 JVM 模块共 3,836 项测试通过，包含 18 项物理事件测试和 5 项冻结测试。Core Dokka、Java 插件订阅示例、BukkitPluginDev 编译及模块边界检查通过。仓库 S100 的六个停车场景与第 4 批相比，仿真步数、速度和停车结果一致。WebUI 验证沿用已构建的前端产物。
+
 - 原样保留：世界级 PreTickEvent、PostTickEvent 在协调线程执行。现有碰撞事件保持原语义。
-- 新增公开：TrainPreTickEvent、TrainPostTickEvent 在同一列车 worker 包住本轮物理工作。Post 携带本轮列车结果和实际经过的区间。
+- 新增公开：TrainPreTickEvent、TrainPostTickEvent 在同一列车 worker 包住本轮物理工作。Post 携带 worker 从本车计算缓冲组装的完整 TrainFrameSnapshot，包含本轮列车结果和实际经过的区间。
 - 转 Internal：worker 排班、控制器分支和结果转世界快照的暂存。
-- 迁移：没有既有逐车事件调用方。调整 PhysicsCoordinator.kt:748 附近的 controller 工作循环，覆盖冻结或无控制器的车。说明每车事件先后、跨车并行、未提交结果和可用操作范围。
+- 迁移：调整 PhysicsCoordinator 的工作循环和 CoreTrain 的快照组装，覆盖冻结或无控制器的车。协调线程复用同一份候选，保留全局占用、处理器和发布边界。以 Java 插件编译验证事件订阅和快照读取。
 - 校验：:Core:test，覆盖世界与列车事件的线程、顺序、失败语义及不同列车状态。传送门或 worker TP 生效契约不在本批。
 
 ## 6. Core / Basic · 基础设施编辑、寻路与计算工具

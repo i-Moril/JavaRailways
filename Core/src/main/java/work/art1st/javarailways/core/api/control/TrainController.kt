@@ -42,6 +42,9 @@ abstract class TrainController(
         }
 
     protected val activeSpeed: Double
+        get() = speedForPhysics
+
+    internal val speedForPhysics: Double
         get() = if (speedDirty) speedBuffer.getActive() else speedBuffer.get()
 
     /**
@@ -164,12 +167,11 @@ abstract class TrainController(
     }
 
     /** Core-only buffer flip, serialized with coordinator close; does not invoke extension hooks. */
-    internal fun publishPhysicsBuffers() {
+    internal fun publishPhysicsSpeed() {
         if (speedDirty) {
             speedBuffer.commit()
             speedDirty = false
         }
-        (train as? CoreTrain)?.publishPhysicsState()
     }
 
     internal fun preparePhysicsStepResult(frame: TrainFrameSnapshot) = preparePhysicsStepPublication(frame)

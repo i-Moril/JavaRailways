@@ -14,7 +14,7 @@
 
 - `tick(deltaT: Double)`由owning world `PhysicsCoordinator` worker调用。基类读取`activeSpeed`（子类本tick写入active buffer后即为新值，否则为published值），计算`deltaS = activeSpeed * deltaT * 0.001`；CoreTrain同时接收该epoch当前speed，其他Train仍调用公开distance API。
 - 基类不再承载command解释器：测试用的定速/分步命令属于fixture，由子类覆写`tick`并经`moveControlledTrain`提交同一step的distance/speed。
-- speed经`CommitBuffer<Double>`；正常physics路径在所有workers结束后调用`publishPhysicsBuffers()`翻转。
+- 控制器速度使用 `CommitBuffer<Double>`。本车 worker 从计算槽位读取本轮速度，协调线程等全部 worker 结束后调用 `publishPhysicsSpeed()` 切换底层缓冲。公开物理速度随完整世界快照提交。
 - profiling identity固定 `profileCategory="train-controller"`、`profileId=train.id`；同train只允许一个registered controller。
 - train使用强引用；销毁入口负责撤销外部注册，循环引用交由JVM回收。构造参数不再包含未使用的`world`。
 - `CoreTrain.setController(value)`负责在帧间owner阶段同步安装、替换或移除控制器；协调器内部按确切旧实例校验并更新唯一注册表。

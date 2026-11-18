@@ -1187,7 +1187,38 @@ open class CoreTrain @MainThread internal constructor(
         if (shouldRemoveController) applyController(null)
     }
 
-    /** Prepare the train record after this train's physics buffers have been flipped. */
+    /** Captures this worker's completed result while all readers still see the prior epoch. */
+    internal fun preparePhysicsStepFrame(physicsEpoch: Long): TrainFrameSnapshot {
+        val headLocation = head.activeLocation
+        val tailLocation = tail.activeLocation
+        val placement = placementSegments(tailLocation, headLocation)
+        return captureFrame(
+            revision = frameRevision.get() + 1,
+            physicsEpoch = physicsEpoch,
+            frameHead = headLocation,
+            frameTail = tailLocation,
+            framePlacementIntervals = placementIntervals(placement),
+            frameBodyTraversal = traversalSnapshots(placement),
+            frameSweptSpans = pendingSweptSpans ?: publishedSweptSpans,
+            frameHeadTraversal = pendingHeadTraversal.orEmpty(),
+            frameTailTraversal = pendingTailTraversal.orEmpty(),
+            frameSpeed = if (movementHeld || removeControllerOnPhysicsPublish) 0.0 else controller?.speedForPhysics ?: 0.0,
+            frameDerailState = activeDerailState,
+            frameReversed = activeIsReversed,
+            captureActiveCars = true
+        )
+    }
+
+    /** Installs buffers and the worker's exact frame after all workers leave the prior epoch. */
+    internal fun installPhysicsStepFrame(frame: TrainFrameSnapshot) {
+        publishPhysicsState(refreshPlacement = false)
+        publishedPlacementIntervals = frame.occupiedIntervals
+        publishedBodyTraversal = frame.bodyTraversal
+        frameRevision.set(frame.revision)
+        stagedFrameRef.set(frame)
+    }
+
+    /** Prepare a train record from buffers already flipped by a frame-excluded owner operation. */
     internal fun stageFrame(physicsEpoch: Long): TrainFrameSnapshot {
         require(physicsEpoch >= 0L) { "physicsEpoch must be non-negative" }
         val frame = captureFrame(
@@ -1219,7 +1250,8 @@ open class CoreTrain @MainThread internal constructor(
         frameReversed: Boolean = isReversed,
         clearFrameMotion: Boolean = false,
         preparedCars: Map<CoreCar, CarFrameSnapshot> = emptyMap(),
-        frameComposition: TrainComposition = structuralComposition
+        frameComposition: TrainComposition = structuralComposition,
+        captureActiveCars: Boolean = false
     ): TrainFrameSnapshot = TrainFrameSnapshot.create(
         trainId = frameTrainId,
         trainName = frameTrainName,
@@ -1230,12 +1262,16 @@ open class CoreTrain @MainThread internal constructor(
         derailReason = frameDerailState.reason,
         reversed = frameReversed,
         cars = frameCars.map { car ->
-            preparedCars[car] ?: CarFrameSnapshot.create(
-                carId = car.id,
-                lengthMeters = car.length,
-                state = captureFrameState(car, clearFrameMotion),
-                bogies = car.bogies.map { captureFrameState(it, clearFrameMotion) }
-            )
+            preparedCars[car] ?: if (captureActiveCars) {
+                car.captureActivePhysicsFrame()
+            } else {
+                CarFrameSnapshot.create(
+                    carId = car.id,
+                    lengthMeters = car.length,
+                    state = captureFrameState(car, clearFrameMotion),
+                    bogies = car.bogies.map { captureFrameState(it, clearFrameMotion) }
+                )
+            }
         },
         head = RailPositionSnapshot.capture(frameHead, frameHead.facing),
         tail = RailPositionSnapshot.capture(frameTail, frameTail.facing),
@@ -1332,10 +1368,11 @@ open class CoreTrain @MainThread internal constructor(
     private fun refreshPublishedPlacement() {
         val segments = placementSegments(tail.location, head.location)
         publishedBodyTraversal = traversalSnapshots(segments)
-        publishedPlacementIntervals = intervalsFromSpans(
-            mergeSweptSpans(segments.map(::spanFromSegment))
-        )
+        publishedPlacementIntervals = placementIntervals(segments)
     }
+
+    private fun placementIntervals(segments: List<RailSegment>): List<RailInterval> =
+        intervalsFromSpans(mergeSweptSpans(segments.map(::spanFromSegment)))
 
     private fun spanFromViewRange(
         view: RailView,

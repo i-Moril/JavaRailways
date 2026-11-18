@@ -55,7 +55,7 @@ class CoreBogie @MainThread internal constructor(
         get() = location.position
     /* direction: Asset显示的方向 */
     override val direction
-        get() = if (publishedSameDirectionAsFacing) location.tangent else -location.tangent
+        get() = modelDirectionAt(location)
     override val normal
         get() = location.normal
     private val _velocity: CommitBuffer<Vector3dc> = CommitBuffer(Vector3d(0.0, 0.0, 0.0))
@@ -144,11 +144,19 @@ class CoreBogie @MainThread internal constructor(
     internal fun captureActivePlacementFrame(): RenderableFrameSnapshot =
         prepareStationaryFrameAt(activeLocation)
 
+    internal fun captureActivePhysicsFrame(): RenderableFrameSnapshot {
+        val location = activeLocation
+        return RenderableFrameSnapshot.capture(location.position, modelDirectionAt(location), location.normal, activeVelocity)
+    }
+
+    private fun modelDirectionAt(location: RailLocationWithFacing): Vector3dc =
+        if (publishedSameDirectionAsFacing) location.tangent else -location.tangent
+
     /** Owner-local candidate at a new location, preserving physical model orientation. */
     internal fun prepareStationaryFrameAt(location: RailLocationWithFacing): RenderableFrameSnapshot =
         RenderableFrameSnapshot.create(
             Vector3Snapshot.capture(location.position),
-            Vector3Snapshot.capture(if (publishedSameDirectionAsFacing) location.tangent else -location.tangent),
+            Vector3Snapshot.capture(modelDirectionAt(location)),
             Vector3Snapshot.capture(location.normal),
             Vector3Snapshot(0.0, 0.0, 0.0)
         )

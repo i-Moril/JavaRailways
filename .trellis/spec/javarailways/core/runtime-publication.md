@@ -67,12 +67,12 @@ ATO reset 仍只管理 ATO，不兼任物理 reset。
 
 ```text
 publish PreTickEvent once on the coordinator physics context
-→ snapshot controllers（profileId stable order）
+→ snapshot trains and controller bindings
 → synchronous previous-epoch collision prepass（先标记双方，再启动worker；规则见train physics）
-→ workers tick(deltaMillis)
+→ workers: TrainPreTickEvent → movement or freeze → assemble TrainFrameSnapshot → TrainPostTickEvent
 → await all workers
-→ flip controller/train CommitBuffer
-→ stage TrainFrameSnapshot for each train
+→ flip controller/train CommitBuffer and update train-end indexes
+→ stage the same TrainFrameSnapshot for each train
 → workers prepare controller results and process each candidate train frame；completeEpoch once
 → build one shared RailwayOccupancySnapshot
 → capture candidate RailwayWorldFrameSnapshot under topology read lock
@@ -104,7 +104,9 @@ Generic TickManager 的 `postTick()` 只 await workers并drain `postTickTasks`�
 
 最终成功路径先持world topology read lock，再持coordinator `stateLock`；确认仍为`RUNNING`且`inFlight === ticket`后，才执行candidate复核/发布、更新metrics与latest-completed、清除in-flight并完成该ticket。失败及overload终态转换也只允许同一running ticket执行，因此close或stall先取得状态边界后，迟到epoch不能再发布世界帧、替换诊断metrics或覆盖终态。不得倒置为state→topology：topology transaction的失败路径已有write-lock→stall/state顺序。
 
-关闭门禁也覆盖控制器缓冲区切换、无控制器列车及单车帧暂存。占用重建、世界候选捕获和最终提交都沿用拓扑读锁到状态锁的顺序，并检查同一个在途步骤。单车处理器和控制器准备在第二轮 worker 工作中显式接收该车候选。公开 `Train.physicsSnapshot` 在此期间仍读上一份已提交世界帧。信号处理器和单车准备都在提交锁外执行，关闭可在准备尚未返回时阻止本轮提交。已经准备出的内部缓冲和结果由原失败诊断路径保留，渲染和脱轨通知在成功提交后才入队。
+每辆车的 worker 从本轮写入的槽位读取已修改的列车状态，对未修改的字段读取原值。配置保持、碰撞冻结、正在脱轨及未绑定控制器的列车按本轮有效状态准备快照。协调线程等待全部 worker 后执行底层缓冲切换、车端轨道登记和脱轨解绑，并安装已组装的单车快照。车体路径、几何和渲染状态每轮随单车计算组装一次；世界发布按列车数量建立索引并保存这些相同的快照对象。
+
+关闭门禁覆盖缓冲切换及单车帧暂存。占用重建、世界候选捕获和最终提交都沿用拓扑读锁到状态锁的顺序，并检查同一个在途步骤。单车处理器和控制器准备在第二轮 worker 工作中接收同一份单车候选。逐车事件、信号处理器和单车准备都在提交锁外执行，关闭可在其执行期间阻止本轮提交。渲染和脱轨通知仍在成功提交后入队。对外观察和失败通知见[逐车物理事件](./event-bus.md#逐车物理事件)。
 
 回归应在真实 worker 准备与信号处理位置暂停当前步骤，分别覆盖提交前查询、成功提交、处理失败、关闭和 overload 恢复。暂停期间公开世界帧及所有公开单车帧保持旧引用，恢复成功时才可同时读取完整结果。建车、移除、同 ID 重建和帧间编辑在相同物理编号内发布新根，验证按发布根及列车实际实例匹配。
 

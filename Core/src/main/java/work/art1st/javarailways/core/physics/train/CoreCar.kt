@@ -128,6 +128,8 @@ class CoreCar @MainThread internal constructor(
     private var _motionState: CommitBuffer<MotionState> = CommitBuffer(MotionState(Vector3d(0.0, 0.0, 0.0), Vector3d(0.0, 0.0, 0.0)))
     var motionState: MotionState by _motionState
         private set
+    private val activeMotionState
+        get() = if (motionPhysicsDirty) _motionState.getActive() else _motionState.get()
     override val velocity: Vector3dc
         get() = motionState.tangentialVelocity
 
@@ -191,6 +193,12 @@ class CoreCar @MainThread internal constructor(
             Vector3Snapshot.capture(activeDirection), Vector3Snapshot.capture(activeNormal),
             Vector3Snapshot(0.0, 0.0, 0.0)),
         bogies.map(CoreBogie::captureActivePlacementFrame)
+    )
+
+    internal fun captureActivePhysicsFrame(): CarFrameSnapshot = CarFrameSnapshot.create(
+        id, length,
+        RenderableFrameSnapshot.capture(activePosition, activeDirection, activeNormal, activeMotionState.tangentialVelocity),
+        bogies.map(CoreBogie::captureActivePhysicsFrame)
     )
 
     val bogieA
@@ -785,9 +793,9 @@ class CoreCar @MainThread internal constructor(
     private fun tailVelocity() : Vector3dc {
         // tail到head方向单位矢量
         val d = if (activeIsReversed) -_direction.getActive() else _direction.getActive()
-        val activeMotionState = if (motionPhysicsDirty) _motionState.getActive() else _motionState.get()
-        val v = activeMotionState.tangentialVelocity
-        val omega = activeMotionState.angularVelocity
+        val motion = activeMotionState
+        val v = motion.tangentialVelocity
+        val omega = motion.angularVelocity
         // v1 = v0 + \omega x d
         return v + (omega cross (-d * (length / 2)))
     }

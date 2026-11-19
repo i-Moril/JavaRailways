@@ -19,3 +19,5 @@
 {"file":".trellis/spec/javarailways/simpleato/simulation.md","reason":"隔离仿真与独立扩展实例。"}
 {"file":".trellis/spec/bukkit-plugin/backend/index.md","reason":"Bukkit 运行时及对外服务消费。"}
 {"file":".trellis/spec/simple-signals/backend/index.md","reason":"独立 SimpleSignals 插件接口。"}
+{"file":".trellis/spec/javarailways/core/api-boundaries.md","reason":"核对已支持的插件能力、可见性和调用方约定，识别本轮契约调整的影响。"}
+{"file":".trellis/spec/javarailways/basic/api-boundaries.md","reason":"核对已支持的插件能力、可见性和调用方约定，识别本轮契约调整的影响。"}

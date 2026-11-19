@@ -1,8 +1,8 @@
 {
   "id": "railway-api-boundaries",
   "name": "railway-api-boundaries",
-  "title": "收敛 Core、Basic 与 SimpleATO 的 API 边界",
-  "description": "按十批迁移列车操作、快照、事件、进路和运营扩展，明确第三方 API 与第一方 Internal 边界。",
+  "title": "制定并审查第三方和第一方插件API",
+  "description": "为 Core、Basic、SimpleATO 的第三方和第一方插件制定稳定契约，评估底层机制的公开范围，并按审查结论简化接口及实现中的多余防御。",
   "status": "in_progress",
   "dev_type": null,
   "scope": null,

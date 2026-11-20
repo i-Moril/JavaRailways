@@ -2,6 +2,8 @@
 
 源码基线为 `codex/railway-api-boundaries@cff9e675`。本轮沿 Infrastructure 编辑、Rail 查询与道岔操作、Train 观察与控制的生产路径审查。以下为拟议的发布边界，具体接口仍待定。代码位置以仓库相对路径表示，可用类名或方法名定位。
 
+[Core 逐项接口清单](core-api-inventory.md)含具体签名、调用证据与源码位置。
+
 ## Infrastructure
 
 ### 单次拆轨

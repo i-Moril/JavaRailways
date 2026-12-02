@@ -10,6 +10,8 @@ import org.bukkit.plugin.EventExecutor
 import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.RegisteredListener
 import org.junit.jupiter.api.Assertions.*
+import org.joml.Quaterniond
+import org.joml.Vector3d
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -553,30 +555,39 @@ class WireWorldRuntimeTest {
         } finally { runtime.closeAsync(); worker.drain() }
     }
 
-    @Test fun `retirement cancels an active creation guest and lets queued world work finish`() {
-        val worker = Executors.newSingleThreadExecutor()
-        val models = RecordingModels()
-        val worldId = UUID.randomUUID()
-        val identity = Any()
-        var saves = 0
-        val runtime = runtime(worker, models, { null },
-            loadAssets = { WireAssets(mapOf("default" to "function generate() { while (true) {} }"), emptyMap()) },
-            saveWorld = { saves++ },
-        )
-        try {
-            runtime.start(); runtime.install(worldId, identity, "world")
-            worker.submit {}.get(20, TimeUnit.SECONDS)
-            val result = runtime.createSpan(worldId, identity, WirePoint(0.0, 70.0, 0.0), WirePoint(40.0, 70.0, 0.0)).toCompletableFuture()
-            assertThrows(java.util.concurrent.TimeoutException::class.java) { result.get(1, TimeUnit.SECONDS) }
-            runtime.remove(worldId, identity)
-            assertThrows(CancellationException::class.java) { result.join() }
-            worker.submit {}.get(20, TimeUnit.SECONDS)
-            assertEquals(0, saves)
-            assertTrue(models.created.isEmpty())
-            assertTrue(failures.isEmpty())
-        } finally {
-            runtime.closeAsync().toCompletableFuture().get(20, TimeUnit.SECONDS)
-            assertTrue(worker.awaitTermination(20, TimeUnit.SECONDS))
+    @Test fun `retirement cancels either reference or canonical creation guest and lets queued world work finish`() {
+        val canonicalLoop = defaultSource() + """
+            const originalGenerate = generate;
+            generate = function(start, end) {
+                if (start.y > 70) while (true) {}
+                return originalGenerate(start, end);
+            };
+        """.trimIndent()
+        for (source in listOf("function generate() { while (true) {} }", canonicalLoop)) {
+            val worker = Executors.newSingleThreadExecutor()
+            val models = RecordingModels()
+            val worldId = UUID.randomUUID()
+            val identity = Any()
+            var saves = 0
+            val runtime = runtime(worker, models, { null },
+                loadAssets = { WireAssets(mapOf("default" to source), emptyMap()) },
+                saveWorld = { saves++ },
+            )
+            try {
+                runtime.start(); runtime.install(worldId, identity, "world")
+                worker.submit {}.get(20, TimeUnit.SECONDS)
+                val result = runtime.createSpan(worldId, identity, WirePoint(0.0, 70.0, 0.0), WirePoint(40.0, 70.0, 0.0)).toCompletableFuture()
+                assertThrows(java.util.concurrent.TimeoutException::class.java) { result.get(1, TimeUnit.SECONDS) }
+                runtime.remove(worldId, identity)
+                assertThrows(CancellationException::class.java) { result.join() }
+                worker.submit {}.get(20, TimeUnit.SECONDS)
+                assertEquals(0, saves)
+                assertTrue(models.created.isEmpty())
+                assertTrue(failures.isEmpty())
+            } finally {
+                runtime.closeAsync().toCompletableFuture().get(20, TimeUnit.SECONDS)
+                assertTrue(worker.awaitTermination(20, TimeUnit.SECONDS))
+            }
         }
     }
 
@@ -618,6 +629,174 @@ class WireWorldRuntimeTest {
             runtime.closeAsync().toCompletableFuture().get(20, TimeUnit.SECONDS)
             assertTrue(worker.awaitTermination(20, TimeUnit.SECONDS))
         }
+    }
+
+    @Test fun `new default spans meet requested lower references and reload the saved centerline unchanged`() {
+        val source = defaultSource()
+        val references = listOf(
+            WirePoint(0.0, 64.0, 0.0) to WirePoint(20.0, 64.0, 0.0),
+            WirePoint(20.0, 64.0, 0.0) to WirePoint(0.0, 64.0, 0.0),
+            WirePoint(0.0, 64.0, 0.0) to WirePoint(0.0, 64.0, -20.0),
+            WirePoint(0.0, 64.0, -20.0) to WirePoint(0.0, 64.0, 0.0),
+            WirePoint(-12.0, 64.0, -8.0) to WirePoint(8.0, 64.0, 12.0),
+            WirePoint(8.0, 64.0, 12.0) to WirePoint(-12.0, 64.0, -8.0),
+            WirePoint(0.0, 64.0, 0.0) to WirePoint(20.0, 69.0, 0.0),
+            WirePoint(20.0, 69.0, 0.0) to WirePoint(0.0, 64.0, 0.0),
+            WirePoint(-12.0, 64.0, -8.0) to WirePoint(8.0, 71.0, 12.0),
+            WirePoint(8.0, 71.0, 12.0) to WirePoint(-12.0, 64.0, -8.0),
+            WirePoint(3.0, 64.0, 5.0) to WirePoint(3.0, 72.0, 5.0),
+            WirePoint(3.0, 72.0, 5.0) to WirePoint(3.0, 64.0, 5.0),
+        )
+        for ((index, endpoints) in references.withIndex()) {
+            val (start, end) = endpoints
+            val worker = ControlledWorker()
+            val models = RecordingModels()
+            val store = WireWorldStore(folder.resolve("alignment-$index"))
+            val worldId = UUID.randomUUID()
+            val identity = Any()
+            val runtime = runtime(worker, models, store::load,
+                loadAssets = { WireAssets(mapOf("default" to source), emptyMap()) }, saveWorld = store::save)
+            try {
+                runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+                val creation = runtime.createSpan(worldId, identity, start, end).toCompletableFuture()
+                worker.drain()
+                val saved = creation.join()
+                assertEquals(saved, store.load(worldId)!!.spans.single())
+                assertPoint(start.copy(y = saved.start.y), saved.start)
+                assertPoint(end.copy(y = saved.end.y), saved.end)
+                assertEquals(saved.start.y - start.y, saved.end.y - end.y, 1e-9)
+                assertTrue(saved.start.y >= start.y)
+                assertContactLowerReferences(models.created.first(), saved, start.y, end.y)
+                assertEquals(models.created.size, models.created.map { it.id }.distinct().size,
+                    "Only the final generation may allocate handles")
+                val original = models.created.map { it.definition to it.presentations.single() }
+                val storedBeforeReload = Files.readString(folder.resolve("alignment-$index/worlds/$worldId.json"))
+                val count = models.created.size
+                runtime.remove(worldId, identity)
+                runtime.install(worldId, Any(), "replacement")
+                worker.drain()
+                val reloaded = models.created.drop(count)
+                assertEquals(original, reloaded.map { it.definition to it.presentations.single() })
+                assertContactLowerReferences(reloaded.first(), saved, start.y, end.y)
+                assertEquals(storedBeforeReload, Files.readString(folder.resolve("alignment-$index/worlds/$worldId.json")))
+                assertTrue(failures.isEmpty())
+            } finally { runtime.closeAsync(); worker.drain() }
+        }
+    }
+
+    @Test fun `bottom compensation follows the actual scripted diameter instead of a host thickness constant`() {
+        val source = defaultSource().replace("const CONTACT_DIAMETER = 0.04;", "const CONTACT_DIAMETER = 0.12;")
+        assertNotEquals(defaultSource(), source)
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        var persisted: WireWorldDefinition? = null
+        val runtime = runtime(worker, models, { persisted },
+            loadAssets = { WireAssets(mapOf("default" to source), emptyMap()) }, saveWorld = { persisted = it })
+        val start = WirePoint(-5.0, 64.0, 3.0)
+        val end = WirePoint(15.0, 64.0, 23.0)
+        try {
+            runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+            val creation = runtime.createSpan(worldId, identity, start, end).toCompletableFuture()
+            worker.drain()
+            val saved = creation.join()
+            assertEquals(0.06 * sqrt(2.0), saved.start.y - start.y, 1e-9)
+            assertEquals(saved, persisted!!.spans.single())
+            assertContactLowerReferences(models.created.first(), saved, start.y, end.y)
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `final generation uses saved absolute height and is identical after reload`() {
+        val source = defaultSource() + """
+            const originalGenerate = generate;
+            generate = function(start, end) {
+                return originalGenerate(start, end).map(part => {
+                    part.item.customModelData = Math.floor(start.y * 10000);
+                    return part;
+                });
+            };
+        """.trimIndent()
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val store = WireWorldStore(folder)
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        val runtime = runtime(worker, models, store::load,
+            loadAssets = { WireAssets(mapOf("default" to source), emptyMap()) }, saveWorld = store::save)
+        try {
+            runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+            val creation = runtime.createSpan(worldId, identity, WirePoint(0.0, 64.0, 0.0), WirePoint(20.0, 64.0, 0.0)).toCompletableFuture()
+            worker.drain()
+            val saved = creation.join()
+            val expectedAppearance = kotlin.math.floor(saved.start.y * 10000).toInt()
+            assertNotEquals(640000, expectedAppearance)
+            assertTrue(models.created.all {
+                (it.definition.parts().single() as ModelPart.Item).appearance().customModelData() == expectedAppearance
+            })
+            val original = models.created.map { it.definition to it.presentations.single() }
+            val count = models.created.size
+            runtime.remove(worldId, identity); runtime.install(worldId, Any(), "replacement"); worker.drain()
+            assertEquals(original, models.created.drop(count).map { it.definition to it.presentations.single() })
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `failure while generating canonical centerline publishes and saves no new models`() {
+        val source = defaultSource() + """
+            const originalGenerate = generate;
+            generate = function(start, end) {
+                if (start.y > 64) throw new Error("canonical generation failed");
+                return originalGenerate(start, end);
+            };
+        """.trimIndent()
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        var persisted: WireWorldDefinition? = null
+        var saves = 0
+        val runtime = runtime(worker, models, { persisted },
+            loadAssets = { WireAssets(mapOf("default" to source), emptyMap()) }, saveWorld = { persisted = it; saves++ })
+        try {
+            runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+            val failed = runtime.createSpan(worldId, identity, WirePoint(0.0, 64.0, 0.0), WirePoint(20.0, 64.0, 0.0)).toCompletableFuture()
+            worker.drain()
+            assertTrue(failed.isCompletedExceptionally)
+            assertEquals(0, saves)
+            assertNull(persisted)
+            assertTrue(models.created.isEmpty())
+            val retry = runtime.createSpan(worldId, identity, WirePoint(0.0, 63.0, 0.0), WirePoint(20.0, 63.0, 0.0)).toCompletableFuture()
+            worker.drain()
+            assertEquals(retry.join(), persisted!!.spans.single())
+            assertEquals(1, saves)
+            assertContactLowerReferences(models.created.first(), retry.join(), 63.0, 63.0)
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    @Test fun `empty generated output preserves its accepted definition without a thickness correction`() {
+        val worker = ControlledWorker()
+        val models = RecordingModels()
+        val worldId = UUID.randomUUID()
+        val identity = Any()
+        var persisted: WireWorldDefinition? = null
+        val runtime = runtime(worker, models, { persisted },
+            loadAssets = { WireAssets(mapOf("default" to "function generate() { return []; }"), emptyMap()) }, saveWorld = { persisted = it })
+        val start = WirePoint(0.0, 64.0, 0.0)
+        val end = WirePoint(20.0, 65.0, 0.0)
+        try {
+            runtime.start(); runtime.install(worldId, identity, "world"); worker.drain()
+            val creation = runtime.createSpan(worldId, identity, start, end).toCompletableFuture()
+            worker.drain()
+            val saved = creation.join()
+            assertEquals(start, saved.start)
+            assertEquals(end, saved.end)
+            assertEquals(saved, persisted!!.spans.single())
+            assertTrue(models.created.isEmpty())
+            assertTrue(failures.isEmpty())
+        } finally { runtime.closeAsync(); worker.drain() }
     }
 
     @Test fun `contact messenger and dropper picks remove their whole structural span without rebuilding survivors`() {
@@ -955,6 +1134,34 @@ class WireWorldRuntimeTest {
             assertNull(stale.join())
             assertEquals(4, models.created.size)
         } finally { runtime.closeAsync(); worker.drain() }
+    }
+
+    private fun defaultSource() = javaClass.getResource("/wires/scripts/default.js")!!.readText()
+
+    /** Transform all four real rod cross-section corners at each longitudinal endpoint. */
+    private fun assertContactLowerReferences(handle: RecordedHandle, saved: WireSpanDefinition,
+                                             startBottom: Double, endBottom: Double) {
+        val item = handle.definition.parts().single() as ModelPart.Item
+        val scale = item.scale()
+        val pose = handle.presentations.single().transform()
+        val rotation = Quaterniond(pose.rotationX(), pose.rotationY(), pose.rotationZ(), pose.rotationW())
+        fun worldPoint(x: Double, y: Double, z: Double): WirePoint {
+            val v = rotation.transform(Vector3d(x, y, z))
+            return WirePoint(pose.x() + v.x, pose.y() + v.y, pose.z() + v.z)
+        }
+        fun lowerCorner(y: Double) = listOf(-1.0, 1.0).flatMap { x ->
+            listOf(-1.0, 1.0).map { z -> worldPoint(x * scale.x() / 32.0, y, z * scale.z() / 32.0).y }
+        }.min()
+        assertPoint(saved.start, worldPoint(0.0, -scale.y() / 2.0, 0.0))
+        assertPoint(saved.end, worldPoint(0.0, scale.y() / 2.0, 0.0))
+        assertEquals(startBottom, lowerCorner(-scale.y() / 2.0), 1e-9)
+        assertEquals(endBottom, lowerCorner(scale.y() / 2.0), 1e-9)
+    }
+
+    private fun assertPoint(expected: WirePoint, actual: WirePoint) {
+        assertEquals(expected.x, actual.x, 1e-9)
+        assertEquals(expected.y, actual.y, 1e-9)
+        assertEquals(expected.z, actual.z, 1e-9)
     }
 
     private fun ray() = ModelRay(0.0, 70.0, 0.0, 1.0, 0.0, 0.0, 8.0)

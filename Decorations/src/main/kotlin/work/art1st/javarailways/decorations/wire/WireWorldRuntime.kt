@@ -96,9 +96,13 @@ internal class WireWorldRuntime(
     }
 
     /**
-     * Adds one default span without rebuilding existing models. The future confirms persistence and
-     * accepted model submissions, not client display completion. Retirement before persistence is
-     * accepted cancels this edit. Once accepted, save may finish after unload and restore next load.
+     * Adds one default span using start/end as lower contact-wire reference points. The generated
+     * first rod determines the vertical lift needed for its lower cross-section corners to meet
+     * those references; the saved endpoints remain actual contact centerline coordinates. Models
+     * are regenerated from those saved coordinates before publication, without rebuilding old spans.
+     * The future confirms persistence and accepted model submissions, not client display completion.
+     * Retirement before persistence acceptance cancels this edit. Once accepted, save may finish
+     * after unload and restore next load. Existing saved coordinates are never compensated again.
      */
     fun createSpan(
         worldId: UUID,
@@ -181,10 +185,18 @@ internal class WireWorldRuntime(
             assetFailure?.let { throw IllegalStateException("Wire assets are unavailable", it) }
             val previous = checkNotNull(entry.definition) { "Wire definitions have not loaded successfully" }
             val captured = checkNotNull(assets) { "Wire assets have not been prepared" }
-            val span = WireSpanDefinition(UUID.randomUUID().toString(), "default", start, end)
-            val addition = WireWorldDefinition(entry.worldId, listOf(span), emptyList())
+            val requested = WireSpanDefinition(UUID.randomUUID().toString(), "default", start, end)
+            var prepared = prepareModels(entry, WireWorldDefinition(entry.worldId, listOf(requested), emptyList()), captured)
+            val lift = contactBottomLift(prepared.firstOrNull())
+            val span = if (lift == 0.0) requested else requested.copy(
+                start = start.copy(y = start.y + lift), end = end.copy(y = end.y + lift),
+            )
+            if (lift != 0.0) {
+                // Generate from the canonical saved centerline, including absolute-height scripts.
+                prepared = prepareModels(entry, WireWorldDefinition(entry.worldId, listOf(span), emptyList()), captured)
+            }
             val candidate = WireWorldDefinition(entry.worldId, previous.spans + span, previous.poles)
-            publishModels(entry, prepareModels(entry, addition, captured), acquired)
+            publishModels(entry, prepared, acquired)
             synchronized(lock) {
                 checkCurrentLocked(entry)
                 edit.saving = true
@@ -198,6 +210,18 @@ internal class WireWorldRuntime(
             release(RetiredWorld(null, rollback, emptyList()))?.let(failure::addSuppressed)
             edit.result.completeExceptionally(failure)
         }
+    }
+
+    /** The default script emits its centered contact rod first; empty output has no lower surface. */
+    private fun contactBottomLift(contact: PreparedModel?): Double {
+        if (contact == null) return 0.0
+        val scale = (contact.definition.parts().single() as ModelPart.Item).scale()
+        val pose = contact.pose
+        // Local X/Z are 1/16 block wide. Project their half-extents onto world Y;
+        // longitudinal Y contributes to endpoint position, not cross-section thickness.
+        val xToY = 2.0 * (pose.rotationX() * pose.rotationY() + pose.rotationZ() * pose.rotationW())
+        val zToY = 2.0 * (pose.rotationY() * pose.rotationZ() - pose.rotationX() * pose.rotationW())
+        return abs(xToY) * scale.x() / 32.0 + abs(zToY) * scale.z() / 32.0
     }
 
     private fun prepareAndRender(entry: WorldEntry) {

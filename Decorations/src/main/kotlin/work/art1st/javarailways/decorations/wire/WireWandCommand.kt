@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.attribute.Attribute
+import org.bukkit.block.BlockFace
 import org.bukkit.command.Command
 import org.bukkit.command.CommandExecutor
 import org.bukkit.command.CommandSender
@@ -84,7 +85,7 @@ class WireWandCommand internal constructor(
             player.sendMessage("背包已满，无法领取接触网选点工具。")
             return
         }
-        player.sendMessage("已领取接触网选点工具：右键方块连续选点铺设，左键取消选择；选点吸附到方块的垂直棱，高度保持点击位置。按 F 切换删除模式，右键线缆删除整跨，左键退出删除模式。")
+        player.sendMessage("已领取接触网选点工具：右键方块连续选点铺设，左键取消选择；只点击竖直侧面，选点吸附到方块中间竖线，接触线下缘贴齐方块底部。按 F 切换删除模式，右键线缆删除整跨，左键退出删除模式。")
     }
 
     @EventHandler
@@ -118,7 +119,11 @@ class WireWandCommand internal constructor(
         }
         if (event.action != Action.RIGHT_CLICK_BLOCK) return
         val point = clickedPoint(event) ?: run {
-            player.sendMessage("未能取得方块表面的点击位置，请重新瞄准。")
+            player.sendMessage(when (event.blockFace) {
+                BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST ->
+                    "未能取得方块表面的点击位置，请重新瞄准。"
+                else -> "请点击方块的竖直侧面，顶面和底面不能用于铺设。"
+            })
             return
         }
         val selection = synchronized(lock) {
@@ -128,7 +133,7 @@ class WireWandCommand internal constructor(
             }
         }
         if (selection == null) {
-            player.sendMessage("接触网起点：(${point.x}, ${point.y}, ${point.z})；已吸附到方块的垂直棱，右键继续铺设，左键取消。")
+            player.sendMessage("接触网起点：(${point.x}, ${point.y}, ${point.z})；已对齐方块中间竖线和底部，右键继续铺设，左键取消。")
             return
         }
         if (selection.worldIdentity !== world) {
@@ -269,11 +274,18 @@ class WireWandCommand internal constructor(
     private fun clickedPoint(event: PlayerInteractEvent): WirePoint? {
         val block = event.clickedBlock ?: return null
         val point = event.interactionPoint ?: return null
-        // The nearest of this block's four vertical edges keeps the packet's exact height.
+        // The clicked face fixes its inward middle plane; choose the nearer vertical side line.
+        // Y is the requested lower edge. The runtime derives the actual contact centerline height.
         val x = block.x.toDouble()
+        val y = block.y.toDouble()
         val z = block.z.toDouble()
-        return WirePoint(x + if (point.x - x >= 0.5) 1.0 else 0.0, point.y,
-            z + if (point.z - z >= 0.5) 1.0 else 0.0)
+        return when (event.blockFace) {
+            BlockFace.NORTH, BlockFace.SOUTH ->
+                WirePoint(x + if (point.x - x >= 0.5) 1.0 else 0.0, y, z + 0.5)
+            BlockFace.EAST, BlockFace.WEST ->
+                WirePoint(x + 0.5, y, z + if (point.z - z >= 0.5) 1.0 else 0.0)
+            else -> null
+        }
     }
 
     private fun complete(player: Player, id: UUID, selection: Selection, end: WirePoint,

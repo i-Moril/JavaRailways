@@ -104,7 +104,7 @@ internal class StructuralTimetableValidator(private val world: World,
     private val restrictions: RoutePlanningRestrictions = world.simpleAtoWorldData.routePlanningRestrictions.compile(
         topology, world.operatingDirectionOverlay(topology))
     private val capturedTrains = world.allTrains.toList()
-    private val frames = capturedTrains.associate { it.id to requireNotNull(it.publishedFrame) { "structural source has no published frame: ${it.id}" } }
+    private val frames = capturedTrains.associate { it.id to requireNotNull(it.frame) { "structural source has no published frame: ${it.id}" } }
     private val candidateFacts = capturedTrains.mapNotNull { train ->
         world.simpleAtoWorldData.candidateFacts(train)?.let { train.id to it }
     }.toMap()

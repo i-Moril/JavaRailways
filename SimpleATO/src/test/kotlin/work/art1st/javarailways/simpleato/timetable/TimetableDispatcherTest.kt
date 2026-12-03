@@ -181,12 +181,12 @@ class TimetableDispatcherTest {
             val result = world.onOwnerForTest { dispatcher.startService(world, "extension-first", "s") }
             assertTrue(result is TimetableServiceStartResult.Started, result.toString())
             val id = TimetableServiceRunId("extension-first", "s")
-            val ato = train.controller as SimpleATO
-            val initialPosition = train.publishedFrame.head
+            val ato = train.controllerForOperation() as SimpleATO
+            val initialPosition = train.frame.head
             repeat(3) {
                 tickAndPublish(ato); world.onOwnerForTest { dispatcher.tick(world) }
                 assertEquals(TimetableServiceRunState.WAITING_EXTENSION_ACTION, dispatcher.status(id)?.state)
-                assertEquals(initialPosition, train.publishedFrame.head)
+                assertEquals(initialPosition, train.frame.head)
                 assertEquals(0L, dispatcher.status(id)?.missionRevision)
             }
             assertEquals(1, starts)
@@ -206,7 +206,7 @@ class TimetableDispatcherTest {
         TestSimpleATOWorldDataRegistry.register(world, data)
         val (rail, returnRail) = depotLoop(world)
         val train = createTrainWithConfig("T", rail, world, listOf(10.0), carIdPrefix = "T" + "/car-")
-        val actualHead = train.publishedFrame.head
+        val actualHead = train.frame.head
         val actualArc = actualHead.arcLengthInAbMeters
         // The authored route must go around the loop, without overlapping its own intervals.
         // The accepted 0.1m undershoot also belongs to the LAST occurrence of this rail.
@@ -218,14 +218,14 @@ class TimetableDispatcherTest {
         val dispatcher = dispatcher()
         val started = world.onOwnerForTest { dispatcher.startService(world, "parked-loop", "s") }
         assertTrue(started is TimetableServiceStartResult.Started, started.toString())
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         tickAndPublish(ato)
         val mission = requireNotNull(ato.currentMission)
         val segments = mission.legs.single().plannedRoute.expandedRoute.segments
         assertEquals(listOf(rail.id, returnRail.id, rail.id), segments.map { it.railViewRef.railId })
         assertEquals(actualArc, segments.first().startArcLength)
         assertEquals(actualArc + 0.05, segments.last().endArcLength)
-        assertEquals(actualHead, train.publishedFrame.head)
+        assertEquals(actualHead, train.frame.head)
     }
 
     @Test
@@ -272,7 +272,7 @@ class TimetableDispatcherTest {
                         error("runtime must consume the retained route instead of searching")
                     })))
             if (rebind) data.wayPoints.add(WayPoint("B", rail.id, arc + 50.0))
-            val ato = train.controller as SimpleATO
+            val ato = train.controllerForOperation() as SimpleATO
             repeat(5) { tickAndPublish(ato); world.onOwnerForTest { dispatcher.tick(world) } }
             val status = dispatcher.status(TimetableServiceRunId("retained", "s"))!!
             assertEquals(0, searches)
@@ -322,7 +322,7 @@ class TimetableDispatcherTest {
             val started = world.onOwnerForTest { dispatcher.startService(world, "relative", "s") }
             assertTrue(started is TimetableServiceStartResult.Started, started.toString())
             val id = TimetableServiceRunId("relative", "s")
-            val ato = train.controller as SimpleATO
+            val ato = train.controllerForOperation() as SimpleATO
             val startArc = train.head.location.arcLength
             val waitingState = if (absolute) TimetableServiceRunState.WAITING_TIMETABLE_TIME else TimetableServiceRunState.DWELLING
             assertEquals(waitingState, dispatcher.status(id)?.state)
@@ -391,7 +391,7 @@ class TimetableDispatcherTest {
                 TimetableStep.At(5L, TimetableAction.WaitUntil), TimetableStep.At(5L, TimetableAction.GoTo("B")))))))
         val dispatcher = dispatcher()
         val started = world.onOwnerForTest { dispatcher.startService(world, "wait", "s") } as TimetableServiceStartResult.Started
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         assertEquals(TimetableServiceRunState.WAITING_TIMETABLE_TIME, started.run.state)
         val id = TimetableServiceRunId("wait", "s")
         repeat(4) {
@@ -761,7 +761,7 @@ class TimetableDispatcherTest {
         ))
 
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt", "s1") } is TimetableServiceStartResult.Started)
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         tickAndPublish(ato)
 
         val constraints = ato.publishedState.runtimeDiagnostics.constraints
@@ -829,7 +829,7 @@ class TimetableDispatcherTest {
         val id = TimetableServiceRunId("reverse-origin", "service")
         val started = world.onOwnerForTest { dispatcher.startService(world, id.timetableId, id.serviceId) }
         assertInstanceOf(TimetableServiceStartResult.Started::class.java, started, started.toString())
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         var ticks = 0
         while (dispatcher.status(id)?.state != TimetableServiceRunState.RUNNING &&
             !world.simpleAtoWorldData.atoCoordinator.isStalled && ticks++ < 1_100) {
@@ -843,7 +843,7 @@ class TimetableDispatcherTest {
         assertEquals("origin@one", status.currentWayPointId, status.toString())
         val mission = checkNotNull(ato.currentMission)
         val observedOrigin = assertInstanceOf(ObservedAtoMissionOrigin::class.java, mission.origin)
-        assertEquals(train.publishedFrame.head, observedOrigin.position)
+        assertEquals(train.frame.head, observedOrigin.position)
         val firstRoute = mission.legs.first().plannedRoute.expandedRoute
         assertEquals(observedOrigin.id, firstRoute.fromWayPointId)
         assertEquals(70.0, firstRoute.segments.first().startArcLength, 1.0e-7)
@@ -868,7 +868,7 @@ class TimetableDispatcherTest {
 
         val started = world.onOwnerForTest { dispatcher.startService(world, "tt", "s1") }
         assertTrue(started is TimetableServiceStartResult.Started)
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         tickAndPublish(ato)
         assertEquals(0.0, train.speed)
 
@@ -903,7 +903,7 @@ class TimetableDispatcherTest {
             TimetableServiceRunState.STOPPED,
             dispatcher.status(TimetableServiceRunId("tt", "s1"))?.state
         )
-        assertNotNull(train.controller)
+        assertNotNull(train.controllerForOperation())
         assertTrue(dispatcher.status(TimetableServiceRunId("tt", "s1"))?.routeGrantActive == true)
     }
 
@@ -966,7 +966,7 @@ class TimetableDispatcherTest {
         assertEquals(train.id, started.trainId)
         assertEquals(train.id, world.simpleAtoWorldData.depots.allFixedUnitAssignments().single { it.trainId == train.id }.trainId)
         assertEquals("tt/s1@cycle-0/start-0", world.simpleAtoWorldData.depots.allFixedUnitAssignments().single().assignmentId)
-        assertTrue(train.controller is SimpleATO)
+        assertTrue(train.controllerForOperation() is SimpleATO)
     }
 
     @Test
@@ -1006,13 +1006,13 @@ class TimetableDispatcherTest {
 
         val early = world.onOwnerForTest { dispatcher.startService(world, "waypoint-tt", "s1") }
         assertTrue(early is TimetableServiceStartResult.Failure)
-        assertEquals(null, train.controller)
+        assertEquals(null, train.controllerForOperation())
         repeat(3) { world.onOwnerForTest { dispatcher.tick(world) } }
         val started = world.onOwnerForTest { dispatcher.startService(world, "waypoint-tt", "s1") } as
             TimetableServiceStartResult.Started
 
         assertEquals(train.id, started.run.trainId)
-        assertTrue(train.controller is SimpleATO)
+        assertTrue(train.controllerForOperation() is SimpleATO)
         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
 
@@ -1060,7 +1060,7 @@ class TimetableDispatcherTest {
             dispatcher.startService(world, incomingId.timetableId, incomingId.serviceId)
         }
         assertTrue(incoming is TimetableServiceStartResult.Started, incoming.toString())
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         var ticks = 0
         while (dispatcher.status(incomingId)?.state != TimetableServiceRunState.COMPLETED && ticks++ < 4_000) {
             tickAndPublish(ato)
@@ -1078,7 +1078,7 @@ class TimetableDispatcherTest {
             outgoing is TimetableServiceStartResult.Started,
             "$outgoing stall=${world.simpleAtoWorldData.atoCoordinator.lastStall?.message}"
         )
-        assertSame(ato, train.controller, "the successor keeps the controller that owns the active grant")
+        assertSame(ato, train.controllerForOperation(), "the successor keeps the controller that owns the active grant")
         assertNull(dispatcher.status(incomingId), "the completed predecessor is replaced atomically")
         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled)
 
@@ -1128,7 +1128,7 @@ class TimetableDispatcherTest {
             (result as TimetableServiceStartResult.Failure).reason.contains("waiting for train acquisition tick 3"),
             result.reason
         )
-        assertNull(train.controller)
+        assertNull(train.controllerForOperation())
     }
 
     @Test
@@ -1174,7 +1174,7 @@ class TimetableDispatcherTest {
 
         world.onOwnerForTest { dispatcher.tick(world) }
         assertNotNull(dispatcher.status(TimetableServiceRunId("auto-retry-tt", "s1")))
-        assertTrue(train.controller is SimpleATO)
+        assertTrue(train.controllerForOperation() is SimpleATO)
     }
 
     @Test
@@ -1217,12 +1217,12 @@ class TimetableDispatcherTest {
         world.onOwnerForTest { data.wayPoints.add(WayPoint("disable-target", rail.id, originArc + 30.0)) }
         repeat(5) { world.onOwnerForTest { dispatcher.tick(world) } }
         assertNull(dispatcher.status(TimetableServiceRunId("auto-disable-tt", "s1")))
-        assertEquals(null, train.controller)
+        assertEquals(null, train.controllerForOperation())
 
         // Manual start is a separate path and is not blocked by automatic-start disablement.
         val manual = world.onOwnerForTest { dispatcher.startService(world, "auto-disable-tt", "s1") }
         assertTrue(manual is TimetableServiceStartResult.Started, manual.toString())
-        assertTrue(train.controller is SimpleATO)
+        assertTrue(train.controllerForOperation() is SimpleATO)
     }
 
     @Test
@@ -1306,7 +1306,7 @@ class TimetableDispatcherTest {
         assertEquals(claims.single().assignmentId, checkpoint.runs.single().unitAssignmentId)
         assertEquals(1, world.onOwnerForTest { dispatcher.forceDiscardTimetable(world, "physical-depot") })
         assertEquals(null, dispatcher.status(TimetableServiceRunId("physical-depot", "s1")))
-        assertEquals(null, train.controller)
+        assertEquals(null, train.controllerForOperation())
         assertTrue(world.simpleAtoWorldData.depots.allFixedUnitAssignments().isEmpty())
 
         // Restart restores ownership and a diagnostic task, never a live controller or route.
@@ -1326,7 +1326,7 @@ class TimetableDispatcherTest {
             world.onOwnerForTest { recovered.restoreCheckpoint(world, checkpoint) })
         assertEquals(1, world.onOwnerForTest { recovered.forceDiscardTimetable(world, "physical-depot") })
         assertTrue(world.simpleAtoWorldData.depots.allFixedUnitAssignments().isEmpty())
-        assertEquals(originArc, train.publishedFrame.head.arcLengthInAbMeters, 0.01)
+        assertEquals(originArc, train.frame.head.arcLengthInAbMeters, 0.01)
     }
 
     @Test
@@ -1375,7 +1375,7 @@ class TimetableDispatcherTest {
         assertEquals(TimetableServiceRunState.REVERSING, status.state)
         assertEquals(0L, status.missionRevision)
         assertFalse(train.isReversed)
-        val stagedAto = train.controller as SimpleATO
+        val stagedAto = train.controllerForOperation() as SimpleATO
         tickAndPublish(stagedAto, 1_000.0)
         val tickRegistration = ThreadGuardHost.registerPlatformBridge(object : ThreadGuardPlatformBridge {
             override fun isMainThread(): Boolean = true
@@ -1401,7 +1401,7 @@ class TimetableDispatcherTest {
                 TestSimpleATOWorldDataRegistry.register(world, data)
                 val rail = rail(world, Vector3d(0.0, 0.0, 0.0), Vector3d(140.0, 0.0, 0.0))
                 val train = createTrainWithConfig("reference", rail, world, listOf(10.0), carIdPrefix = "reference" + "/car-")
-                val initial = train.publishedFrame
+                val initial = train.frame
                 OperationalDestinationService(world).register(OperationalDestination("origin", rail.id,
                     initial.head.arcLengthInAbMeters, ViewDirection.AB, DestinationRole.Regular))
                 OperationalDestinationService(world).register(OperationalDestination("behind", rail.id,
@@ -1419,17 +1419,17 @@ class TimetableDispatcherTest {
                     if (!reverse) {
                         assertTrue(result is TimetableServiceStartResult.Failure) { "$mode: $result" }
                         assertFalse(train.isReversed)
-                        assertSame(initial, train.publishedFrame)
-                        assertNull(train.controller)
+                        assertSame(initial, train.frame)
+                        assertNull(train.controllerForOperation())
                     } else {
                         assertTrue(result is TimetableServiceStartResult.Started) { "$mode: $result" }
-                        val ato = train.controller as SimpleATO
+                        val ato = train.controllerForOperation() as SimpleATO
                         tickAndPublish(ato)
                         world.onOwnerForTest { dispatcher.tick(world) }
                         assertTrue(train.isReversed)
-                        assertEquals(initial.tail.arcLengthInAbMeters, train.publishedFrame.head.arcLengthInAbMeters, 1e-7)
-                        assertEquals(initial.head.arcLengthInAbMeters, train.publishedFrame.tail.arcLengthInAbMeters, 1e-7)
-                        assertEquals(initial.occupiedIntervals.toSet(), train.publishedFrame.occupiedIntervals.toSet())
+                        assertEquals(initial.tail.arcLengthInAbMeters, train.frame.head.arcLengthInAbMeters, 1e-7)
+                        assertEquals(initial.head.arcLengthInAbMeters, train.frame.tail.arcLengthInAbMeters, 1e-7)
+                        assertEquals(initial.occupiedIntervals.toSet(), train.frame.occupiedIntervals.toSet())
                         tickAndPublish(ato)
                         world.onOwnerForTest { dispatcher.tick(world) }
                         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled) {
@@ -1437,7 +1437,7 @@ class TimetableDispatcherTest {
                         }
                         assertTrue(dispatcher.status(TimetableServiceRunId("direction", "duty"))!!.missionRevision > 0L)
                     }
-                    assertEquals(0.0, train.publishedFrame.speedMetersPerSecond)
+                    assertEquals(0.0, train.frame.speedMetersPerSecond)
                 } finally {
                     registration.close()
                 }
@@ -1461,7 +1461,7 @@ class TimetableDispatcherTest {
                     train.setLocation(RailLocationWithFacing(headRail.viewAB, 5.0))
                     train.commitMaintenancePlacement()
                 }
-                val initial = train.publishedFrame
+                val initial = train.frame
                 assertEquals(headRail.id, initial.head.railId)
                 assertEquals(ViewDirection.AB, initial.head.facing)
                 assertEquals(tailRail.id, initial.tail.railId)
@@ -1483,13 +1483,13 @@ class TimetableDispatcherTest {
                 try {
                     val result = world.onOwnerForTest { dispatcher.startService(world, "mixed-direction", "duty") }
                     assertTrue(result is TimetableServiceStartResult.Started) { "$mode/$reverseCount: $result" }
-                    val ato = train.controller as SimpleATO
+                    val ato = train.controllerForOperation() as SimpleATO
                     var observed = 0
                     var previousReversed = false
                     repeat(reverseCount * 2 + 1) {
                         tickAndPublish(ato)
                         world.onOwnerForTest { dispatcher.tick(world) }
-                        val frame = train.publishedFrame
+                        val frame = train.frame
                         if (frame.reversed != previousReversed) {
                             observed++
                             previousReversed = frame.reversed
@@ -1579,7 +1579,7 @@ class TimetableDispatcherTest {
 
         val start = world.onOwnerForTest { dispatcher.startService(world, "tt", "s1") }
         assertTrue(start is TimetableServiceStartResult.Started, start.toString())
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         repeat(8_000) {
             tickAndPublish(ato)
             world.onOwnerForTest { dispatcher.tick(world) }
@@ -1594,8 +1594,8 @@ class TimetableDispatcherTest {
         assertEquals(inboundRail.id, train.head.location.rail.id)
         assertEquals(originArc, train.head.location.arcLength, 0.6)
         assertTrue(world.simpleAtoWorldData.depots.allFixedUnitAssignments().none { it.trainId == train.id })
-        assertEquals(inboundRail.id, train.publishedFrame.head.railId)
-        assertEquals(originArc, train.publishedFrame.head.arcLengthInAbMeters, 0.6)
+        assertEquals(inboundRail.id, train.frame.head.railId)
+        assertEquals(originArc, train.frame.head.arcLengthInAbMeters, 0.6)
         assertTrue(!world.simpleAtoWorldData.atoCoordinator.isStalled)
 
         data.wayPoints.add(WayPoint("C", returnRail.id, 100.0))
@@ -1623,7 +1623,7 @@ class TimetableDispatcherTest {
             departure is TimetableServiceStartResult.Started,
             "$departure stall=${world.simpleAtoWorldData.atoCoordinator.lastStall?.message}"
         )
-        val departureAto = train.controller as SimpleATO
+        val departureAto = train.controllerForOperation() as SimpleATO
         repeat(2_000) {
             tickAndPublish(departureAto)
             world.onOwnerForTest { dispatcher.tick(world) }
@@ -1634,7 +1634,7 @@ class TimetableDispatcherTest {
         assertEquals(TimetableServiceRunState.COMPLETED, departureStatus.state)
         assertTrue(departureStatus.routeGrantActive)
         assertEquals(train.id, world.simpleAtoWorldData.depots.allFixedUnitAssignments().single { it.trainId == train.id }.trainId)
-        assertTrue(train.publishedFrame.head.railId != inboundRail.id)
+        assertTrue(train.frame.head.railId != inboundRail.id)
         assertTrue(!world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
 
@@ -1705,7 +1705,7 @@ class TimetableDispatcherTest {
         )
         val start = world.onOwnerForTest { dispatcher.startService(world, "tt-store-capacity", "s1") }
         assertInstanceOf(TimetableServiceStartResult.Started::class.java, start, start.toString())
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
 
         for (ignored in 0 until 8_000) {
             tickAndPublish(ato)
@@ -1715,8 +1715,8 @@ class TimetableDispatcherTest {
 
         assertTrue(coordinator.isStalled)
         assertEquals("DepotAllocationFailure", coordinator.lastStall?.errorType)
-        assertEquals(inboundRail.id, blocker.publishedFrame.head.railId)
-        assertEquals(originArc, blocker.publishedFrame.head.arcLengthInAbMeters, 0.01)
+        assertEquals(inboundRail.id, blocker.frame.head.railId)
+        assertEquals(originArc, blocker.frame.head.arcLengthInAbMeters, 0.01)
         assertEquals(train.id, world.simpleAtoWorldData.depots.allFixedUnitAssignments().single { it.trainId == train.id }.trainId)
     }
 
@@ -1798,7 +1798,7 @@ class TimetableDispatcherTest {
             world.onOwnerForTest { dispatcher.startService(world, "tt-cycle", "cyclic") } is
                 TimetableServiceStartResult.Started
         )
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         repeat(23_999) {
             tickAndPublish(ato)
             world.onOwnerForTest { dispatcher.tick(world) }
@@ -1959,7 +1959,7 @@ class TimetableDispatcherTest {
         val id = TimetableServiceRunId("tt", "s1")
         val started = world.onOwnerForTest { dispatcher.startService(world, "tt", "s1") } as
             TimetableServiceStartResult.Started
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         assertEquals(TimetableServiceRunState.WAITING_TIMETABLE_TIME, started.run.state)
 
         repeat(4) {
@@ -2179,8 +2179,8 @@ class TimetableDispatcherTest {
 
         val status = dispatcher.status(TimetableServiceRunId("tt", "s1"))!!
         assertEquals(TimetableControlMode.FULL_MANUAL, status.controlMode)
-        assertEquals(train.publishedFrame.head.railId.toString(), status.trainHeadRailId)
-        assertEquals(train.publishedFrame.head.arcLengthInAbMeters, status.trainHeadArcLengthInAbMeters)
+        assertEquals(train.frame.head.railId.toString(), status.trainHeadRailId)
+        assertEquals(train.frame.head.arcLengthInAbMeters, status.trainHeadArcLengthInAbMeters)
         assertEquals(TimetableServiceRunState.SUSPENDED, status.state)
         assertFalse(status.routeGrantActive,
             "the tail has cleared the initial short grant; full manual must not acquire another")
@@ -2234,7 +2234,7 @@ class TimetableDispatcherTest {
 
         assertEquals(1, world.onOwnerForTest { dispatcher.discardReleasedManualNavigation(world, train.id) })
         assertNull(dispatcher.status(id))
-        assertNull(train.controller)
+        assertNull(train.controllerForOperation())
     }
 
     @Test
@@ -2261,7 +2261,7 @@ class TimetableDispatcherTest {
         assertTrue(suspended is TimetableControlTransferResult.Suspended)
         assertEquals(TimetableServiceRunState.SUSPENDED, dispatcher.status(id)?.state)
         assertEquals("driver-1", dispatcher.status(id)?.controlTransferOwner)
-        assertNull(train.controller)
+        assertNull(train.controllerForOperation())
         assertTrue(
             world.onOwnerForTest { dispatcher.replanService(world, id, "A") } is TimetableReplanResult.Failure,
             "active transfer must not be replanned"
@@ -2279,8 +2279,8 @@ class TimetableDispatcherTest {
 
         assertTrue(replanned.run.missionRevision > started.run.missionRevision)
         assertEquals(TimetableServiceRunState.WAITING_MISSION, replanned.run.state)
-        assertTrue(train.controller is SimpleATO)
-        val replacementAto = train.controller as SimpleATO
+        assertTrue(train.controllerForOperation() is SimpleATO)
+        val replacementAto = train.controllerForOperation() as SimpleATO
         for (tick in 0 until 2_000) {
             tickAndPublish(replacementAto)
             world.onOwnerForTest { dispatcher.tick(world) }
@@ -2307,7 +2307,7 @@ class TimetableDispatcherTest {
         world.simpleAtoWorldData.timetables.add(timetable("tt", "s1", train.id, "A", "B"))
         val id = TimetableServiceRunId("tt", "s1")
         world.onOwnerForTest { dispatcher.startService(world, "tt", "s1") } as TimetableServiceStartResult.Started
-        tickAndPublish(train.controller as SimpleATO)
+        tickAndPublish(train.controllerForOperation() as SimpleATO)
         world.onOwnerForTest { dispatcher.tick(world) }
         assertTrue(dispatcher.status(id)?.routeGrantActive == true)
 
@@ -2363,7 +2363,7 @@ class TimetableDispatcherTest {
         )
 
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt", "s1") } is TimetableServiceStartResult.Started)
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         tickAndPublish(ato)
         world.onOwnerForTest { dispatcher.tick(world) }
         assertTrue(dispatcher.status(TimetableServiceRunId("tt", "s1"))?.routeGrantActive == true)
@@ -2432,7 +2432,7 @@ class TimetableDispatcherTest {
         )
 
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt", "s1") } is TimetableServiceStartResult.Started)
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         var observedDwell = false
         var observedOperatingHold = false
         var observedReleasedHold = false
@@ -2493,7 +2493,7 @@ class TimetableDispatcherTest {
         world.simpleAtoWorldData.timetables.add(Timetable("tt", services = listOf(service("s", train.id, "A", "B"))))
 
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt", "s") } is TimetableServiceStartResult.Started)
-        tickAndPublish(train.controller as SimpleATO)
+        tickAndPublish(train.controllerForOperation() as SimpleATO)
         world.onOwnerForTest { dispatcher.tick(world) }
 
         val status = dispatcher.status(TimetableServiceRunId("tt", "s"))
@@ -2545,8 +2545,8 @@ class TimetableDispatcherTest {
 
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt", "blocking") } is TimetableServiceStartResult.Started)
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt", "main") } is TimetableServiceStartResult.Started)
-        val blockingAto = blockingTrain.controller as SimpleATO
-        val mainAto = mainTrain.controller as SimpleATO
+        val blockingAto = blockingTrain.controllerForOperation() as SimpleATO
+        val mainAto = mainTrain.controllerForOperation() as SimpleATO
         for (ignored in 0 until 2_000) {
             tickAndPublish(blockingAto)
             tickAndPublish(mainAto)
@@ -2607,7 +2607,7 @@ class TimetableDispatcherTest {
         )
 
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt", "s1") } is TimetableServiceStartResult.Started)
-        val firstAto = firstTrain.controller as SimpleATO
+        val firstAto = firstTrain.controllerForOperation() as SimpleATO
         repeat(2_000) {
             tickAndPublish(firstAto)
             world.onOwnerForTest { dispatcher.tick(world) }
@@ -2622,7 +2622,7 @@ class TimetableDispatcherTest {
             secondTrain.commitMaintenancePlacement()
         }
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt", "s2") } is TimetableServiceStartResult.Started)
-        val secondAto = secondTrain.controller as SimpleATO
+        val secondAto = secondTrain.controllerForOperation() as SimpleATO
         repeat(2_000) {
             tickAndPublish(secondAto)
             world.onOwnerForTest { dispatcher.tick(world) }
@@ -2665,8 +2665,8 @@ class TimetableDispatcherTest {
             assertTrue(world.onOwnerForTest { dispatcher.startService(world, id.timetableId, id.serviceId) }
                 is TimetableServiceStartResult.Started)
         }
-        val failedAto = failed.controller as SimpleATO
-        val healthyAto = healthy.controller as SimpleATO
+        val failedAto = failed.controllerForOperation() as SimpleATO
+        val healthyAto = healthy.controllerForOperation() as SimpleATO
         repeat(40) {
             tickAndPublish(failedAto)
             tickAndPublish(healthyAto)
@@ -2690,7 +2690,7 @@ class TimetableDispatcherTest {
         assertEquals(speedBefore, healthy.speed)
         assertEquals(TimetableServiceRunState.FAILED, dispatcher.status(failedId)!!.state)
         assertTrue(dispatcher.status(failedId)!!.message.orEmpty().contains("test single-train fault"))
-        assertNull(failed.controller)
+        assertNull(failed.controllerForOperation())
         repeat(40) {
             tickAndPublish(healthyAto)
             world.onOwnerForTest { dispatcher.tick(world) }
@@ -2737,8 +2737,8 @@ class TimetableDispatcherTest {
         val secondId = TimetableServiceRunId("tt-stall-boundary", "second")
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, firstId.timetableId, firstId.serviceId) } is TimetableServiceStartResult.Started)
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, secondId.timetableId, secondId.serviceId) } is TimetableServiceStartResult.Started)
-        tickAndPublish(firstTrain.controller as SimpleATO)
-        tickAndPublish(secondTrain.controller as SimpleATO)
+        tickAndPublish(firstTrain.controllerForOperation() as SimpleATO)
+        tickAndPublish(secondTrain.controllerForOperation() as SimpleATO)
         secondTrain.setControllerForTest(null)
 
         world.onOwnerForTest { dispatcher.tick(world) }
@@ -2783,8 +2783,8 @@ class TimetableDispatcherTest {
         repeat(100) { world.onOwnerForTest { dispatcher.tick(world) } }
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt", "late") } is TimetableServiceStartResult.Started)
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt", "early") } is TimetableServiceStartResult.Started)
-        val lateAto = lateTrain.controller as SimpleATO
-        val earlyAto = earlyTrain.controller as SimpleATO
+        val lateAto = lateTrain.controllerForOperation() as SimpleATO
+        val earlyAto = earlyTrain.controllerForOperation() as SimpleATO
         repeat(5_000) {
             if (earlyTrain.head.location.rail.id == approach.id &&
                 earlyTrain.head.location.arcLength > 95.0
@@ -2852,7 +2852,7 @@ class TimetableDispatcherTest {
         val rejected = world.onOwnerForTest { dispatcher.beginTimetable(world, "tt-activation") }
         assertInstanceOf(TimetableEpochStartResult.Failure::class.java, rejected)
         assertEquals(0, evaluations)
-        assertNull(train.controller)
+        assertNull(train.controllerForOperation())
         assertNull(dispatcher.status(TimetableServiceRunId("tt-activation", "service")))
         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled)
 
@@ -2918,7 +2918,7 @@ class TimetableDispatcherTest {
         ))
 
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt-extension", "service") } is TimetableServiceStartResult.Started)
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         tickAndPublish(ato)
         world.onOwnerForTest { dispatcher.tick(world) }
         // Rolling extensions require the dispatcher during travel. Stop immediately when the
@@ -3025,7 +3025,7 @@ class TimetableDispatcherTest {
         assertTrue(world.onOwnerForTest {
             dispatcher.startService(world, runId.timetableId, runId.serviceId)
         } is TimetableServiceStartResult.Started)
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         tickAndPublish(ato)
         world.onOwnerForTest { dispatcher.tick(world) }
         var movementTicks = 0
@@ -3122,7 +3122,7 @@ class TimetableDispatcherTest {
         ))
 
         assertTrue(world.onOwnerForTest { dispatcher.startService(world, "tt-extension", "service") } is TimetableServiceStartResult.Started)
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         tickAndPublish(ato)
         world.onOwnerForTest { dispatcher.tick(world) }
         repeat(600) { tickAndPublish(ato) }
@@ -3163,7 +3163,7 @@ class TimetableDispatcherTest {
         TestSimpleATOWorldDataRegistry.register(world, data)
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(150.0, segmentCount = 1, step = 1.0))
         val train = createTrainWithConfig("T1", rail, world, listOf(10.0), carIdPrefix = "T1" + "/car-")
-        val origin = train.publishedFrame.head.arcLengthInAbMeters
+        val origin = train.frame.head.arcLengthInAbMeters
         listOf("A" to origin, "B" to 50.0, "C" to 60.0, "D" to 100.0).forEach { (id, arc) ->
             data.wayPoints.add(WayPoint(id, rail.id, arc))
         }
@@ -3188,7 +3188,7 @@ class TimetableDispatcherTest {
             assertInstanceOf(TimetableEpochStartResult.Started::class.java, dispatcher.beginTimetable(world, id.timetableId))
             assertInstanceOf(TimetableServiceStartResult.Started::class.java, dispatcher.startService(world, id.timetableId, id.serviceId))
         }
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         val initial = checkNotNull(dispatcher.status(id))
         assertEquals(1, initial.activeStepIndex)
         assertEquals(emptyList<TimetableBranchEntry>(), initial.activeStepBranchPath)
@@ -3203,7 +3203,7 @@ class TimetableDispatcherTest {
             assertFalse(status.state in setOf(TimetableServiceRunState.FAILED, TimetableServiceRunState.REPLAN_REQUIRED), status.toString())
         }
         assertEquals(TimetableServiceRunState.COMPLETED, dispatcher.status(id)?.state)
-        assertEquals(100.0, train.publishedFrame.head.arcLengthInAbMeters, 0.5)
+        assertEquals(100.0, train.frame.head.arcLengthInAbMeters, 0.5)
         assertTrue((if (chooseThen) "B" else "C") in origins, origins.toString())
         assertFalse((if (chooseThen) "C" else "B") in origins, origins.toString())
         assertEquals(0, evaluations)
@@ -3218,7 +3218,7 @@ class TimetableDispatcherTest {
         TestSimpleATOWorldDataRegistry.register(world, data)
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(150.0, segmentCount = 1, step = 1.0))
         val train = createTrainWithConfig("T1", rail, world, listOf(10.0), carIdPrefix = "T1" + "/car-")
-        data.wayPoints.add(WayPoint("A", rail.id, train.publishedFrame.head.arcLengthInAbMeters))
+        data.wayPoints.add(WayPoint("A", rail.id, train.frame.head.arcLengthInAbMeters))
         data.wayPoints.add(WayPoint("D", rail.id, 100.0))
         val station = StationId("station")
         for ((id, arc) in listOf("short" to 60.0, "long" to 60.0)) {
@@ -3239,7 +3239,7 @@ class TimetableDispatcherTest {
         assertEquals(StationBerthRef(station, "long"), dispatcher.status(id)?.selectedBerthRef)
         assertFalse(checkNotNull(dispatcher.status(id)).selectedBerthCommitted)
         assertNull(dispatcher.status(id)?.stationCallId, "controller call must wait for physical admission")
-        val ato = train.controller as SimpleATO
+        val ato = train.controllerForOperation() as SimpleATO
         val visited = linkedSetOf<String?>()
         var ticks = 0
         while (dispatcher.status(id)?.state != TimetableServiceRunState.COMPLETED && ticks++ < 1600) {
@@ -3253,7 +3253,7 @@ class TimetableDispatcherTest {
         assertTrue(checkNotNull(dispatcher.status(id)).selectedBerthCommitted)
         assertTrue("station@long" in visited)
         assertFalse("station@short" in visited)
-        assertEquals(100.0, train.publishedFrame.head.arcLengthInAbMeters, 0.5)
+        assertEquals(100.0, train.frame.head.arcLengthInAbMeters, 0.5)
         assertFalse(checkNotNull(dispatcher.status(id)).berthHeld)
     }
 
@@ -3273,7 +3273,7 @@ class TimetableDispatcherTest {
         IsolatedSimulationThreadMarker.run { CoreRail.connect(rail, shortBranch) }
         IsolatedSimulationThreadMarker.run { CoreRail.connect(rail, longBranch) }
         val train = createTrainWithConfig("T1", rail, world, listOf(10.0), carIdPrefix = "T1" + "/car-")
-        data.wayPoints.add(WayPoint("A", rail.id, train.publishedFrame.head.arcLengthInAbMeters))
+        data.wayPoints.add(WayPoint("A", rail.id, train.frame.head.arcLengthInAbMeters))
         data.wayPoints.add(WayPoint("D", rail.id, 10.0))
         val station = StationId("station")
         for ((id, branch) in listOf("short" to shortBranch, "long" to longBranch)) {
@@ -3306,8 +3306,8 @@ class TimetableDispatcherTest {
         assertEquals(StationBerthRef(station, "long"), dispatcher.status(id)?.selectedBerthRef)
         assertFalse(checkNotNull(dispatcher.status(id)).selectedBerthCommitted)
         assertNull(dispatcher.status(id)?.stationCallId, "controller call must wait for physical admission")
-        val ato = train.controller as SimpleATO
-        val initialHead = train.publishedFrame.head
+        val ato = train.controllerForOperation() as SimpleATO
+        val initialHead = train.frame.head
         val visited = linkedSetOf<String?>()
         var ticks = 0
         while (dispatcher.status(id)?.state != TimetableServiceRunState.COMPLETED && ticks++ < 1600) {
@@ -3317,7 +3317,7 @@ class TimetableDispatcherTest {
             visited += status.currentWayPointId
             if (status.selectedBerthRef == StationBerthRef(station, "long")) {
                 assertFalse(status.selectedBerthCommitted, status.toString())
-                assertEquals(initialHead, train.publishedFrame.head,
+                assertEquals(initialHead, train.frame.head,
                     "the occupied preferred path must be rejected before any movement")
             }
             assertFalse(status.state in setOf(TimetableServiceRunState.FAILED, TimetableServiceRunState.REPLAN_REQUIRED), status.toString())
@@ -3327,7 +3327,7 @@ class TimetableDispatcherTest {
         assertEquals(StationBerthRef(station, "short"), dispatcher.status(id)?.selectedBerthRef)
         assertTrue("station@short" in visited)
         assertFalse("station@long" in visited)
-        assertEquals(10.0, train.publishedFrame.head.arcLengthInAbMeters, 0.6)
+        assertEquals(10.0, train.frame.head.arcLengthInAbMeters, 0.6)
         assertFalse(checkNotNull(dispatcher.status(id)).berthHeld)
     }
 
@@ -3339,7 +3339,7 @@ class TimetableDispatcherTest {
         TestSimpleATOWorldDataRegistry.register(world, data)
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(150.0, segmentCount = 1, step = 1.0))
         val train = createTrainWithConfig("T1", rail, world, listOf(10.0), carIdPrefix = "T1" + "/car-")
-        data.wayPoints.add(WayPoint("A", rail.id, train.publishedFrame.head.arcLengthInAbMeters))
+        data.wayPoints.add(WayPoint("A", rail.id, train.frame.head.arcLengthInAbMeters))
         data.wayPoints.add(WayPoint("D", rail.id, 100.0))
         val station = StationId("station")
         for ((id, arc) in listOf("short" to 60.0, "long" to 60.0)) {
@@ -3366,7 +3366,7 @@ class TimetableDispatcherTest {
         assertFalse(dispatcher.hasStationBerthAllocation(berthRef))
         assertNull(dispatcher.status(id)?.selectedBerthRef)
         assertNull(dispatcher.status(id)?.stationCallId)
-        assertEquals(0.0, train.publishedFrame.speedMetersPerSecond)
+        assertEquals(0.0, train.frame.speedMetersPerSecond)
     }
 
     @Test
@@ -3383,7 +3383,7 @@ class TimetableDispatcherTest {
         TestSimpleATOWorldDataRegistry.register(world, data)
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(150.0, segmentCount = 1, step = 1.0))
         val train = createTrainWithConfig("T1", rail, world, listOf(10.0), carIdPrefix = "T1" + "/car-")
-        data.wayPoints.add(WayPoint("A", rail.id, train.publishedFrame.head.arcLengthInAbMeters))
+        data.wayPoints.add(WayPoint("A", rail.id, train.frame.head.arcLengthInAbMeters))
         data.wayPoints.add(WayPoint("D", rail.id, 100.0))
         val station = StationId("station")
         for ((id, arc) in listOf("short" to 60.0, "long" to 60.0)) {
@@ -3404,8 +3404,8 @@ class TimetableDispatcherTest {
         assertEquals(StationBerthRef(station, "long"), dispatcher.status(id)?.selectedBerthRef)
         assertFalse(checkNotNull(dispatcher.status(id)).selectedBerthCommitted)
         assertNull(dispatcher.status(id)?.stationCallId, "controller call must wait for physical admission")
-        val ato = train.controller as SimpleATO
-        val initialHead = train.publishedFrame.head
+        val ato = train.controllerForOperation() as SimpleATO
+        val initialHead = train.frame.head
         val berthRef = StationBerthRef(station, "long")
         repeat(12) { tickAndPublish(ato); world.onOwnerForTest { dispatcher.tick(world) } }
         assertEquals(1, starts, "one pending preparation is observed rather than resubmitted")
@@ -3421,8 +3421,8 @@ class TimetableDispatcherTest {
         assertNull(dispatcher.status(id)?.selectedBerthRef)
         assertNull(dispatcher.status(id)?.stationCallId)
         assertEquals(TimetableServiceRunState.STOPPED, dispatcher.status(id)?.state)
-        assertEquals(initialHead, train.publishedFrame.head)
-        assertEquals(0.0, train.publishedFrame.speedMetersPerSecond)
+        assertEquals(initialHead, train.frame.head)
+        assertEquals(0.0, train.frame.speedMetersPerSecond)
     }
 
     private fun dispatcher(

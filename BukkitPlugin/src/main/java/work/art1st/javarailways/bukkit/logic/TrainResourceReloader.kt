@@ -168,7 +168,7 @@ internal fun prepareTrainConfiguration(
     train: CoreTrain, control: TrainControlConfig, carControls: List<CarControlConfig>
 ): PreparedTrainConfiguration {
     require(carControls.size == train.cars.size) { "Train '${train.id}' has incomplete car configuration" }
-    val controller = train.controller
+    val controller = train.controllerForOperation()
     val updates = when (controller) {
         null -> emptyList()
         is RealisticManualController -> controller.prepareConfigurationChange(control, carControls)

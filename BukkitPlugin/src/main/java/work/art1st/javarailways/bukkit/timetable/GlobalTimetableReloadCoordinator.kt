@@ -250,7 +250,7 @@ class GlobalTimetableReloadCoordinator(private val plugin: BukkitPlugin) : AutoC
                 val selectedTrainIds = LinkedHashSet(reload.previousTrainIds)
                 world.allTrains.filterIsInstance<CoreTrain>().filter { train ->
                     reload.replacements.any { timetable ->
-                        timetable.initialPositions.any { it.trainSelector.matches(train.name) }
+                        timetable.initialPositions.any { it.trainSelector.matches(train.registeredName()) }
                     }
                 }.forEach { selectedTrainIds += it.id }
                 val discarded = if (reload.previousTimetableIds.isEmpty()) 0 else

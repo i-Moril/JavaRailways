@@ -44,12 +44,22 @@ class TrainLinkEvent internal constructor(
     private val defaultMaster: Train
 ) : MainThreadRailEvent, WorldEvent {
     override val world: World get() = firstTrain.world
-    val firstCarIds: List<String> = java.util.List.copyOf(firstTrain.cars.map { it.id })
-    val secondCarIds: List<String> = java.util.List.copyOf(secondTrain.cars.map { it.id })
-    val firstReversed: Boolean = firstTrain.isReversed
-    val secondReversed: Boolean = secondTrain.isReversed
+    val firstCarIds: List<String>
+    val secondCarIds: List<String>
+    val firstReversed: Boolean
+    val secondReversed: Boolean
+
+    init {
+        val first = requireNotNull(firstTrain.frame)
+        val second = requireNotNull(secondTrain.frame)
+        firstCarIds = java.util.List.copyOf(first.cars.map { it.carId })
+        secondCarIds = java.util.List.copyOf(second.cars.map { it.carId })
+        firstReversed = first.reversed
+        secondReversed = second.reversed
+    }
+
     val masterTrain: Train get() = masterRequest ?: defaultMaster
-    val resultReversed: Boolean get() = directionRequest ?: masterTrain.isReversed
+    val resultReversed: Boolean get() = directionRequest ?: if (masterTrain === firstTrain) firstReversed else secondReversed
     var rejectionReason: String? = null
         private set
     val isRejected: Boolean get() = rejectionReason != null

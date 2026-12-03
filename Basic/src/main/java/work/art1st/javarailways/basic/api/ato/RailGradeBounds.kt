@@ -31,7 +31,7 @@ object RailGradeBounds {
      */
     @JvmStatic
     fun mostAdverseOccupiedGrade(train: Train): Double {
-        val frame = train.publishedFrame ?: return Double.NaN
+        val frame = train.frame ?: return Double.NaN
         if (frame.trainId != train.id || frame.derailed) return Double.NaN
         return mostAdverseOccupiedGrade(frame.bodyTraversal) { railId, facing ->
             train.world.getRail(railId)?.getView(facing)?.curve

@@ -97,7 +97,7 @@ SimpleATO `AbstractATO`只在publication callback构造对外state：
 ```kotlin
 final override fun onPhysicsStatePublished() {
     publishedState = PublishedAtoState(
-        trainFrame = requireNotNull(train.publishedFrame),
+        trainFrame = requireNotNull(train.frame),
         lifetimeTravelDistanceMeters = activeLifetimeTravelDistanceMeters,
         controllerState = capturePublishedControllerState()
     )

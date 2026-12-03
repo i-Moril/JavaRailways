@@ -87,7 +87,7 @@ class RailWandTopologyEditPlanTest {
             val baseRoot = editedWorld.topologyState
             val runningRail = otherWorld.createRailForTest(straightCurve(0.0, 100.0))
             val train = createTrainWithConfig("other-world-moving", runningRail, otherWorld, listOf(10.0))
-            val origin = train.publishedFrame.head.arcLengthInAbMeters
+            val origin = train.frame.head.arcLengthInAbMeters
             train.setControllerForTest(ManualController(train).also { it.setThrottle(1.0) })
             otherWorld.physicsCoordinator.start()
             editedWorld.physicsCoordinator.start()

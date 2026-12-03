@@ -85,7 +85,7 @@ class FullFeatureSimulationIsolationTest {
             OperationalDestinationService(source).register(OperationalDestination(
                 "station", terminalRail.id, 50.0, ViewDirection.AB, DestinationRole.Regular))
             val liveTrain = createTrainWithConfig("live-transient", rail, source, listOf(10.0))
-            val liveFrame = liveTrain.publishedFrame
+            val liveFrame = liveTrain.frame
             val feature = SimpleSignalsSimulationFeatureFactory.fourLightFeature(
                 signalPackDirectory, getViewsInOrder(rail, false).map { it.rail.id },
                 getViewsInOrder(rail, false).map { it.curve.totalArcLength }, 300.0)
@@ -154,8 +154,8 @@ class FullFeatureSimulationIsolationTest {
                     }
                 }
             }
-            assertSame(liveFrame, liveTrain.publishedFrame)
-            assertNull(liveTrain.controller)
+            assertSame(liveFrame, liveTrain.frame)
+            assertNull(liveTrain.controllerForOperation())
             assertTrue(source.simpleAtoWorldData.dispatcher.statuses().isEmpty())
         }
     }
@@ -213,8 +213,8 @@ class FullFeatureSimulationIsolationTest {
                     assertTrue(started is TimetableServiceStartResult.Started, started.toString())
                     leadBehavior.action("continuity", false) { pending.completeFrom(it) }
                 }
-                val ato = lead.controller as SimpleATO
-                assertNull(incoming.controller)
+                val ato = lead.controllerForOperation() as SimpleATO
+                assertNull(incoming.controllerForOperation())
                 assertFalse(pending.isDone)
                 assertNull(ato.dynamicsProfileFor(exactIncoming))
                 val notifications = mutableListOf<TrainLinkSuccessEvent>()
@@ -232,7 +232,7 @@ class FullFeatureSimulationIsolationTest {
                 assertEquals(1, notifications.size)
                 assertSame(world, notifications.single().world)
                 assertEquals(listOf(lead), world.allTrains.toList())
-                assertSame(ato, lead.controller)
+                assertSame(ato, lead.controllerForOperation())
                 assertSame(lead, exactIncoming.train)
                 assertSame(leadBehavior, exactLead.simulationBehaviorOrNull)
                 assertSame(incomingBehavior, exactIncoming.simulationBehaviorOrNull)

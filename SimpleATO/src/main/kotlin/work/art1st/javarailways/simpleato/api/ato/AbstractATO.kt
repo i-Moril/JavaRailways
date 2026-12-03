@@ -99,7 +99,7 @@ abstract class AbstractATO(
 
     @Volatile
     private var publishedState = PublishedAtoState(
-        trainFrame = requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" },
+        trainFrame = requireNotNull(train.frame) { "ATO requires a published frame for ${train.id}" },
         lifetimeTravelDistanceMeters = 0.0,
         controllerState = null
     )
@@ -117,7 +117,7 @@ abstract class AbstractATO(
         get() = activeLifetimeTravelDistanceMeters
 
     init {
-        railwayControlRuntime.prepare(train, actuator.controlCapabilities(train.speed))
+        railwayControlRuntime.prepare(train, actuator.controlCapabilities(train.speedForControl()))
     }
 
     final override fun tick(deltaT: Double) {
@@ -221,7 +221,7 @@ abstract class AbstractATO(
 
     /** Refresh a routed manual transfer using current geometry, without integrating motion. */
     protected fun refreshTransferredProtection(deltaSeconds: Double): TrainControlFrame {
-        speed = train.speed
+        speed = train.speedForControl()
         lastTravelDistanceMeters = 0.0
         processPendingCommands()
         val demand = plan(deltaSeconds)
@@ -245,7 +245,7 @@ abstract class AbstractATO(
 
     final override fun onPhysicsStatePublished() {
         publishedState = PublishedAtoState(
-            trainFrame = requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" },
+            trainFrame = requireNotNull(train.frame) { "ATO requires a published frame for ${train.id}" },
             lifetimeTravelDistanceMeters = activeLifetimeTravelDistanceMeters,
             controllerState = capturePublishedControllerState()
         )
@@ -266,7 +266,7 @@ abstract class AbstractATO(
         message = failure.message,
         stackTrace = failure.stackTraceToString(),
         initialTrain = initialTrainFrame,
-        currentTrain = train.publishedFrame,
+        currentTrain = train.frame,
         route = latestRouteSnapshot,
         perception = latestPerceptionSnapshot,
         constraints = constraintSnapshot()

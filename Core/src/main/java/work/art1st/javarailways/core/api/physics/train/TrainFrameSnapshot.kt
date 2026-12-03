@@ -6,26 +6,48 @@ import work.art1st.javarailways.core.api.physics.rail.ViewDirection
 import work.art1st.javarailways.core.api.render.RenderableFrameSnapshot
 import java.util.UUID
 
-/** Immutable render state for one car and all bogies owned by that car. */
+/** Fixed car identity and physical dimensions, shared by all publications for one car instance. */
+data class CarProperties(
+    val id: String, val length: Double, val floorHeight: Double,
+    val bogieAOffset: Double, val bogieBOffset: Double
+) {
+    init {
+        require(id.isNotBlank())
+        require(length.isFinite() && length > 0.0)
+    }
+}
+
+/** A detached immutable platform value. Implementations must never retain car, world or plugin handles. */
+interface CarFrameResources
+
+/** One car's pose, operating facing and package selection for this publication. */
 @ConsistentCopyVisibility
 data class CarFrameSnapshot private constructor(
-    val carId: String,
-    val lengthMeters: Double,
+    val properties: CarProperties,
+    val trainId: String?,
+    val operatingReversed: Boolean,
+    val packageResources: CarFrameResources?,
     val state: RenderableFrameSnapshot,
     val bogies: List<RenderableFrameSnapshot>
 ) {
-    init {
-        require(carId.isNotBlank()) { "CarFrameSnapshot carId must not be blank" }
-        require(lengthMeters.isFinite() && lengthMeters > 0.0) { "CarFrameSnapshot lengthMeters must be finite and positive" }
-    }
+    val carId: String get() = properties.id
+    val lengthMeters: Double get() = properties.length
+    fun operatingDirectionVector() = state.directionVector().also { if (operatingReversed) it.negate() }
+
+    internal fun forTrain(id: String, operatingReversed: Boolean = this.operatingReversed): CarFrameSnapshot =
+        if (trainId == id && this.operatingReversed == operatingReversed) this
+        else copy(trainId = id, operatingReversed = operatingReversed)
 
     companion object {
         fun create(
-            carId: String,
-            lengthMeters: Double,
+            properties: CarProperties,
+            trainId: String?,
+            operatingReversed: Boolean,
+            packageResources: CarFrameResources?,
             state: RenderableFrameSnapshot,
             bogies: Collection<RenderableFrameSnapshot>
-        ): CarFrameSnapshot = CarFrameSnapshot(carId, lengthMeters, state, java.util.List.copyOf(bogies))
+        ): CarFrameSnapshot = CarFrameSnapshot(properties, trainId, operatingReversed, packageResources,
+            state, java.util.List.copyOf(bogies))
     }
 }
 
@@ -120,9 +142,13 @@ data class TrainFrameSnapshot private constructor(
     val derailReason: String? = null,
     val composition: TrainComposition
 ) {
+    /** Cars from the operating head to tail in this publication. */
+    val operatingCars: List<CarFrameSnapshot> get() = if (reversed) cars.asReversed() else cars
+
     init {
         require(trainId.isNotBlank()) { "TrainFrameSnapshot trainId must not be blank" }
         require(trainName.isNotBlank()) { "TrainFrameSnapshot trainName must not be blank" }
+        require(cars.all { it.trainId == trainId }) { "Car frame owner must match its publishing train" }
         require(revision >= 0L) { "TrainFrameSnapshot revision must be non-negative" }
         require(physicsEpoch >= 0L) { "TrainFrameSnapshot physicsEpoch must be non-negative" }
         require(speedMetersPerSecond.isFinite() && speedMetersPerSecond >= 0.0) {

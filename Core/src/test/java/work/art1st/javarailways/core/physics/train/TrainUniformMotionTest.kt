@@ -62,7 +62,7 @@ class TrainUniformMotionTest {
                 val ticket = coordinator.stepSimulation(tickMs)
                 val metrics = ticket.completion.get(5, TimeUnit.SECONDS)
                 val expectedDistance = constantSpeed * (index + 1) * tickSeconds
-                val frame = train.publishedFrame
+                val frame = train.frame
 
                 assertEquals(ticket.epoch, metrics.epoch)
                 assertEquals(ticket.epoch, frame.physicsEpoch)
@@ -112,13 +112,13 @@ class TrainUniformMotionTest {
 
             controller.requestedDistance = 0.0
             val instantaneousX = train.headLocation.position.x()
-            val instantaneousCarPositions = train.publishedFrame.cars.map { car ->
+            val instantaneousCarPositions = train.frame.cars.map { car ->
                 car.state.positionVector() to car.bogies.map(RenderableFrameSnapshot::positionVector)
             }
             coordinator.stepSimulation(tickMs).completion.get(5, TimeUnit.SECONDS)
             assertEquals(instantaneousX, train.headLocation.position.x(), distanceTolerance)
             assertPublishedVelocity(train, 10.0)
-            train.publishedFrame.cars.zip(instantaneousCarPositions).forEach { (car, expected) ->
+            train.frame.cars.zip(instantaneousCarPositions).forEach { (car, expected) ->
                 assertVectorEquals(expected.first, car.state.positionVector(), distanceTolerance, "motion-only car geometry")
                 car.bogies.zip(expected.second).forEach { (bogie, expectedPosition) ->
                     assertVectorEquals(expectedPosition, bogie.positionVector(), distanceTolerance, "motion-only bogie geometry")
@@ -137,7 +137,7 @@ class TrainUniformMotionTest {
                 coordinator.processBetweenFrames { coordinator.drainBetweenFramesOperations() }
             }
             reversed.get(5, TimeUnit.SECONDS)
-            assertTrue(train.publishedFrame.headTraversal.isEmpty())
+            assertTrue(train.frame.headTraversal.isEmpty())
             assertPublishedVelocity(train, 0.0)
 
             controller.requestedSpeed = 10.0
@@ -175,7 +175,7 @@ class TrainUniformMotionTest {
             coordinator.stepSimulation(tickMs).completion.get(5, TimeUnit.SECONDS)
 
             val car = train.cars.first()
-            val frame = train.publishedFrame.cars.first()
+            val frame = train.frame.cars.first()
             val headFrame = frame.bogies.first()
             val tailFrame = frame.bogies.last()
             val expectedHeadVelocity = Vector3d(car.headBogie.location.tangent).mul(speed)
@@ -195,7 +195,7 @@ class TrainUniformMotionTest {
             assertEquals(speed / radius, omega.length(), 2e-3, "circle angular velocity")
             assertTrue(frame.state.velocityVector().length() > speed * 0.9)
 
-            train.cars.zip(train.publishedFrame.cars).forEachIndexed { carIndex, (liveCar, carFrame) ->
+            train.cars.zip(train.frame.cars).forEachIndexed { carIndex, (liveCar, carFrame) ->
                 carFrame.bogies.zip(liveCar.bogies).forEachIndexed { bogieIndex, (bogieFrame, bogie) ->
                     val velocity = bogieFrame.velocityVector()
                     val tangent = Vector3d(bogie.location.tangent)
@@ -278,7 +278,7 @@ class TrainUniformMotionTest {
                     repeat(numTicks) { index ->
                         val ticket = coordinator.stepSimulation(tickMs)
                         ticket.completion.get(5, TimeUnit.SECONDS)
-                        val frame = train.publishedFrame
+                        val frame = train.frame
                         assertEquals(ticket.epoch, frame.physicsEpoch)
                         assertEquals(speed, frame.speedMetersPerSecond, speedTolerance, "tick $index speed")
                         assertFalse(frame.derailed, "tick $index derailment")
@@ -309,7 +309,7 @@ class TrainUniformMotionTest {
     }
 
     private fun assertPublishedVelocity(train: CoreTrain, expectedX: Double) {
-        train.publishedFrame.cars.forEachIndexed { carIndex, car ->
+        train.frame.cars.forEachIndexed { carIndex, car ->
             assertFrameVelocity(car.state, expectedX, 0.0, 0.0, "car $carIndex")
             car.bogies.forEachIndexed { bogieIndex, bogie ->
                 assertFrameVelocity(bogie, expectedX, 0.0, 0.0, "car $carIndex bogie $bogieIndex")

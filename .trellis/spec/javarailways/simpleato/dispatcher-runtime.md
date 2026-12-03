@@ -23,7 +23,7 @@ fun startService(world: World, timetableId: String, serviceId: String): Timetabl
 [Core 绑定合同](../core/train-controller.md)。候选元数据、目的地位置校验和冻结车体路线的私有方法也只接收
 `Train`，不把具体列车实现类型传播到普通运营状态处理。取车、候选筛选与编组输出入口使用
 公共 `Train`：显式列车查找、Depot/WayPoint 候选、存车点物理占用检查、单元显示和已发布编组输出
-不因实现类型而排除列车。ATO 构造仍要求非空 `publishedFrame`；新控制器构造失败走既有启动失败路径，
+不因实现类型而排除列车。ATO 构造仍要求非空 `frame`；新控制器构造失败走既有启动失败路径，
 已有 SimpleATO 同样在构造时建立该约束。候选速度检查在原读取位置明确要求帧，不以无帧为静止，
 不静默筛掉无帧列车。运行记录继续遵守 ATO 的持续物理发布合同，公共可空签名处不增加缺帧回退。
 

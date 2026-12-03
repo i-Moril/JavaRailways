@@ -117,7 +117,7 @@ internal object IsolatedLineSimulator {
             var pendingStopSample: Pair<Long, work.art1st.javarailways.simpleato.controller.SimpleAtoPublishedState>? = null
             var pendingStopLegIndex = -1
             val ready = hashSetOf<String>()
-            fun state() = (world.allTrains.singleOrNull()?.controller as? SimpleATO)?.publishedState
+            fun state() = (world.allTrains.singleOrNull()?.controllerForOperation() as? SimpleATO)?.publishedState
             fun sample() { state()?.let { peak = maxOf(peak, it.trainFrame.speedMetersPerSecond) } }
             fun stoppingError(current: work.art1st.javarailways.simpleato.controller.SimpleAtoPublishedState, legIndex: Int): Double {
                 if (current.currentStationCall != null) return requireNotNull(current.runtimeDiagnostics.stationPositionErrorMeters) {

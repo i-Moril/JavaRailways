@@ -63,10 +63,10 @@ internal class CouplingModeRuntime(private val world: World, private val setting
                 (change.sources + change.outputs.map { it.owner }).any { it.trainId in ids }
             }) return CouplingModeEntryResult.Rejected("a train belongs to another operation; use its timetable coupling action")
         val trains = listOf(checkNotNull(world.getTrain(approachingTrainId)), checkNotNull(world.getTrain(stationaryTrainId)))
-        if (trains.any { (it.controller as? SimpleATO)?.currentStationCall != null })
+        if (trains.any { (it.controllerForOperation() as? SimpleATO)?.currentStationCall != null })
             return CouplingModeEntryResult.Rejected("a train still has an active station call")
         val id = "simpleato:coupling/${UUID.randomUUID()}"
-        val sources = trains.mapIndexed { index, train -> Source(train, train.controller,
+        val sources = trains.mapIndexed { index, train -> Source(train, train.controllerForOperation(),
             InfrastructureOwner("$id/source/$index", 0), bodyRoute(train, "$id/body/$index")) }
         val session = Session(id, sources, context.service)
         sessions[approachingTrainId] = session
@@ -93,8 +93,8 @@ internal class CouplingModeRuntime(private val world: World, private val setting
         check(context.service === session.admission) { "coupling admission binding changed" }
         if (session.handle == null) {
             for (source in session.sources) {
-                check(world.getTrain(source.train.id) === source.train && source.train.controller === source.controller &&
-                    checkNotNull(source.train.publishedFrame).speedMetersPerSecond == 0.0) { "coupling source or driver changed during preparation" }
+                check(world.getTrain(source.train.id) === source.train && source.train.controllerForOperation() === source.controller &&
+                    checkNotNull(source.train.frame).speedMetersPerSecond == 0.0) { "coupling source or driver changed during preparation" }
                 if (source.grant != null) continue
                 val result = source.pending?.let(session.admission::progress) ?: session.admission.request(
                     RouteResourceIntent("${source.owner.ownerId}/request", source.owner, source.train.id,
@@ -164,8 +164,8 @@ internal class CouplingModeRuntime(private val world: World, private val setting
                     return
                 }
                 val train = session.moving.train
-                check(train.controller === session.moving.controller) { "coupling driver changed during admission" }
-                (train.controller as? SimpleATO)?.let { installContactMission(session, context, result.grant, it) }
+                check(train.controllerForOperation() === session.moving.controller) { "coupling driver changed during admission" }
+                (train.controllerForOperation() as? SimpleATO)?.let { installContactMission(session, context, result.grant, it) }
                 data.controlRuntime.registerCouplingAuthority(train, checkNotNull(result.grant.couplingContactAuthority))
                 session.moving.hold?.close()
                 session.moving.hold = null
@@ -233,7 +233,7 @@ internal class CouplingModeRuntime(private val world: World, private val setting
 
     /** Only unchanged, safely aborted sources return to their original controls automatically. */
     private fun cleanRejected(session: Session) {
-        if (session.sources.any { world.getTrain(it.train.id) !== it.train || checkNotNull(it.train.publishedFrame).speedMetersPerSecond != 0.0 }) return
+        if (session.sources.any { world.getTrain(it.train.id) !== it.train || checkNotNull(it.train.frame).speedMetersPerSecond != 0.0 }) return
         session.handle?.let { handle ->
             val result = session.admission.abortFormationChange(handle)
             if (result !is FormationChangeResult.Accepted || result.snapshot.phase != FormationChangePhase.ABORTED) return
@@ -254,7 +254,7 @@ internal class CouplingModeRuntime(private val world: World, private val setting
 
     private fun active(session: Session) = session.phase != CouplingModePhase.COMPLETED && session.phase != CouplingModePhase.REJECTED
     private fun bodyRoute(train: Train, id: String) = RouteSnapshot(id, 0, world.topologyState.revision,
-        segments(checkNotNull(train.publishedFrame).bodyTraversal))
+        segments(checkNotNull(train.frame).bodyTraversal))
     private fun segments(spans: List<RailTraversalSegmentSnapshot>) = spans.map { span ->
         val rail = world.topologyState.railProjection.getValue(span.railId).single()
         val length = abs(rail.railEndAbMeters - rail.railStartAbMeters)

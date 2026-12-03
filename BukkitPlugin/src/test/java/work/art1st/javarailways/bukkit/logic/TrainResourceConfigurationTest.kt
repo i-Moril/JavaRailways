@@ -27,7 +27,7 @@ class TrainResourceConfigurationTest {
         val update = prepareTrainConfiguration(train, control.copy(curveSpeedLimitOffset = 2.0), listOf(replacement))
         assertSame(original, controller.dynamicsProfileFor(train.cars.single()))
         train.world.onOwnerForTest { update.install(train) }
-        assertSame(controller, train.controller)
+        assertSame(controller, train.controllerForOperation())
         assertSame(replacement, controller.dynamicsProfileFor(train.cars.single()))
         assertEquals("P1", controller.handle)
         assertEquals(2.0, train.world.basicWorldData.trainSpeedProfiles.get(train.id)!!.curveSpeedLimitOffsetMetersPerSecond)

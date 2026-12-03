@@ -41,7 +41,7 @@ class TrainControlDialog(
         val ownerId = manager.ownerOf(train)
         val ownedByPlayer = ownerId == player.uniqueId
         val ownerName = ownerId?.let { Bukkit.getOfflinePlayer(it).name ?: it.toString().take(8) } ?: "无"
-        val speedKmh = train.speed * 3.6
+        val speedKmh = requireNotNull(train.frame).speedMetersPerSecond * 3.6
         val controller = manager.sessionFor(train)?.controller
         val executableActions = actions
             .filter { it.executable && (!it.requiresControl || ownedByPlayer) }

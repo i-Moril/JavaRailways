@@ -76,11 +76,11 @@ class WorldPersistenceRoundTripTest {
                 assertEquals(originalCarIds, restoredTrain.cars.map { it.id })
                 assertEquals("persist-t1", restoredTrain.composition.units.single().unitId)
                 assertEquals(sourceTrain.composition, restoredTrain.composition)
-                assertEquals(sourceTrain.composition, restoredTrain.publishedFrame.composition)
-                assertEquals(18.0, restoredTrain.publishedFrame.head.arcLengthInAbMeters, 1e-9)
-                assertEquals(10.0, restoredTrain.publishedFrame.tail.arcLengthInAbMeters, 1e-9)
+                assertEquals(sourceTrain.composition, restoredTrain.frame.composition)
+                assertEquals(18.0, restoredTrain.frame.head.arcLengthInAbMeters, 1e-9)
+                assertEquals(10.0, restoredTrain.frame.tail.arcLengthInAbMeters, 1e-9)
                 assertEquals(14.0, restoredTrain.cars.single().position.x(), 1e-9)
-                assertEquals(ViewDirection.AB, restoredTrain.publishedFrame.head.facing)
+                assertEquals(ViewDirection.AB, restoredTrain.frame.head.facing)
                 assertEquals(false, restoredTrain.isReversed)
             }
         }

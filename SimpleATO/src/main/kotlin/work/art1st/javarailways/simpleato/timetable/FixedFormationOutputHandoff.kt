@@ -42,7 +42,7 @@ internal class FixedFormationOutputHandoff private constructor(
         (world as? CoreWorld)?.physicsCoordinator?.ensureBetweenFrames("formation output reversal publication")
         check(trainId !in recordedReversals) { "output reversal already recorded" }
         val train = checkNotNull(world.getTrain(trainId)) as work.art1st.javarailways.core.physics.train.CoreTrain
-        check(train.hasFormationMovementHold && train.publishedFrame.speedMetersPerSecond == 0.0)
+        check(train.hasFormationMovementHold && train.frame.speedMetersPerSecond == 0.0)
         val token = checkNotNull(reversing[trainId])
         val updated = depots.recordPendingFormationReversal(token, physical(), directions())
         currentOwners[trainId] = updated.owner
@@ -115,8 +115,8 @@ internal class FixedFormationOutputHandoff private constructor(
         }
     }
 
-    private fun physical() = world.allTrains.associate { it.id to it.cars.map { car -> car.id } }
-    private fun directions() = world.allTrains.associate { it.id to it.isReversed }
+    private fun physical() = world.allTrains.associate { it.id to requireNotNull(it.frame).cars.map { car -> car.carId } }
+    private fun directions() = world.allTrains.associate { it.id to requireNotNull(it.frame).reversed }
 
     companion object {
         /** Install every disposition while all Core output fences remain held, then commit owners. */
@@ -141,11 +141,11 @@ internal class FixedFormationOutputHandoff private constructor(
                     install(output, state.snapshot.outputGrants.single { it.trainId == output.owner.trainId })
                 }
                 val committed = depots.commitFixedFormationChange(change,
-                    world.allTrains.associate { it.id to it.cars.map { car -> car.id } },
-                    world.allTrains.associate { it.id to it.isReversed })
+                    world.allTrains.associate { it.id to requireNotNull(it.frame).cars.map { car -> car.carId } },
+                    world.allTrains.associate { it.id to requireNotNull(it.frame).reversed })
                 depots.finishFixedFormationChange(committed,
-                    world.allTrains.associate { it.id to it.cars.map { car -> car.id } },
-                    world.allTrains.associate { it.id to it.isReversed }, committed.outputs.map { it.owner },
+                    world.allTrains.associate { it.id to requireNotNull(it.frame).cars.map { car -> car.carId } },
+                    world.allTrains.associate { it.id to requireNotNull(it.frame).reversed }, committed.outputs.map { it.owner },
                     committed.outputs.filter { it.disposition == FixedFormationDisposition.CONTINUE_DUTY }.map { it.owner })
                 return FixedFormationOutputHandoff(world, depots, committed, handle, admission, failClosed)
             } catch (exception: Exception) {

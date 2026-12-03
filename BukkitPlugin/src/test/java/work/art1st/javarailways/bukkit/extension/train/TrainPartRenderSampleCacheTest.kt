@@ -14,7 +14,7 @@ class TrainPartRenderSampleCacheTest {
         TestWorldFixture.create().use { fixture ->
             val rail = createStraightRailFromSegments(fixture.world, PrimeCurveGenerator.buildStraight(500.0))
             val train = createTrainWithConfig("source", rail, fixture.world, listOf(10.0))
-            val frame = train.publishedFrame
+            val frame = train.frame
             val stream = train.publicationStreamId
             val cache = TrainPartRenderSampleCache()
             val delivered = mutableListOf<Pair<Int, TrainPartRenderSnapshot?>>()

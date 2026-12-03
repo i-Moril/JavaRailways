@@ -209,7 +209,7 @@ class EntryClearanceRuntimeTest {
             assertEquals(1, envelopeLengths.distinct().size)
             floorTokens.forEach { assertSame(floorTokens.first(), it, "unchanged conservative geometry must reuse compiled floors") }
             assertEquals(1, calls, "continuous straight motion alone must not wake unchanged signal readiness")
-            assertNull(host.bindingFor(train.id).currentTrainLength(null, train.id, train.publishedFrame.physicsEpoch))
+            assertNull(host.bindingFor(train.id).currentTrainLength(null, train.id, train.frame.physicsEpoch))
         } finally {
             world.physicsCoordinator.close()
             (world.tickManager as? AutoCloseable)?.close()

@@ -144,10 +144,10 @@ class TimetableInitialPositionerTest {
         ))
         assertFalse(coordinator.isStalled)
         val frame = world.latestWorldFrame()
-        assertEquals(listOf(first.publishedFrame, second.publishedFrame), frame.trains)
-        assertEquals(frame.physicsEpoch, first.publishedFrame.physicsEpoch)
-        assertEquals(frame.physicsEpoch, second.publishedFrame.physicsEpoch)
-        assertEquals(setOf(first.publishedFrame, second.publishedFrame), world.drainPublishedTrainFrames().toSet())
+        assertEquals(listOf(first.frame, second.frame), frame.trains)
+        assertEquals(frame.physicsEpoch, first.frame.physicsEpoch)
+        assertEquals(frame.physicsEpoch, second.frame.physicsEpoch)
+        assertEquals(setOf(first.frame, second.frame), world.drainPublishedTrainFrames().toSet())
     }
 
     @Test
@@ -254,8 +254,8 @@ class TimetableInitialPositionerTest {
                 TimetableInitialPosition(TimetableObjectSelector.Regex("second"), TimetableObjectSelector.Regex("two"))
             )
         )
-        val beforeFirst = first.publishedFrame
-        val beforeSecond = second.publishedFrame
+        val beforeFirst = first.frame
+        val beforeSecond = second.frame
         val beforeWorld = world.latestWorldFrame()
         world.drainPublishedTrainFrames()
 
@@ -266,8 +266,8 @@ class TimetableInitialPositionerTest {
         }
 
         assertTrue(result is TimetableInitialPositionResult.Failure)
-        assertSame(beforeFirst, first.publishedFrame)
-        assertSame(beforeSecond, second.publishedFrame)
+        assertSame(beforeFirst, first.frame)
+        assertSame(beforeSecond, second.frame)
         assertSame(beforeWorld, world.latestWorldFrame())
         assertTrue(world.drainPublishedTrainFrames().isEmpty())
         assertTrue(coordinator.isStalled)
@@ -329,10 +329,10 @@ class TimetableInitialPositionerTest {
         }
 
         assertEquals(TimetableInitialPositionResult.Applied(2), result)
-        assertEquals(160.0, first.publishedFrame.head.arcLengthInAbMeters, 0.01)
-        assertEquals(60.0, second.publishedFrame.head.arcLengthInAbMeters, 0.01)
-        assertEquals(listOf(first.publishedFrame, second.publishedFrame), world.latestWorldFrame().trains)
-        assertEquals(setOf(first.publishedFrame, second.publishedFrame), world.drainPublishedTrainFrames().toSet())
+        assertEquals(160.0, first.frame.head.arcLengthInAbMeters, 0.01)
+        assertEquals(60.0, second.frame.head.arcLengthInAbMeters, 0.01)
+        assertEquals(listOf(first.frame, second.frame), world.latestWorldFrame().trains)
+        assertEquals(setOf(first.frame, second.frame), world.drainPublishedTrainFrames().toSet())
         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
 
@@ -350,8 +350,8 @@ class TimetableInitialPositionerTest {
         val timetable = Timetable("occupied", initialPositions = listOf(TimetableInitialPosition(
             TimetableObjectSelector.Regex("first"), TimetableObjectSelector.Regex("occupied")
         )))
-        val beforeFirst = first.publishedFrame
-        val beforeSecond = second.publishedFrame
+        val beforeFirst = first.frame
+        val beforeSecond = second.frame
         val beforeWorld = world.latestWorldFrame()
         world.drainPublishedTrainFrames()
 
@@ -363,8 +363,8 @@ class TimetableInitialPositionerTest {
 
         assertTrue(result is TimetableInitialPositionResult.Failure)
         assertTrue((result as TimetableInitialPositionResult.Failure).reason.contains("overlaps trains"))
-        assertSame(beforeFirst, first.publishedFrame)
-        assertSame(beforeSecond, second.publishedFrame)
+        assertSame(beforeFirst, first.frame)
+        assertSame(beforeSecond, second.frame)
         assertSame(beforeWorld, world.latestWorldFrame())
         assertTrue(world.drainPublishedTrainFrames().isEmpty())
     }
@@ -381,8 +381,8 @@ class TimetableInitialPositionerTest {
         }
         world.basicWorldData.wayPoints.add(WayPoint("one", rail.id, 100.0))
         world.basicWorldData.wayPoints.add(WayPoint("two", rail.id, 2.0))
-        val beforeFirst = first.publishedFrame
-        val beforeSecond = second.publishedFrame
+        val beforeFirst = first.frame
+        val beforeSecond = second.frame
         val beforeWorld = world.latestWorldFrame()
         val beforeFirstBogie = first.cars.single().headBogie.location
         world.drainPublishedTrainFrames()
@@ -395,8 +395,8 @@ class TimetableInitialPositionerTest {
 
         assertTrue(result is TimetableInitialPositionResult.Failure)
         assertTrue((result as TimetableInitialPositionResult.Failure).reason.contains("cannot place train second"), result.reason)
-        assertSame(beforeFirst, first.publishedFrame)
-        assertSame(beforeSecond, second.publishedFrame)
+        assertSame(beforeFirst, first.frame)
+        assertSame(beforeSecond, second.frame)
         assertSame(beforeWorld, world.latestWorldFrame())
         assertSame(beforeFirstBogie, first.cars.single().headBogie.location)
         assertTrue(world.drainPublishedTrainFrames().isEmpty())

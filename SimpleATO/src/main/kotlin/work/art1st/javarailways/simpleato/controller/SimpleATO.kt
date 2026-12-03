@@ -266,7 +266,7 @@ class SimpleATO(
         signalSnapshots: TrainRestrictionSnapshotProvider,
         inspectionBinding: InspectionRuntime.TrainBinding = world.simpleAtoWorldData.inspectionRuntime.bindingFor(train.id)
     ) {
-        val frame = requireNotNull(train.publishedFrame)
+        val frame = requireNotNull(train.frame)
         val previous = restrictionRoute
         val oldSegments = previous?.frozenRoute?.selection?.route?.segments
         val newSegments = route.selection.route.segments
@@ -499,9 +499,9 @@ class SimpleATO(
         val physical = train as? work.art1st.javarailways.core.physics.train.CoreTrain
             ?: error("formation retirement requires a Core train")
         physical.world.physicsCoordinator.ensureBetweenFrames("SimpleATO.retireMissionForFormation")
-        check(physical.world.getTrain(train.id) === physical && physical.controller === this &&
+        check(physical.world.getTrain(train.id) === physical && physical.controllerForOperation() === this &&
             physical.hasFormationMovementHold) { "formation retirement requires the current structurally held controller" }
-        val frame = physical.publishedFrame
+        val frame = physical.frame
         check(!frame.derailed && frame.speedMetersPerSecond == 0.0 &&
             (frame.headTraversal + frame.tailTraversal).none { it.startArcLengthInAbMeters != it.endArcLengthInAbMeters } &&
             frame.cars.all { car -> (car.bogies + car.state).all {
@@ -553,7 +553,7 @@ class SimpleATO(
     override fun processPendingCommands() {
         missionCommands.drain().lastOrNull()?.command?.let { mission ->
             (mission.origin as? work.art1st.javarailways.simpleato.api.mission.AtoMissionOrigin.Physical)?.let { origin ->
-                check(train.publishedFrame?.head == origin.position) { "formation Mission origin changed before activation" }
+                check(train.frame?.head == origin.position) { "formation Mission origin changed before activation" }
             }
             constraintManager.remove(MISSION_OWNER)
             missionProgressMeters = 0.0
@@ -579,7 +579,7 @@ class SimpleATO(
                 resolved = resolved,
                 missionLayout = stationMissionLayout,
                 projectedProgressMeters = stationMissionLayout.project(
-                    requireNotNull(train.publishedFrame).head
+                    requireNotNull(train.frame).head
                 )
             )
             activeCurrentStationCall = resolved
@@ -699,7 +699,7 @@ class SimpleATO(
         missionProgressMeters = activeLifetimeTravelDistance - missionStartLifetimeTravelDistanceMeters
         val restriction = restrictionRoute
         val hasClearanceRequirements = restriction?.inspectionBinding?.entryClearances?.sourceIds?.isNotEmpty() == true
-        val frame = requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" }
+        val frame = requireNotNull(train.frame) { "ATO requires a published frame for ${train.id}" }
         val progress = restriction?.let { restrictionRouteProgress(it, frame) }
         missionRouteLayout?.let { layout ->
             missionProjectedProgressMeters = if (restriction?.missionRevision == layout.mission.revision) {
@@ -805,7 +805,7 @@ class SimpleATO(
             world.getTrain(train.id) === train) {
             "operational protection handoff requires the same exact physical train"
         }
-        val frame = requireNotNull(train.publishedFrame)
+        val frame = requireNotNull(train.frame)
         check(!frame.derailed && frame.speedMetersPerSecond == 0.0 &&
             (frame.headTraversal + frame.tailTraversal).all { it.startArcLengthInAbMeters == it.endArcLengthInAbMeters } &&
             frame.cars.all { car -> (car.bogies + car.state).all {

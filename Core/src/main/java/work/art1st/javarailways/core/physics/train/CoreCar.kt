@@ -12,6 +12,8 @@ import work.art1st.javarailways.core.util.CommitBuffer
 import work.art1st.javarailways.core.api.physics.curve.Curve
 import work.art1st.javarailways.core.api.physics.rail.Reversible
 import work.art1st.javarailways.core.api.physics.train.Car
+import work.art1st.javarailways.core.api.physics.train.CarProperties
+import work.art1st.javarailways.core.api.physics.train.CarFrameResources
 import work.art1st.javarailways.core.api.physics.train.CarFrameSnapshot
 import work.art1st.javarailways.core.api.physics.train.Seat
 import work.art1st.javarailways.core.api.physics.train.Train
@@ -39,7 +41,7 @@ import kotlin.math.absoluteValue
 class CoreCar @MainThread internal constructor(
     override val id: String,
     /* 转向架 - 转向架偏移量 */
-    override val bogies: List<CoreBogie>,
+    val bogies: List<CoreBogie>,
     val bogiesOffsets: List<Double>,
     override val length: Double, // 车厢长度
     override val floorHeight: Double,
@@ -52,7 +54,32 @@ class CoreCar @MainThread internal constructor(
 
     private val trainOwner = AtomicReference<CoreTrain?>()
 
-    override val train: Train? get() = trainOwner.get()
+    val train: Train? get() = trainOwner.get()
+    override fun trainForOperation(): Train? = trainOwner.get()
+    override fun gradeForControl(): Double = operatingDirection.y()
+    override fun bogiesForOperation(): List<CoreBogie> = bogies
+    override fun seatsForOperation(): List<Seat> = seats
+
+    val properties = CarProperties(id, length, floorHeight, bogieAOffset, bogieBOffset)
+
+    override val frame: CarFrameSnapshot?
+        get() {
+            while (true) {
+                val owner = trainOwner.get() ?: return null
+                val frame = owner.currentCarFrame(properties)
+                if (trainOwner.get() === owner) return frame
+            }
+        }
+
+    /** Set by the platform at resource bind/restore boundaries, between physics epochs. */
+    @Volatile var frameResources: CarFrameResources? = null
+
+    internal fun captureFrame(
+        state: RenderableFrameSnapshot,
+        bogies: Collection<RenderableFrameSnapshot>,
+        trainId: String? = trainOwner.get()?.id,
+        reversed: Boolean = isReversed
+    ): CarFrameSnapshot = CarFrameSnapshot.create(properties, trainId, reversed, frameResources, state, bogies)
 
     /** Atomic implementation-only render ownership proof; process-local and never persisted. */
     fun isOwnedByPublicationStream(streamId: UUID): Boolean = trainOwner.get()?.publicationStreamId == streamId
@@ -68,7 +95,7 @@ class CoreCar @MainThread internal constructor(
     /**
      * 车厢内的座位列表，position/direction 由车厢当前状态实时计算。
      */
-    override val seats: List<Seat> get() = _seats
+    val seats: List<Seat> get() = _seats
 
     private val _seats = mutableListOf<Seat>()
 
@@ -114,7 +141,7 @@ class CoreCar @MainThread internal constructor(
     // 渲染的朝向，与速度方向无关
     override var direction: Vector3dc by _direction
         private set
-    override val operatingDirection: Vector3dc
+    val operatingDirection: Vector3dc
         get() = if (isReversed) -direction else direction
     private val activeDirection
         get() = if (geometryPhysicsDirty) _direction.getActive() else _direction.get()
@@ -185,8 +212,7 @@ class CoreCar @MainThread internal constructor(
         motionPhysicsDirty = false
     }
 
-    internal fun captureActivePlacementFrame(): CarFrameSnapshot = CarFrameSnapshot.create(
-        id, length,
+    internal fun captureActivePlacementFrame(): CarFrameSnapshot = captureFrame(
         RenderableFrameSnapshot.create(Vector3Snapshot.capture(activePosition),
             Vector3Snapshot.capture(activeDirection), Vector3Snapshot.capture(activeNormal),
             Vector3Snapshot(0.0, 0.0, 0.0)),
@@ -641,12 +667,11 @@ class CoreCar @MainThread internal constructor(
     }
 
     /** Prepare this car's zero-motion frame without installing the candidate geometry. */
-    internal fun prepareStationaryFrame(prepared: PreparedCarGeometry): CarFrameSnapshot = CarFrameSnapshot.create(
-        id, length,
+    internal fun prepareStationaryFrame(prepared: PreparedCarGeometry): CarFrameSnapshot = captureFrame(
         RenderableFrameSnapshot.create(prepared.position, prepared.direction, prepared.normal,
             Vector3Snapshot(0.0, 0.0, 0.0)),
         listOf(bogieA.prepareStationaryFrameAt(prepared.bogieALocation),
-            bogieB.prepareStationaryFrameAt(prepared.bogieBLocation))
+            bogieB.prepareStationaryFrameAt(prepared.bogieBLocation)), reversed = prepared.desiredReversed
     )
 
     /** Install owner-prepared geometry in the current operating facing, then publish zero motion.

@@ -34,16 +34,16 @@ class ImmutableSnapshotTest {
         var published: work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot? = frame
         val trainType = work.art1st.javarailways.core.api.physics.train.Train::class.java
         val train = java.lang.reflect.Proxy.newProxyInstance(trainType.classLoader, arrayOf(trainType)) { _, method, _ ->
-            check(method.name == "getPublishedFrame") { "Unexpected live read: ${method.name}" }
+            check(method.name == "getFrame") { "Unexpected live read: ${method.name}" }
             published
         } as work.art1st.javarailways.core.api.physics.train.Train
-        val snapshot = requireNotNull(train.publishedFrame)
+        val snapshot = requireNotNull(train.frame)
         assertEquals("published", snapshot.trainId)
         assertEquals(3.0, snapshot.speedMetersPerSecond)
         assertEquals("published reason", snapshot.derailReason)
         assertEquals(position, snapshot.head)
         published = null
-        assertThrows(IllegalArgumentException::class.java) { requireNotNull(train.publishedFrame) }
+        assertThrows(IllegalArgumentException::class.java) { requireNotNull(train.frame) }
     }
 
     @Test
@@ -82,14 +82,14 @@ class ImmutableSnapshotTest {
             val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(200.0))
             val train = createTrainWithConfig("snapshot-train", rail, world, listOf(10.0))
 
-            val snapshot = train.publishedFrame
+            val snapshot = train.frame
             val initialHeadArc = train.headLocation.arcLengthIn(ViewDirection.AB)
             val initialTailArc = train.tailLocation.arcLengthIn(ViewDirection.AB)
             train.world.onOwnerForTest {
                 train.setLocation(requireNotNull(train.head.location.forward(30.0)))
                 train.commit()
             }
-            val changed = train.publishedFrame
+            val changed = train.frame
 
             assertEquals("snapshot-train", snapshot.trainId)
             assertNotEquals(snapshot.revision, changed.revision)

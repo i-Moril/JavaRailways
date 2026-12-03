@@ -58,7 +58,7 @@ class ManualProtectionFrameTest {
 
                 assertTrue(approach.viewAB.nextRails.isEmpty())
                 val stop = frame.protectionTargets.single { it.id == "manual/observed-boundary" }
-                assertEquals(150.0 - train.publishedFrame.head.arcLengthInAbMeters, stop.distanceMeters, 1e-9)
+                assertEquals(150.0 - train.frame.head.arcLengthInAbMeters, stop.distanceMeters, 1e-9)
                 assertEquals(0.0, stop.targetSpeedMetersPerSecond)
                 assertTrue(frame.referenceTargets.any { it.id == stop.id && it.targetSpeedMetersPerSecond == 0.0 })
                 assertFalse(train.isDerailed)
@@ -87,7 +87,7 @@ class ManualProtectionFrameTest {
                 // while this one-metre rail lies strictly inside the leading car body.
                 val train = createTrainWithConfig("manual-body-speed", before, world, listOf(10.0, 10.0))
                 assertFalse(train.isDerailed)
-                val published = train.publishedFrame
+                val published = train.frame
                 assertTrue(published.bodyTraversal.any { it.railId == short.id })
                 assertTrue(train.cars.flatMap { it.bogies }.none { it.location.rail === short })
                 assertSame(after, train.headLocation.rail, "the short rail is behind the forward scan")
@@ -119,7 +119,7 @@ class ManualProtectionFrameTest {
                 val rail = world.createRailForTest(straight(0.0, 150.0))
                 val train = createTrainWithConfig("manual-missing-body", rail, world, listOf(10.0, 10.0))
                 val missing = object : Train by train {
-                    override val publishedFrame: TrainFrameSnapshot? get() = null
+                    override val frame: TrainFrameSnapshot? get() = null
                 }
                 val equipment = ReferenceEquipmentFixture()
                 val capabilities = VehicleControlCapabilityModel(equipment.profile, equipment.cars, 9.80665)
@@ -151,7 +151,7 @@ class ManualProtectionFrameTest {
 
                 val stop = frame.protectionTargets.single { it.id == "manual/observed-boundary" }
                 val expected = 128.0 * (first.curve.totalArcLength + second.curve.totalArcLength) -
-                    train.publishedFrame.head.arcLengthInAbMeters
+                    train.frame.head.arcLengthInAbMeters
                 assertEquals(expected, stop.distanceMeters, 1e-7)
                 assertTrue(stop.distanceMeters < caps.maximumSpeedMetersPerSecond * 30.0)
                 assertEquals(0.0, stop.targetSpeedMetersPerSecond)

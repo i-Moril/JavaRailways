@@ -255,7 +255,7 @@ internal class IsolatedTimetableSimulationFactory(
                         }
                         fun carProfile(car: work.art1st.javarailways.core.api.physics.train.Car): CarDynamicsProfile? =
                             car.simulationBehaviorOrNull?.carProfile
-                        val carProfiles = train.cars.map { car -> requireNotNull(carProfile(car)) {
+                        val carProfiles = train.carsForOperation().map { car -> requireNotNull(carProfile(car)) {
                             "simulation car profile missing for car ${car.id}"
                         } }
                         val gravity = snapshot.gravityMetersPerSecondSquared
@@ -280,7 +280,7 @@ internal class IsolatedTimetableSimulationFactory(
                                 carProfiles,
                                 gravity,
                                 profileResolver = ::carProfile,
-                                initialDeviceSource = train.controller as? work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
+                                initialDeviceSource = train.controllerForOperation() as? work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
                             ),
                             safety,
                             inspectionRuntime::maximumDeclaredLeadTimeSeconds

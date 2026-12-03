@@ -54,8 +54,8 @@ class NativeRailSpeedLimitsTest {
             var reads = 0
             var head = RailLocationWithFacing(rail.viewBA, 40.0)
             val train = object : Train by actual {
-                override val headLocation: RailLocation get() { reads++; return head }
-                override val publishedFrame get() = error("head context must not sample a published frame")
+                override fun headForOperation(): RailLocation { reads++; return head }
+                override val frame get() = error("head context must not sample a published frame")
             }
             // No Basic world data is installed: context capture must not query metadata.
             val first = nativeHeadSpeedLimitContext(train)
@@ -78,7 +78,7 @@ class NativeRailSpeedLimitsTest {
                 PrimeCurveGenerator.buildStraight(100.0, segmentCount = 1))
             val actual = createTrainWithConfig("native-head-no-facing", rail, fixture.world, listOf(10.0))
             val train = object : Train by actual {
-                override val headLocation = RailLocationWithoutFacing(rail, 40.0)
+                override fun headForOperation() = RailLocationWithoutFacing(rail, 40.0)
             }
             val failure = assertThrows(IllegalStateException::class.java) { nativeHeadSpeedLimitContext(train) }
             assertEquals("SimpleATO requires a facing-aware train head location", failure.message)

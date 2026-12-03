@@ -294,18 +294,23 @@ internal object TimetableMetadataValidator {
                     when(val selector=service.trainSelector) {
                         is TrainSelector.TrainId -> selector.trainId==train.id
                         TrainSelector.AnyTrain -> when(take) {
-                            is TimetableAction.TakeFromDepot -> take.selector.matches(world.simpleAtoWorldData.candidateFacts(train),train.cars.size)
+                            is TimetableAction.TakeFromDepot -> take.selector.matches(world.simpleAtoWorldData.candidateFacts(train),train.frame.cars.size)
                             is TimetableAction.TakeFromWaypoint -> take.wayPointIds.any { id ->
                                 val point=world.simpleAtoWorldData.destinations[id]
-                                point != null && point.railId==train.publishedFrame.head.railId && kotlin.math.abs(point.arcLengthInAbMeters-train.publishedFrame.head.arcLengthInAbMeters)<=0.5
+                                point != null && point.railId==train.frame.head.railId && kotlin.math.abs(point.arcLengthInAbMeters-train.frame.head.arcLengthInAbMeters)<=0.5
                             }
                             else -> false
                         }
                     }
                 }
                 val reversed=prefix.filterIsInstance<TimetableStep.At>().count { it.action==TimetableAction.Reverse }%2==1
-                candidates=sourceTrains.mapNotNull { units(it.cars.map { car->car.id },it.isReversed xor reversed) }.distinct()
-                if(assigned && sourceTrains.isNotEmpty() && sourceTrains.any { units(it.cars.map { car->car.id },it.isReversed)==null }) add("[${service.id}/${segment.runId}] source contains unregistered or partial units")
+                val sourceFrames = sourceTrains.map { it.frame }
+                candidates = sourceFrames.mapNotNull { frame ->
+                    units(frame.cars.map { it.carId }, frame.reversed xor reversed)
+                }.distinct()
+                if (assigned && sourceFrames.any { frame -> units(frame.cars.map { it.carId }, frame.reversed) == null }) {
+                    add("[${service.id}/${segment.runId}] source contains unregistered or partial units")
+                }
             }
             if(candidates.isEmpty() && assigned) add("[${service.id}/${segment.runId}] operational trip has no registered physical unit evidence")
             else proven[key]=candidates

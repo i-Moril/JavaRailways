@@ -106,7 +106,7 @@ class WorldTickRunnerTest {
                     speed = 5.0
                 }
             })
-            initialX = train.publishedFrame.head.arcLengthInAbMeters
+            initialX = train.frame.head.arcLengthInAbMeters
             world.physicsCoordinator.start()
             runner = WorldTickRunner(world.runtimeId, { wake ->
                 beforeTick()
@@ -129,9 +129,9 @@ class WorldTickRunnerTest {
 
         fun assertMoved(epoch: Long, distance: Double) {
             assertEquals(epoch, world.latestWorldFrame().physicsEpoch)
-            assertEquals(epoch, train.publishedFrame.physicsEpoch)
-            assertEquals(initialX + distance, train.publishedFrame.head.arcLengthInAbMeters, 0.005)
-            assertFalse(train.publishedFrame.derailed)
+            assertEquals(epoch, train.frame.physicsEpoch)
+            assertEquals(initialX + distance, train.frame.head.arcLengthInAbMeters, 0.005)
+            assertFalse(train.frame.derailed)
         }
 
         override fun close() {

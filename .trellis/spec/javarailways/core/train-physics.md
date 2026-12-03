@@ -153,7 +153,7 @@ head-forward mission route前面，以满足Basic“冻结路线从物理车尾�
 
 完整删除只有`Train.destroy(): CompletionStage<Void>`一个公开入口。它进入协调器帧间作用域，移除controller、head/tail、cars/extensions及world索引，再刷新共享占用和世界帧；返回结果等待所有子资源实际清理完成，包括平台实体异步删除。重复调用返回同一结果，失败通过结果传播并使协调器stall。World只保留internal unregisterTrain，不能绕过完整销毁。耦合内部retireAfterCoupling仅退休原身份，不销毁已转移车厢。TrainController和TrainEnd强引用所属列车，注销消除外部根引用；普通循环引用不阻止JVM回收。
 
-每个runtime `CoreTrain`持有不持久化的publication stream UUID；`CoreCar`只用一个`AtomicReference<CoreTrain?>`保存当前owner，公开`Car.train`读取同一引用，render proof从该owner派生UUID，不维护两份归属或全世界索引。构造完整成功后才绑定cars；prepare失败保留旧owner；link转移后移除旧train，split新构造取得其cars。`CoreWorld.removeTrain`按exact旧train实例CAS退休，仅清除仍属自己的car；已转移或同ID替换不受影响。查询/转移均O(1)，整列绑定沿用原cars遍历。原用例覆盖构造/解编失败及成功、旧owner退休和同ID重建；不改变旧link事务、epoch或存档语义。
+每个runtime `CoreTrain`持有不持久化的publication stream UUID；`CoreCar`只用一个`AtomicReference<CoreTrain?>`保存当前owner，公开 `Car.trainForOperation()` 读取同一引用，render proof从该owner派生UUID，不维护两份归属或全世界索引。构造完整成功后才绑定cars；prepare失败保留旧owner；link转移后移除旧train，split新构造取得其cars。`CoreWorld.removeTrain`按exact旧train实例CAS退休，仅清除仍属自己的car；已转移或同ID替换不受影响。查询/转移均O(1)，整列绑定沿用原cars遍历。原用例覆盖构造/解编失败及成功、旧owner退休和同ID重建；不改变旧link事务、epoch或存档语义。
 
 ## 既有Core Seat的位置投影
 
@@ -193,7 +193,7 @@ Core复用每车`CoreCar.isReversed`表示物理B端是否为当前运营前端�
 
 `CoreTrainMixedInstallationTest`使用非对称offset `+3/-2m`、connector `.25/.75m`及首尾均反装的三车编组，覆盖两种初始方向的真实epoch运动、换向、稳定切分并独立反转分离侧、完整codec精确恢复及手写缺字段输入。混装定向用例只覆盖直线；混装曲线/坡道与四端联结仍须后续验收，不以现有同向曲线回归替代。
 
-`Train.cars`是稳定编组顺序，reverse不重排；`operatingCars`只是`cars + isReversed`的只读派生。`splitBefore`始终在稳定目标car之前切分：原列车保留前缀，新列车取得目标及后缀。目标未知、不唯一或为首车时抛`CannotCreateTrainException`；末车之前可分出单车。新ID/name冲突由world身份校验拒绝。换向前后同一car ID对应同一连接面，不按运营head偷换保留方。
+`TrainFrameSnapshot.cars` 保存本帧的稳定编组顺序，换端时保持该顺序。`TrainFrameSnapshot.operatingCars` 由同一帧的 `cars` 与 `reversed` 派生。`splitBefore`始终在稳定目标car之前切分：原列车保留前缀，新列车取得目标及后缀。目标未知、不唯一或为首车时抛`CannotCreateTrainException`；末车之前可分出单车。新ID/name冲突由world身份校验拒绝。换向前后同一car ID对应同一连接面，不按运营head偷换保留方。
 
 决策通过后，准备两侧几何及完整frame，按原slot顺序取得独立`TrainExtension.splitBefore`结果并构造新列车。准备或构造失败保留原cars/方向/controller/extensions/frame/owner/world与rail索引，新注册由构造器清理。构造期间新host仍使用原方向及几何，所选方向和最终frame仅在initialize成功后安装，extension不得提前将prepare host当作最终结果。
 
@@ -265,8 +265,8 @@ CoreCar 拥有车内和车间几何求解。正常运行时 controller 先移动
 | 同一待执行操作捕获偶数次reverse | 帧间抵消 | 无direction mutation或额外publication |
 | `destroy()` | 提交完整帧间cleanup | 共享占用/world刷新且子资源清理完成后stage完成 |
 
-Reverse改变operating head/tail，但保持`Car.direction`的模型/渲染朝向不变。`Car.operatingDirection`是只读派生值，
-表示正的`moveTrainForward`距离对应的当前物理前进方向；换向后它必须翻转，供Basic坡度计算使用。不得把这两个方向
+换端时列车的运行端互换，车体的模型朝向保存在 `CarFrameSnapshot.state`。
+`CarFrameSnapshot.operatingDirectionVector()` 表示本帧正的 `moveTrainForward` 距离对应的方向。换端后该方向翻转。Basic 坡度控制在原有采样时机通过 `Car.gradeForControl()` 读取其垂直分量。不得把这两个方向
 重新合并成一个字段。exact persisted bogie/head/tail placement restore后重建derived car state。
 
 ### 帧间换向（CURRENT，第3a批）

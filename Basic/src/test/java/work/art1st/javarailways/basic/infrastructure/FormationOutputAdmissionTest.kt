@@ -51,7 +51,7 @@ class FormationOutputAdmissionTest {
             assertTrue(f.child.movementHeld)
             f.coordinator.start()
             repeat(25) { f.step() }
-            assertTrue(f.train.publishedFrame.head.arcLengthInAbMeters > 40.0)
+            assertTrue(f.train.frame.head.arcLengthInAbMeters > 40.0)
             assertTrue(f.stalls.isEmpty(), f.stalls.toString())
         }
     }
@@ -63,7 +63,7 @@ class FormationOutputAdmissionTest {
                 val intent = f.body(train)
                 val segment = intent.route.segments.single()
                 return intent.copy(route = RouteSnapshot(intent.route.routeId, intent.route.revision,
-                    intent.route.topologyRevision, listOf(segment.copy(endArcLengthMeters = train.publishedFrame.head.arcLengthInAbMeters))))
+                    intent.route.topologyRevision, listOf(segment.copy(endArcLengthMeters = train.frame.head.arcLengthInAbMeters))))
             }
             val frontBody = bodyOnly(f.train)
             val rearBody = bodyOnly(f.child)
@@ -102,7 +102,7 @@ class FormationOutputAdmissionTest {
             f.owner { f.accept(f.runtime.resumeFormationOutput(f.requester, f.handle, front.grantId)) }
             f.coordinator.start()
             repeat(40) { f.step() }
-            assertTrue(f.train.publishedFrame.head.arcLengthInAbMeters > 60.0,
+            assertTrue(f.train.frame.head.arcLengthInAbMeters > 60.0,
                 "installed progress cursor must include the selected suffix")
             assertTrue(f.child.movementHeld)
             val blocked = f.owner { f.runtime.requestFormationOutput(f.requester, f.handle, departure(rearBody, 40.0)) }
@@ -113,7 +113,7 @@ class FormationOutputAdmissionTest {
                 observationStamp = f.observation.stamp, desiredAuthority = RouteBoundary(160.0))) }
             assertInstanceOf(RouteAdmissionResult.Granted::class.java, extension, extension.toString())
             repeat(50) { f.step() }
-            assertTrue(f.train.publishedFrame.tail.arcLengthInAbMeters > 100.0)
+            assertTrue(f.train.frame.tail.arcLengthInAbMeters > 100.0)
             val rearResult = f.owner { f.runtime.requestFormationOutput(f.requester, f.handle, departure(rearBody, 40.0)) }
             val rear = assertInstanceOf(RouteAdmissionResult.Granted::class.java, rearResult, rearResult.toString()).grant
             f.owner { f.accept(f.runtime.resumeFormationOutput(f.requester, f.handle, rear.grantId)) }
@@ -134,7 +134,7 @@ class FormationOutputAdmissionTest {
                 if (reverse) f.train.reverse()
                 else {
                     f.train.setLocation(work.art1st.javarailways.core.physics.rail.RailLocationWithFacing(
-                        f.rail.viewAB, f.train.publishedFrame.head.arcLengthInAbMeters + 0.1))
+                        f.rail.viewAB, f.train.frame.head.arcLengthInAbMeters + 0.1))
                     f.train.commitMaintenancePlacement()
                 }
                 // No intervening consume: release must validate its own physical preconditions.
@@ -233,11 +233,11 @@ class FormationOutputAdmissionTest {
                 f.runtime.request(f.requester, f.body(f.train).copy(desiredAuthority = RouteBoundary(80.0)))).grant }
             assertEquals(ready.owner, next.owner)
             assertTrue(f.claims().any { it.second.containsAll(originalResources) })
-            val childFrame = f.child.publishedFrame
+            val childFrame = f.child.frame
             val unprepared = f.child.splitBefore(f.child.cars.last().id, "illegal-child")
             f.owner { f.coordinator.drainBetweenFramesOperations() }
             assertThrows(java.util.concurrent.ExecutionException::class.java) { unprepared.get(5, TimeUnit.SECONDS) }
-            assertSame(childFrame, f.child.publishedFrame)
+            assertSame(childFrame, f.child.frame)
             assertFalse(f.owner { f.runtime.endGrant(f.requester, next.grantId) }, "occupied own body still needs its own grant")
             f.train.setControllerForTest(object : TrainController(f.train) {
                 override fun tick(deltaT: Double) { speed = 0.0; moveControlledTrain(0.0, 0.0) }
@@ -304,9 +304,9 @@ class FormationOutputAdmissionTest {
                 f.runtime.progress(f.requester, pending.handle)) }
             assertSame(ready, stillPending.committedGrant)
             assertTrue(f.world.infrastructureCoordination.claimSnapshots().any { f.extensionResource in it.footprint.resources })
-            val oldTail = f.train.publishedFrame.tail.arcLengthInAbMeters
+            val oldTail = f.train.frame.tail.arcLengthInAbMeters
             f.step()
-            assertTrue(f.train.publishedFrame.tail.arcLengthInAbMeters > oldTail)
+            assertTrue(f.train.frame.tail.arcLengthInAbMeters > oldTail)
             assertEquals(ready.committedAuthority, f.runtime.activeAdmissions().single { it.owner == ready.owner }.committedAuthority)
             f.preparationState = ResourcePreparationState.READY
             val granted = f.owner { assertInstanceOf(RouteAdmissionResult.Granted::class.java,
@@ -387,7 +387,7 @@ class FormationOutputAdmissionTest {
             f.owner { f.refresh(); f.runtime.consumeObservation(f.observation) }
             assertTrue(f.stalls.isEmpty(), f.stalls.toString())
             assertEquals(protected, f.claims())
-            val frame = f.child.publishedFrame
+            val frame = f.child.frame
             val length = f.rail.curve.totalArcLength
             val intent = f.body(f.child).copy(route = RouteSnapshot("reversed-child", 3, f.world.topologyState.revision,
                 listOf(RouteSegmentSnapshot(f.rail.id, ViewDirection.BA,
@@ -479,7 +479,7 @@ class FormationOutputAdmissionTest {
             owner { runtime.consumeObservation(observation) }
             assertEquals(FormationChangePhase.OUTPUTS_HELD, phase())
             listOf(train, child).forEach { output ->
-                val frame = output.publishedFrame
+                val frame = output.frame
                 bodies[output.id] = RouteResourceIntent("test:output/${output.id}",
                     InfrastructureOwner(if (output === train) "test:source" else "test:child", 1), output.id,
                     observation.stamp, RouteSnapshot("test:output/${output.id}", 2, world.topologyState.revision,

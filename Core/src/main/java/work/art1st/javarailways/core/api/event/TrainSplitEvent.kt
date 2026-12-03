@@ -23,8 +23,14 @@ class TrainSplitEvent internal constructor(
     val newTrainId: String
 ) : MainThreadTrainEvent {
     /** Immutable original stable storage order, not the operating head-to-tail view. */
-    val originalCarIds: List<String> = java.util.List.copyOf(train.cars.map { it.id })
-    val originalReversed: Boolean = train.isReversed
+    val originalCarIds: List<String>
+    val originalReversed: Boolean
+
+    init {
+        val original = requireNotNull(train.frame)
+        originalCarIds = java.util.List.copyOf(original.cars.map { it.carId })
+        originalReversed = original.reversed
+    }
 
     var rejectionReason: String? = null
         private set

@@ -37,7 +37,7 @@ class CoreTrainMixedInstallationTest {
             val train = world.onOwnerForTest { savedMixedTrain(rail, reversed).load(world) }
             val cars = train.cars.toList()
             val bogies = cars.map { it.bogies.toList() }
-            assertPlacement(train.publishedFrame, 0.0, reversed)
+            assertPlacement(train.frame, 0.0, reversed)
             val controller = ConstantSpeedController(train)
             train.setControllerForTest(controller)
             world.physicsCoordinator.start()
@@ -45,22 +45,22 @@ class CoreTrainMixedInstallationTest {
             val offset = if (reversed) -0.5 else 0.5
             val first = world.physicsCoordinator.stepSimulation(50.0)
             first.completion.get(5, TimeUnit.SECONDS)
-            assertEquals(first.epoch, train.publishedFrame.physicsEpoch)
-            assertPlacement(train.publishedFrame, offset, reversed, if (reversed) -10.0 else 10.0)
+            assertEquals(first.epoch, train.frame.physicsEpoch)
+            assertPlacement(train.frame, offset, reversed, if (reversed) -10.0 else 10.0)
 
             val direction = controller.reverse()
             IsolatedSimulationThreadMarker.run {
                 world.physicsCoordinator.processBetweenFrames { world.physicsCoordinator.drainBetweenFramesOperations() }
             }
             direction.get(5, TimeUnit.SECONDS)
-            assertEquals(first.epoch, train.publishedFrame.physicsEpoch)
-            assertPlacement(train.publishedFrame, offset, !reversed)
+            assertEquals(first.epoch, train.frame.physicsEpoch)
+            assertPlacement(train.frame, offset, !reversed)
             assertEquals(listOf(true, false, true), train.save().cars.map { it.installedReversed })
 
             val next = world.physicsCoordinator.stepSimulation(50.0)
             next.completion.get(5, TimeUnit.SECONDS)
-            assertEquals(next.epoch, train.publishedFrame.physicsEpoch)
-            assertPlacement(train.publishedFrame, 0.0, !reversed, if (reversed) 10.0 else -10.0)
+            assertEquals(next.epoch, train.frame.physicsEpoch)
+            assertPlacement(train.frame, 0.0, !reversed, if (reversed) 10.0 else -10.0)
             cars.zip(train.cars).forEach { (original, current) -> assertSame(original, current) }
             cars.indices.forEach { index ->
                 assertSame(bogies[index][0], cars[index].bogieA)
@@ -76,7 +76,7 @@ class CoreTrainMixedInstallationTest {
             val rail = createStraightRailFromSegments(source, PrimeCurveGenerator.buildStraight(200.0, 1))
             val train = source.onOwnerForTest { savedMixedTrain(rail, reversed).load(source) }
             val originalCars = train.cars.toList()
-            val originalFrames = train.publishedFrame.cars
+            val originalFrames = train.frame.cars
             val split = train.splitBefore("car-1", "separated")
             val owner = Thread.currentThread()
             ThreadGuardHost.registerPlatformBridge(object : ThreadGuardPlatformBridge {
@@ -94,11 +94,11 @@ class CoreTrainMixedInstallationTest {
             assertEquals(originalCars.drop(1), separated.cars)
             assertEquals(reversed, train.isReversed)
             assertEquals(!reversed, separated.isReversed)
-            assertCarFramesEqual(originalFrames, train.publishedFrame.cars + separated.publishedFrame.cars)
-            assertEquals(if (reversed) 75.0 else 85.0, train.publishedFrame.head.arcLengthInAbMeters, Curve.TOLERANCE)
-            assertEquals(if (reversed) 85.0 else 75.0, train.publishedFrame.tail.arcLengthInAbMeters, Curve.TOLERANCE)
-            assertEquals(if (reversed) 74.5 else 53.0, separated.publishedFrame.head.arcLengthInAbMeters, Curve.TOLERANCE)
-            assertEquals(if (reversed) 53.0 else 74.5, separated.publishedFrame.tail.arcLengthInAbMeters, Curve.TOLERANCE)
+            assertCarFramesEqual(originalFrames, train.frame.cars + separated.frame.cars)
+            assertEquals(if (reversed) 75.0 else 85.0, train.frame.head.arcLengthInAbMeters, Curve.TOLERANCE)
+            assertEquals(if (reversed) 85.0 else 75.0, train.frame.tail.arcLengthInAbMeters, Curve.TOLERANCE)
+            assertEquals(if (reversed) 74.5 else 53.0, separated.frame.head.arcLengthInAbMeters, Curve.TOLERANCE)
+            assertEquals(if (reversed) 53.0 else 74.5, separated.frame.tail.arcLengthInAbMeters, Curve.TOLERANCE)
 
             val infrastructure = source.saveInfrastructure(7L)
             val runtime = source.saveRuntime(7L, 0L)
@@ -111,7 +111,7 @@ class CoreTrainMixedInstallationTest {
                 listOf(train, separated).forEach { original ->
                     val loaded = requireNotNull(restored.getTrain(original.id))
                     assertEquals(original.save(), loaded.save())
-                    original.publishedFrame.cars.zip(loaded.publishedFrame.cars).forEach { (before, after) ->
+                    original.frame.cars.zip(loaded.frame.cars).forEach { (before, after) ->
                         assertEquals(before.carId, after.carId)
                         assertEquals(before.state.positionVector(), after.state.positionVector())
                         assertEquals(0.0, before.state.directionVector().distance(after.state.directionVector()), 0.0)

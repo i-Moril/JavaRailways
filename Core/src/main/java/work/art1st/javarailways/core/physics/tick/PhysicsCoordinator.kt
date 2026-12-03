@@ -606,8 +606,8 @@ class PhysicsCoordinator(
         if (collisionClaims.add(pair)) {
             val first = if (train.id == pair.firstTrainId) train else other
             val second = if (first === train) other else train
-            val firstFrame = first.publishedFrame
-            val secondFrame = second.publishedFrame
+            val firstFrame = first.frame
+            val secondFrame = second.frame
             val worldFrame = attachedWorld.latestWorldFrame()
             val firstEnvelope = attachedWorld.collisionEnvelope(first.id)
             val secondEnvelope = attachedWorld.collisionEnvelope(second.id)
@@ -804,11 +804,11 @@ class PhysicsCoordinator(
                     } else {
                         attachedWorld.allTrains.filterIsInstance<CoreTrain>().forEach { train ->
                             // Detached trains publish stopped state rather than old controller velocity.
-                            if (train.controller == null) train.clearActiveMotionFromPhysics()
+                            if (train.controllerForOperation() == null) train.clearActiveMotionFromPhysics()
                             if (publishedTrains.add(train)) train.publishPhysicsState()
                         }
                         publishedTrains.forEach { train ->
-                            val previousFrame = train.publishedFrame
+                            val previousFrame = train.frame
                             val frame = train.publishFrame(ticket.epoch)
                             if (!previousFrame.derailed && frame.derailed) {
                                 train.queuePublishedDerailNotification()

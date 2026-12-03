@@ -6,6 +6,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import work.art1st.javarailways.basic.rail.RailInfrastructureMetadata
+import work.art1st.javarailways.basic.rail.RailInfrastructureMetadataStore
+import work.art1st.javarailways.basic.rail.SpeedLimitEntry
+import work.art1st.javarailways.basic.rail.SpeedLimitMetadata
+import work.art1st.javarailways.basic.rail.SpeedLimitType
 import work.art1st.javarailways.core.api.physics.RailwayWorldFrameSnapshot
 import work.art1st.javarailways.core.api.physics.curve.Curve
 import work.art1st.javarailways.core.api.physics.rail.RailInterval
@@ -26,7 +31,7 @@ import java.util.UUID
 
 class RailwayObservationTest {
     @Test
-    fun `projection preserves BA facing and canonical AB arcs without render data`() = withWorld { world ->
+    fun `projection retains car frames and subgrade metadata with BA travel`() = withWorld { world ->
         val rail = createStraightRailFromSegments(
             world,
             PrimeCurveGenerator.buildStraight(100.0, segmentCount = 1)
@@ -37,13 +42,20 @@ class RailwayObservationTest {
             train.commit()
         }
         val coreFrame = RailwayWorldFrameSnapshot.create(
-            physicsEpoch = train.publishedFrame.physicsEpoch,
+            physicsEpoch = train.frame.physicsEpoch,
             topologyRevision = world.topologyRevision,
-            trains = listOf(train.publishedFrame),
+            trains = listOf(train.frame),
             activeContinuations = ActiveRailContinuationsSnapshot.empty(world.topologyRevision)
         )
 
-        val observation = RailwayObservation.fromCore("world-id", coreFrame)
+        val metadata = RailInfrastructureMetadataStore()
+        metadata.put(rail.id, RailInfrastructureMetadata(speedLimits = SpeedLimitMetadata(listOf(
+            SpeedLimitEntry(12.0, SpeedLimitType.CURVE), SpeedLimitEntry(30.0, SpeedLimitType.SUBGRADE)
+        ))))
+        val observation = RailwayObservation.fromCore("world-id", coreFrame, metadata)
+        metadata.remove(rail.id)
+        assertEquals(mapOf(rail.id to 30.0), observation.subgradeSpeedLimits)
+        assertSame(coreFrame.trains.single().cars.single(), observation.trains.single().cars.single())
         val projected = observation.trains.single()
 
         assertEquals(ViewDirection.BA, projected.head.facing)
@@ -54,12 +66,12 @@ class RailwayObservationTest {
             listOf(RailTraversalSegmentSnapshot(rail.id, ViewDirection.BA, 50.0, 40.0)),
             projected.bodyTraversal
         )
-        assertEquals(train.publishedFrame.bodyTraversal, projected.bodyTraversal)
-        assertEquals(train.publishedFrame.revision, projected.frameRevision)
-        assertEquals(train.publishedFrame.occupiedIntervals, projected.occupiedIntervals)
-        assertEquals(train.publishedFrame.sweptSpans, projected.sweptSpans)
-        assertEquals(train.publishedFrame.headTraversal, projected.headTraversal)
-        assertEquals(train.publishedFrame.tailTraversal, projected.tailTraversal)
+        assertEquals(train.frame.bodyTraversal, projected.bodyTraversal)
+        assertEquals(train.frame.revision, projected.frameRevision)
+        assertEquals(train.frame.occupiedIntervals, projected.occupiedIntervals)
+        assertEquals(train.frame.sweptSpans, projected.sweptSpans)
+        assertEquals(train.frame.headTraversal, projected.headTraversal)
+        assertEquals(train.frame.tailTraversal, projected.tailTraversal)
         assertSame(coreFrame.occupancy, observation.occupancy)
         assertSame(coreFrame.activeContinuations, observation.activeContinuations)
     }
@@ -75,9 +87,9 @@ class RailwayObservationTest {
         train.moveTrainForward(30.0)
         train.commit()
         val coreFrame = RailwayWorldFrameSnapshot.create(
-            physicsEpoch = train.publishedFrame.physicsEpoch,
+            physicsEpoch = train.frame.physicsEpoch,
             topologyRevision = world.topologyRevision,
-            trains = listOf(train.publishedFrame),
+            trains = listOf(train.frame),
             activeContinuations = ActiveRailContinuationsSnapshot.empty(world.topologyRevision)
         )
 
@@ -106,16 +118,16 @@ class RailwayObservationTest {
             ),
             projected.bodyTraversal
         )
-        assertEquals(train.publishedFrame.bodyTraversal, projected.bodyTraversal)
-        assertEquals(train.publishedFrame.headTraversal, projected.headTraversal)
-        assertEquals(train.publishedFrame.tailTraversal, projected.tailTraversal)
+        assertEquals(train.frame.bodyTraversal, projected.bodyTraversal)
+        assertEquals(train.frame.headTraversal, projected.headTraversal)
+        assertEquals(train.frame.tailTraversal, projected.tailTraversal)
     }
 
     @Test
     fun `observation defensively copies and sorts train collection`() = withWorld { world ->
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(100.0))
-        val second = createTrainWithConfig("z-train", rail, world, listOf(10.0)).publishedFrame
-        val first = createTrainWithConfig("a-train", rail, world, listOf(10.0)).publishedFrame
+        val second = createTrainWithConfig("z-train", rail, world, listOf(10.0)).frame
+        val first = createTrainWithConfig("a-train", rail, world, listOf(10.0)).frame
         val projected = RailwayObservation.fromCore(
             "world-id",
             RailwayWorldFrameSnapshot.create(
@@ -147,7 +159,7 @@ class RailwayObservationTest {
             RailwayWorldFrameSnapshot.create(
                 1L,
                 world.topologyRevision,
-                listOf(train.publishedFrame),
+                listOf(train.frame),
                 ActiveRailContinuationsSnapshot.empty(world.topologyRevision)
             )
         }

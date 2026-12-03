@@ -14,7 +14,7 @@ class TrainPartRenderSnapshotTest {
         TestWorldFixture.create().use { fixture ->
             val rail = createStraightRailFromSegments(fixture.world, PrimeCurveGenerator.buildStraight(500.0))
             val train = createTrainWithConfig("source", rail, fixture.world, listOf(10.0, 10.0))
-            val initial = train.publishedFrame
+            val initial = train.frame
             val frame = TrainFrameSnapshot.create(
                 initial.trainId, "Published name", 37L, 21L, 12.5, true, true, initial.cars,
                 initial.head, initial.tail, initial.occupiedIntervals, initial.bodyTraversal,
@@ -37,7 +37,7 @@ class TrainPartRenderSnapshotTest {
             assertEquals("2", data.getValue("carNumber").jsonPrimitive.content)
             assertTrue(data.getValue("carNumber").jsonPrimitive.isString)
             assertEquals(120L, snapshot.tick)
-            assertEquals(initial.trainName, train.publishedFrame.trainName, "projection must not mutate or reread the live train")
+            assertEquals(initial.trainName, train.frame.trainName, "projection must not mutate or reread the live train")
             val unknown = captureTrainPartRenderSnapshot(initial, 0, null, 121L)
             assertEquals(JsonNull, unknown.data.getValue("train").jsonObject.getValue("type"))
             assertEquals("", unknown.data.getValue("trainType").jsonPrimitive.content)
@@ -52,7 +52,7 @@ class TrainPartRenderSnapshotTest {
         TestWorldFixture.create().use { fixture ->
             val rail = createStraightRailFromSegments(fixture.world, PrimeCurveGenerator.buildStraight(500.0))
             val train = createTrainWithConfig("source", rail, fixture.world, listOf(10.0, 10.0))
-            val frame = train.publishedFrame
+            val frame = train.frame
             val display = work.art1st.javarailways.simpleato.timetable.TimetableUnitDisplaySnapshot(
                 "unit", "trip", 1L, buildJsonObject { put("destination", "Authored"); put("runType", "Express") }, emptyList(), emptyList(), emptyList())
             val context = work.art1st.javarailways.simpleato.timetable.TimetableUnitDisplayContext(
@@ -80,7 +80,7 @@ class TrainPartRenderSnapshotTest {
         TestWorldFixture.create().use { fixture ->
             val rail = createStraightRailFromSegments(fixture.world, PrimeCurveGenerator.buildStraight(500.0))
             val train = createTrainWithConfig("source", rail, fixture.world, listOf(10.0))
-            val frame = train.publishedFrame
+            val frame = train.frame
             val head = captureTrainPartRenderSnapshot(frame, 0, "fleet", 1L, operatingTail = false)
             val tail = captureTrainPartRenderSnapshot(frame, 0, "fleet", 2L, operatingTail = true)
             val unknown = captureTrainPartRenderSnapshot(frame, 0, "fleet", 3L)

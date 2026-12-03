@@ -12,7 +12,6 @@ import org.bukkit.plugin.RegisteredListener
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import work.art1st.javarailways.bukkit.util.PlatformDispatcher
-import work.art1st.javarailways.core.api.physics.World
 import work.art1st.javarailways.core.api.physics.train.Car
 import work.art1st.javarailways.core.api.physics.train.Train
 import java.lang.reflect.Proxy
@@ -28,15 +27,14 @@ class SeatDismountTest {
         var alignments = 0
         var scheduled = 0
         var vacated = 0
-        lateinit var ownerCar: Car
-        val train = proxy<Train> { if (it == "getCars") listOf(ownerCar) else null }
-        val world = proxy<World> { if (it == "getAllTrains") listOf(train) else null }
-        ownerCar = proxy<Car> { if (it == "getWorld") world else null }
+        val train = proxy<Train> { null }
+        val ownerCar = proxy<Car> { if (it == "trainForOperation") train else null }
         val vacatedHandler: (Player, Train) -> Unit = { _, actual -> assertSame(train, actual); vacated++ }
         listener.addDriverSeatVacatedHandler(vacatedHandler)
         val carrierId = UUID.randomUUID()
         val carrier = proxy<Entity> { if (it == "getUniqueId") carrierId else null }
-        val player = proxy<Player> { null }
+        val playerId = UUID.randomUUID()
+        val player = proxy<Player> { if (it == "getUniqueId") playerId else null }
         val binding = SeatModel.SeatBinding(proxy<Interaction> { null }, carrier, ownerCar, true, null,
             { carrier }, {}, { alignments++ })
         val dispatcher = proxy<PlatformDispatcher> {

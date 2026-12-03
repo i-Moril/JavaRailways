@@ -147,7 +147,7 @@ class ManualNavigationTest {
                 assertTrue(world.onOwnerForTest { dispatcher.startService(world, "navigate", "driver") } is
                     TimetableServiceStartResult.Started)
                 for (tick in 0 until 2_000) {
-                    val ato = train.controller as SimpleATO
+                    val ato = train.controllerForOperation() as SimpleATO
                     AsyncTickTestSupport.run { ato.tick(50.0) }
                     ato.commit()
                     world.onOwnerForTest { dispatcher.tick(world) }

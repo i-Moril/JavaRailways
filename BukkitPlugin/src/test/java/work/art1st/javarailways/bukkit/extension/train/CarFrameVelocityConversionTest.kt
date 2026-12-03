@@ -2,6 +2,7 @@ package work.art1st.javarailways.bukkit.extension.train
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import work.art1st.javarailways.core.api.physics.train.CarProperties
 import work.art1st.javarailways.core.api.physics.train.CarFrameSnapshot
 import work.art1st.javarailways.core.api.render.RenderableFrameSnapshot
 
@@ -10,8 +11,8 @@ class CarFrameVelocityConversionTest {
     fun `body and bogie preserve frame direction while converting metres per second to blocks per tick`() {
         val state = frame(20.0, -10.0, 5.0)
         val frame = CarFrameSnapshot.create(
-            carId = "conversion",
-            lengthMeters = 10.0,
+            properties = CarProperties("conversion", 10.0, 0.5, 3.0, -3.0),
+            trainId = "train", operatingReversed = false, packageResources = null,
             state = state,
             bogies = listOf(state)
         )

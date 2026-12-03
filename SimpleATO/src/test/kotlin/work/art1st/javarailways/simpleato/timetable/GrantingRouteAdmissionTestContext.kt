@@ -61,7 +61,7 @@ internal class GrantingRouteAdmissionTestContext(
         bind(currentWorld)
         val nextEpoch = ++epoch
         val frames = currentWorld.allTrains.sortedBy { it.id }.map { train ->
-            val published = train.publishedFrame
+            val published = train.frame
             TrainFrameSnapshot.create(
                 trainId = train.id,
                 trainName = train.name,

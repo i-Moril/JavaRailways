@@ -19,7 +19,7 @@ class FixedUnitSplitPlanTest {
             val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(200.0, 1))
             val train = createTrainWithConfig("source", rail, world, List(6) { 10.0 }, composition = work.art1st.javarailways.simpleato.testing.testTrainComposition("unit-0" to listOf("car-0"), "unit-1" to listOf("car-1", "car-2"), "unit-2" to listOf("car-3", "car-4", "car-5")))
             if (reversed) world.onOwnerForTest { train.reverse() }
-            val frame = train.publishedFrame
+            val frame = train.frame
             val cars = frame.cars.map { it.carId }
             val depot = DepotId("home")
             val store = DepotStore { train.composition.units.map { FixedEmuUnit(it.unitId, it.carIds) } }.also {

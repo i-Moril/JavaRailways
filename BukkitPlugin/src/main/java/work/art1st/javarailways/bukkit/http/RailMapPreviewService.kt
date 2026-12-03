@@ -98,7 +98,7 @@ class RailMapPreviewService(private val mapDirectory: File) : AutoCloseable {
         var remainingCars=MAX_TOTAL_LIVE_CARS
         var remainingEstimatedBytes=MAX_LIVE_FRAME_BYTES
         for(train in world.allTrains.asSequence().take(MAX_TRAINS)) {
-            val frame=train.publishedFrame
+            val frame=train.frame
             if(remainingCars<=0)break
             val cars=frame.cars.take(minOf(MAX_CARS_PER_TRAIN,remainingCars))
             val trainId=boundedText(frame.trainId);val trainName=boundedText(frame.trainName)

@@ -37,11 +37,11 @@ requestedFloor = max(existingPluginFloor, requiredAuthorityEnd)
 ```
 
 原始车身跨度由同一 Core 已发布帧中有序 `bodyTraversal` 的绝对弧长差求和；L取共享保守上界。
-不能用 `Train.length`（车厢数量），也不能只累加车厢模型长度：后者不包含车钩间距和实际曲线摆放。
+不能用 `TrainFrameSnapshot.cars.size`（车厢数量），也不能只累加车厢模型长度：后者不包含车钩间距和实际曲线摆放。
 不得按轨道 ID 合并重复片段。帧缺失、列车ID不符、脱轨、车身为空、周期不一致或算术非有限都不能证明净空。
 车头与车身来自同一捕获帧，不另外传入live/ATO旧车头进行坐标相等比较。
 控制器每次检查读取当前几何；几何变化不重新运行插件路线匹配，也不能沿用旧的较短净空证明。
-公开读取入口为 `Train.publishedFrame: TrainFrameSnapshot?`，完整帧的发布合同归
+公开读取入口为 `Train.frame: TrainFrameSnapshot?`，完整帧的发布合同归
 [Core 帧规范](../core/render-publication.md)。
 
 Core现有车钩二分摆放允许毫米级变化，真实直线列车连续平移的跨度也会抖动。

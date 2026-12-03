@@ -33,14 +33,14 @@ class TrainSlopeMotionTest {
                     val rail = world.createRailForTest(curve)
                     val train = createTrainWithConfig("slope", rail, world, listOf(10.0, 10.0, 10.0, 10.0), isLoop = false)
                     train.setControllerForTest(MockTrainController(train, 10.0))
-                    val initial = train.publishedFrame
+                    val initial = train.frame
                     // The 1:10 grade gives unit tangent (10, 1, 0) / sqrt(101).
                     val expectedVelocity = Vector3d(100.0 / sqrt(101.0), 10.0 / sqrt(101.0), 0.0)
                     coordinator.start()
                     repeat(100) { index ->
                         val ticket = coordinator.stepSimulation(50.0)
                         ticket.completion.get(5, TimeUnit.SECONDS)
-                        val frame = train.publishedFrame
+                        val frame = train.frame
                         val distance = 0.5 * (index + 1)
                         val expectedDelta = Vector3d(10.0 * distance / sqrt(101.0), distance / sqrt(101.0), 0.0)
                         assertEquals(ticket.epoch, frame.physicsEpoch)

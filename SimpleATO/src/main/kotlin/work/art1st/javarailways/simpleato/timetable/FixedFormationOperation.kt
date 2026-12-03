@@ -73,8 +73,8 @@ internal class FixedFormationOperation private constructor(
             admission: RouteResourceAdmissionService, failClosed: (String) -> Unit,
             publish: () -> Future<Train>?
         ): FixedFormationOperation {
-            val sources = world.allTrains.associate { it.id to it.cars.map { car -> car.id } }
-            val directions = world.allTrains.associate { it.id to it.isReversed }
+            val sources = world.allTrains.associate { it.id to requireNotNull(it.frame).cars.map { car -> car.carId } }
+            val directions = world.allTrains.associate { it.id to requireNotNull(it.frame).reversed }
             val prepared = admission.prepareFormationChange(intent)
             require(prepared is FormationChangeResult.Accepted) { "formation preparation rejected: $prepared" }
             val handle = prepared.snapshot.handle
@@ -95,8 +95,8 @@ internal class FixedFormationOperation private constructor(
                         val abort = admission.abortFormationChange(handle)
                         if (abort is FormationChangeResult.Accepted && abort.snapshot.phase == FormationChangePhase.ABORTED) {
                             if (staged) depots.abortFixedFormationChange(change,
-                                world.allTrains.associate { it.id to it.cars.map { car -> car.id } },
-                                world.allTrains.associate { it.id to it.isReversed })
+                                world.allTrains.associate { it.id to requireNotNull(it.frame).cars.map { car -> car.carId } },
+                                world.allTrains.associate { it.id to requireNotNull(it.frame).reversed })
                         } else failClosed("formation preparation abort failed; claims retained: $abort")
                     } catch (abortFailure: Exception) {
                         exception.addSuppressed(abortFailure)

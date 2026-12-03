@@ -15,20 +15,24 @@ class TrainDebugEventListener : EventListener {
         val train = event.train
         val coreTrain = train as? CoreTrain
         val bukkitWorld = train.world.bukkitWorldDataOrNull?.worldId
-        train.cars.forEachIndexed { index, car ->
+        val frame = train.frame ?: return
+        val head = train.headForOperation()
+        frame.cars.forEachIndexed { index, car ->
+            val a = car.bogies.getOrNull(0)
+            val b = car.bogies.getOrNull(1)
             TrainDebugLog.logRow(listOf(
-                System.currentTimeMillis(), "derail", bukkitWorld, train.id, index, car.hashCode(),
-                train.speed, train.isDerailed, coreTrain?.controller?.javaClass?.simpleName ?: "",
-                coreTrain?.head?.location?.rail?.id ?: train.headLocation.rail.id,
+                System.currentTimeMillis(), "derail", bukkitWorld, train.id, index, car.carId,
+                frame.speedMetersPerSecond, frame.derailed, coreTrain?.controllerForOperation()?.javaClass?.simpleName ?: "",
+                frame.head.railId,
                 coreTrain?.head?.location?.arcLength,
-                train.headLocation.position.x(), train.headLocation.position.y(), train.headLocation.position.z(),
-                car.position.x(), car.position.y(), car.position.z(),
-                car.direction.x(), car.direction.y(), car.direction.z(),
-                car.normal.x(), car.normal.y(), car.normal.z(),
-                car.bogies.getOrNull(0)?.position?.x(), car.bogies.getOrNull(0)?.position?.y(), car.bogies.getOrNull(0)?.position?.z(),
-                car.bogies.getOrNull(1)?.position?.x(), car.bogies.getOrNull(1)?.position?.y(), car.bogies.getOrNull(1)?.position?.z(),
-                car.bogies.getOrNull(0)?.direction?.x(), car.bogies.getOrNull(0)?.direction?.y(), car.bogies.getOrNull(0)?.direction?.z(),
-                car.bogies.getOrNull(1)?.direction?.x(), car.bogies.getOrNull(1)?.direction?.y(), car.bogies.getOrNull(1)?.direction?.z(),
+                head.position.x(), head.position.y(), head.position.z(),
+                car.state.positionX, car.state.positionY, car.state.positionZ,
+                car.state.directionX, car.state.directionY, car.state.directionZ,
+                car.state.normalX, car.state.normalY, car.state.normalZ,
+                a?.positionX, a?.positionY, a?.positionZ,
+                b?.positionX, b?.positionY, b?.positionZ,
+                a?.directionX, a?.directionY, a?.directionZ,
+                b?.directionX, b?.directionY, b?.directionZ,
                 null, null, null, null, null, null, null,
                 event.msg
             ))

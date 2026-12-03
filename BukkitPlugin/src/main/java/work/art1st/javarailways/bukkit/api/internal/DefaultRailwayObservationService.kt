@@ -1,5 +1,6 @@
 package work.art1st.javarailways.bukkit.api.internal
 
+import work.art1st.javarailways.basic.rail.RailInfrastructureMetadataStore
 import org.bukkit.plugin.Plugin
 import work.art1st.javarailways.basic.api.observation.RailwayObservation
 import work.art1st.javarailways.bukkit.api.observation.RailwayObservationListener
@@ -68,9 +69,9 @@ internal class DefaultRailwayObservationService(
     }
 
     /** Updates the current owner view without sending another physical-epoch notification. */
-    fun current(worldId: UUID, frame: RailwayWorldFrameSnapshot): RailwayObservation? {
+    fun current(worldId: UUID, frame: RailwayWorldFrameSnapshot, railMetadata: RailInfrastructureMetadataStore? = null): RailwayObservation? {
         val observations = observationsFor(worldId) ?: return null
-        return synchronized(observations) { updateCurrent(worldId, observations, frame)?.observation }
+        return synchronized(observations) { updateCurrent(worldId, observations, frame, railMetadata)?.observation }
     }
 
     private fun observationsFor(worldId: UUID): WorldObservations? = synchronized(lock) {
@@ -81,7 +82,8 @@ internal class DefaultRailwayObservationService(
     private fun updateCurrent(
         worldId: UUID,
         observations: WorldObservations,
-        frame: RailwayWorldFrameSnapshot
+        frame: RailwayWorldFrameSnapshot,
+        railMetadata: RailInfrastructureMetadataStore?
     ): CurrentObservation? {
         val previous = synchronized(lock) {
             if (closed || observationsByWorld[worldId] !== observations) return null
@@ -92,7 +94,7 @@ internal class DefaultRailwayObservationService(
             "observation epoch moved backwards for world $worldId"
         }
         val current = CurrentObservation(
-            frame, RailwayObservation.fromCore(worldId.toString(), frame), previous?.lastDeliveredEpoch
+            frame, RailwayObservation.fromCore(worldId.toString(), frame, railMetadata), previous?.lastDeliveredEpoch
         )
         return synchronized(lock) {
             if (closed || observationsByWorld[worldId] !== observations) null
@@ -104,14 +106,15 @@ internal class DefaultRailwayObservationService(
     fun publish(
         worldId: UUID,
         frame: RailwayWorldFrameSnapshot,
-        completedPhysicsEpoch: Long
+        completedPhysicsEpoch: Long,
+        railMetadata: RailInfrastructureMetadataStore? = null
     ): RailwayObservation? {
         require(frame.physicsEpoch == completedPhysicsEpoch) {
             "world frame epoch ${frame.physicsEpoch} does not match completed ticket $completedPhysicsEpoch"
         }
         val observations = observationsFor(worldId) ?: return null
         val (observation, listeners) = synchronized(observations) {
-            val current = updateCurrent(worldId, observations, frame) ?: return null
+            val current = updateCurrent(worldId, observations, frame, railMetadata) ?: return null
             synchronized(lock) {
                 if (closed || observationsByWorld[worldId] !== observations ||
                     current.lastDeliveredEpoch == frame.physicsEpoch) return null

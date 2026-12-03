@@ -286,7 +286,7 @@ class ProtectionSignalControllerHandoffTest {
                 val selection = signals.protectionRouteSelectionSnapshot()!!.selections
                 assertTrue(selection.getValue("test:handoff-entry").routeReady)
                 assertTrue(selection.getValue("test:second-entry").routeReady)
-                val ato = train.controller as SimpleATO
+                val ato = train.controllerForOperation() as SimpleATO
                 assertTrue(ato.publishedState.perceptionHorizonMeters > 130.0)
                 repeat(3) { tickController() }
                 assertTrue(signals.protectionRouteSelectionSnapshot()!!.selections.getValue("test:handoff-entry").routeReady)
@@ -294,8 +294,8 @@ class ProtectionSignalControllerHandoffTest {
             }
             if (extraStop == ExtraStop.FOLLOW) {
                 assertTrue(signals.protectionRouteSelectionSnapshot()!!.selections.getValue("test:handoff-entry").routeReady)
-                val ato = train.controller as SimpleATO
-                val bodyLength = train.publishedFrame.bodyTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
+                val ato = train.controllerForOperation() as SimpleATO
+                val bodyLength = train.frame.bodyTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
                 val leader = createTrainWithConfig("clearance-leader", rail, world, listOf(10.0))
                 world.onOwnerForTest {
                     leader.setLocation(rail.viewAB.getRailLocationAt(exitMeters + bodyLength + 11.0))
@@ -315,15 +315,15 @@ class ProtectionSignalControllerHandoffTest {
                 return
             }
             if (extraStop != ExtraStop.NONE) {
-                val ato = train.controller as SimpleATO
+                val ato = train.controllerForOperation() as SimpleATO
                 assertFalse(signals.protectionRouteSelectionSnapshot()!!.selections.getValue("test:handoff-entry").routeReady)
                 tickController()
                 assertEquals(2.0, ato.runtimeDiagnostics.permittedSpeedMetersPerSecond, 1e-9)
                 if (extraStop == ExtraStop.SHORT_MISSION) return
-                val bodyLength = train.publishedFrame.bodyTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
+                val bodyLength = train.frame.bodyTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
                 assertTrue(bodyLength > 20.0)
                 assertTrue(committed.committedAuthority!!.distanceFromRouteStartMeters >=
-                    exitMeters - train.publishedFrame.tail.arcLengthInAbMeters + bodyLength + profile.safetyDistanceMeters,
+                    exitMeters - train.frame.tail.arcLengthInAbMeters + bodyLength + profile.safetyDistanceMeters,
                     "resource grant alone must not open a blocked clearance")
                 if (extraStop == ExtraStop.DOWNSTREAM) {
                     assertTrue(ato.publishedState.perceptionHorizonMeters > 70.0,
@@ -348,7 +348,7 @@ class ProtectionSignalControllerHandoffTest {
             // From here on Dispatcher is stopped. Both directions of the safety update must be
             // consumed by the next control calculation alone.
             tickController()
-            val ato = train.controller as SimpleATO
+            val ato = train.controllerForOperation() as SimpleATO
             val approachLimit = kotlin.math.sqrt(9.25 * 9.25 + 2.0 * 2.0)
             assertEquals(approachLimit, ato.runtimeDiagnostics.permittedSpeedMetersPerSecond, 1e-9)
             val revision = restrictions.snapshotsFor(train.id)

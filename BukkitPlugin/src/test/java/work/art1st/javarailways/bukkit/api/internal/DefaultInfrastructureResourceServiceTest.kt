@@ -339,7 +339,7 @@ class DefaultInfrastructureResourceServiceTest {
                 RailwayStateStamp(worldId.toString(), ticket.epoch, world.topologyRevision),
                 RouteSnapshot("test:blocked/route", 1L, world.topologyRevision, listOf(
                     RouteSegmentSnapshot(stem.id, ViewDirection.AB,
-                        train.publishedFrame.tail.arcLengthInAbMeters, stem.curve.totalArcLength),
+                        train.frame.tail.arcLengthInAbMeters, stem.curve.totalArcLength),
                     RouteSegmentSnapshot(first.id, ViewDirection.AB, 0.0, first.curve.totalArcLength)
                 )),
                 RouteBoundary(120.0)

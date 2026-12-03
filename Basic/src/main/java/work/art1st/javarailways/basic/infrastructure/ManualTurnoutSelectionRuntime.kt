@@ -25,7 +25,7 @@ class ManualTurnoutSelectionRuntime(
     private val findBlockingTrainIds: (List<RailInterval>) -> Set<String> = { intervals ->
         world.allTrains.asSequence()
             .filter { train ->
-                train.occupiedRailIntervals.any { occupied -> intervals.any(occupied::overlaps) }
+                requireNotNull(train.frame).occupiedIntervals.any { occupied -> intervals.any(occupied::overlaps) }
             }
             .mapTo(linkedSetOf()) { it.id }
     }

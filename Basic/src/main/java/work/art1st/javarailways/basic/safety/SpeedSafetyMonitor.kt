@@ -66,7 +66,7 @@ class SpeedSafetyMonitor(
     }
 
     private fun evaluate(train: CoreTrain, epoch: Long, previousCount: Int): TrainState {
-        val frame = train.publishedFrame
+        val frame = train.frame
         if (!config.derailEnabled || frame.derailed) return TrainState(epoch, 0)
         val derailSpeed = frame.sweptSpans.asSequence()
             .mapNotNull { span -> effectiveCurveDerailSpeed(train.id, span.railId) }

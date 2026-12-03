@@ -272,7 +272,7 @@ class StationCallRuntimeTest {
         assertTrue(fixture.ato.submitStationCall(resolved) is StationCallSubmissionResult.Accepted)
         fixture.ato.setMovementAuthority(1L, resolved.stoppingDistanceMeters)
 
-        val frame = fixture.train.publishedFrame
+        val frame = fixture.train.frame
         val rail = fixture.train.head.location.rail
         val initialHeadArc = frame.head.arcLengthInAbMeters
         val stamp = RailwayStateStamp(

@@ -9,9 +9,9 @@ import work.art1st.javarailways.core.api.util.DestructionSteps
 import org.bukkit.entity.Player
 import work.art1st.javarailways.bukkit.BukkitPlugin
 import work.art1st.javarailways.bukkit.extension.BukkitRenderable
-import work.art1st.javarailways.bukkit.extension.bukkitLocation
+import org.bukkit.Location
+import work.art1st.javarailways.core.api.physics.WorldElement
 import work.art1st.javarailways.core.api.physics.train.Car
-import work.art1st.javarailways.core.api.render.Renderable
 import work.art1st.javarailways.core.api.render.RenderableExtension
 import work.art1st.javarailways.core.api.util.annotation.MainThread
 import work.art1st.javarailways.core.api.util.plugin.ExtensionData
@@ -42,7 +42,7 @@ val Car.carRenderer: CarExtension
  * 列车组件渲染扩展基类。
  * 子类通过覆写 [buildModel] 和 [updateModel] 管理可视化模型。
  */
-abstract class TrainComponentExtension<T : Renderable> : BukkitRenderable<T>, Destroyable {
+abstract class TrainComponentExtension<T : WorldElement> : BukkitRenderable<T>, Destroyable {
     protected open lateinit var self: T
     private var modelBuilt: Boolean = false
     private var retired: Boolean = false
@@ -65,6 +65,8 @@ abstract class TrainComponentExtension<T : Renderable> : BukkitRenderable<T>, De
      * 在 commit 阶段调用。
      */
     protected abstract fun updateModel()
+
+    protected abstract fun modelLocation(): Location
 
     /**
      * 玩家仍在可见范围内时的轻量刷新入口。
@@ -135,7 +137,7 @@ abstract class TrainComponentExtension<T : Renderable> : BukkitRenderable<T>, De
 
     @Synchronized
     override fun commit() {
-        BukkitThreadOwnership.ensureLocation(self.bukkitLocation, "TrainComponentExtension.commit")
+        BukkitThreadOwnership.ensureLocation(modelLocation(), "TrainComponentExtension.commit")
         if (retired || !modelBuilt) return
         if (audience.isEmpty()) {
             modelBuilt = false

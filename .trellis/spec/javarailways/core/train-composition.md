@@ -17,7 +17,7 @@ Bukkit 新建列车以创建时的列车名作为稳定 train ID，后续显示�
 
 ## 数据与查询
 
-`Train.composition: TrainComposition` 和 `TrainFrameSnapshot.composition` 提供不可变值。
+使用 `TrainFrameSnapshot.composition` 读取该帧的不可变编组。在首帧发布前，列车扩展初始化可调用 `Train.compositionForInitialization()`。
 `TrainComposition.units` 中每项是 `TrainUnitComposition(unitId, carIds)`；`carIds` 是单元的 canonical 顺序。
 `TrainComposition.create(units, physicalCarIds)` 验证每车恰好属于一个单元、单元 ID 唯一、每单元完整连续；允许整单元相对实际车序反向。
 `unitsFor(physicalCarIds)` 返回输入中完整连续的单元并按实际顺序排序，不把部分单元当成完整证明。要求整列证明的 consumer 必须另外验证覆盖全部输入车辆。

@@ -89,7 +89,7 @@ class RailwayControlRuntime(private val worldId: String) : VehicleCommandSupervi
 
     override fun isMovementHeld(train: Train): Boolean {
         if (!hasCouplingHold(train)) return false
-        val frame = train.publishedFrame ?: return false
+        val frame = train.frame ?: return false
         return !frame.derailed && frame.speedMetersPerSecond == 0.0 &&
             (frame.headTraversal + frame.tailTraversal).all { it.startArcLengthInAbMeters == it.endArcLengthInAbMeters } &&
             frame.cars.all { car -> (car.bogies + car.state).all {
@@ -148,7 +148,7 @@ class RailwayControlRuntime(private val worldId: String) : VehicleCommandSupervi
     private fun decide(train: Train, state: VehicleControlState, capabilities: VehicleControlCapabilities,
         frame: TrainControlFrame, delta: Double, mode: VehicleExecutionMode,
         proposed: VehicleControlCommand?, missionRevision: Long?): VehicleControlCommand {
-        val context = AtpDiagnosticContext(worldId, requireNotNull(train.publishedFrame) {
+        val context = AtpDiagnosticContext(worldId, requireNotNull(train.frame) {
             "ATP requires a published frame for ${train.id}"
         }, train.world.topologyState.revision,
             missionRevision, frame, capabilities)

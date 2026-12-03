@@ -63,7 +63,7 @@ internal class FormationOutputAdmission(
             for (identity in expected) {
                 val submitted = intents.single { it.trainId == identity.trainId }
                 require(submitted.formationContext == null)
-                val frame = checkNotNull(world.getTrain(identity.trainId)?.publishedFrame)
+                val frame = checkNotNull(world.getTrain(identity.trainId)?.frame)
                 require(frame.cars.map { it.carId } == identity.carIds && frame.reversed == identity.reversed &&
                     stopped(frame))
                 val request = submitted.copy(formationContext = context(FormationRoutePurpose.OUTPUT_BODY))
@@ -98,7 +98,7 @@ internal class FormationOutputAdmission(
         if (output.reversalFrom != null) return RouteGrantReversalResult.Accepted(output.grant)
         val train = world.getTrain(output.grant.trainId) as? work.art1st.javarailways.core.physics.train.CoreTrain
             ?: return reversalRejected("output train absent")
-        val frame = train.publishedFrame
+        val frame = train.frame
         if (output.resumed || output.detached || pending != null || output.exclusive.isNotEmpty() ||
             !train.hasFormationMovementHold || !stopped(frame) ||
             output.grant.committedAuthority.distanceFromRouteStartMeters > output.compiled.observedHeadMeters + Curve.TOLERANCE ||
@@ -121,7 +121,7 @@ internal class FormationOutputAdmission(
             return reversalRejected("reversal must preserve the exact output owner without pending work")
         val physical = world.getTrain(submitted.trainId) as? work.art1st.javarailways.core.physics.train.CoreTrain
             ?: return reversalRejected("output train absent")
-        val frame = physical.publishedFrame
+        val frame = physical.frame
         if (!physical.hasFormationMovementHold || !exactReversedPose(before, frame))
             return reversalRejected("output is not the exact stopped reversal of the held body")
         var mutationStarted = false
@@ -195,7 +195,7 @@ internal class FormationOutputAdmission(
             val compilation = compileOutput(request, output.grant.committedAuthority.distanceFromRouteStartMeters, output.cursor.state)
             if (compilation is FormationRouteCompilation.Rejected) return RouteAdmissionResult.Rejected(compilation.failure)
             val route = compilation as FormationRouteCompilation.Compiled
-            val frame = checkNotNull(world.getTrain(submitted.trainId)?.publishedFrame)
+            val frame = checkNotNull(world.getTrain(submitted.trainId)?.frame)
             val expected = checkNotNull(request.formationContext).outputs.single { it.trainId == submitted.trainId }
             require(frame.cars.map { it.carId } == expected.carIds && frame.reversed == expected.reversed && !frame.derailed)
             require(preparationsAgree(route.admission.preparations))
@@ -306,7 +306,7 @@ internal class FormationOutputAdmission(
         if (outputs.values.any { other -> other !== output && other.resumed && originals.values.flatten().any { !clear(other, it) } })
             return busy("another output is still using retained shared protection")
         val train = world.getTrain(output.grant.trainId) ?: return rejected("output absent")
-        val frame = checkNotNull(train.publishedFrame)
+        val frame = checkNotNull(train.frame)
         val held = output.heldFrame
         if (!stopped(frame) || frame.reversed != held.reversed || frame.head != held.head || frame.tail != held.tail ||
             !sameHeldBody(frame.bodyTraversal, held.bodyTraversal) || !sameCarPoses(frame, held))
@@ -330,7 +330,7 @@ internal class FormationOutputAdmission(
                 output.compiled.observedHeadMeters) > Curve.TOLERANCE ||
             kotlin.math.abs(output.compiled.intent.route.totalLengthMeters - output.compiled.observedHeadMeters) > Curve.TOLERANCE)
             return rejected("manual handoff requires an unchanged body-only output without departure preparation")
-        val frame = world.getTrain(output.grant.trainId)?.publishedFrame
+        val frame = world.getTrain(output.grant.trainId)?.frame
             ?: return rejected("manual handoff output is absent")
         val observed = latestObservation()?.trains?.singleOrNull { it.trainId == frame.trainId }
         val held = output.heldFrame
@@ -364,7 +364,7 @@ internal class FormationOutputAdmission(
             require(observation.stamp.physicsEpoch > lastEpoch &&
                 observation.stamp.worldId == outputs.values.first().compiled.observation.stamp.worldId)
             for (output in outputs.values.filterNot { it.detached }) {
-                val frame = checkNotNull(world.getTrain(output.grant.trainId)?.publishedFrame)
+                val frame = checkNotNull(world.getTrain(output.grant.trainId)?.frame)
                 val observed = observation.trains.single { it.trainId == output.grant.trainId }
                 val expected = context(FormationRoutePurpose.OUTPUT_BODY).outputs.single { it.trainId == output.grant.trainId }
                 output.reversalFrom?.let { before ->
@@ -443,7 +443,7 @@ internal class FormationOutputAdmission(
     }
     private fun bodyClear(output: FormationOutputRoute, resource: InfrastructureResource): Boolean {
         if (resource !is RailIntervalResource) return true
-        val frame = world.getTrain(output.grant.trainId)?.publishedFrame ?: return false
+        val frame = world.getTrain(output.grant.trainId)?.frame ?: return false
         return frame.bodyTraversal.none { span -> span.railId == resource.railId &&
             minOf(span.startArcLengthInAbMeters, span.endArcLengthInAbMeters) <= resource.endAbMeters + Curve.TOLERANCE &&
             maxOf(span.startArcLengthInAbMeters, span.endArcLengthInAbMeters) >= resource.startAbMeters - Curve.TOLERANCE }

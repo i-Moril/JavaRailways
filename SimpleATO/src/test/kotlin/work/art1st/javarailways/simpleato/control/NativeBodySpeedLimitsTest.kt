@@ -34,7 +34,7 @@ class NativeBodySpeedLimitsTest {
     @ValueSource(booleans = [false, true])
     fun `both drivers retain both targets under body and release after tail clears`(reverse: Boolean) {
         withFixture(reverse) { f ->
-            val physical = f.train.publishedFrame
+            val physical = f.train.frame
             assertTrue(physical.bodyTraversal.any { it.railId == f.short.id })
             assertTrue(f.train.cars.flatMap { it.bogies }.none { it.location.rail === f.short })
             assertNotEquals(f.short.id, physical.head.railId)
@@ -45,7 +45,7 @@ class NativeBodySpeedLimitsTest {
 
             // Actual Core placement clears the short rail; no remembered-head release is involved.
             f.world.onOwnerForTest { f.train.moveTrainForward(25.0); f.train.commit() }
-            assertTrue(f.train.publishedFrame.bodyTraversal.none { it.railId == f.short.id })
+            assertTrue(f.train.frame.bodyTraversal.none { it.railId == f.short.id })
             f.plan()
             listOf(f.automaticTargets(), manualProtectionFrame(f.train, f.actuator.controlCapabilities(0.0)))
                 .forEach { assertCurrentBodyLimit(it, f.short, false) }
@@ -58,7 +58,7 @@ class NativeBodySpeedLimitsTest {
     @ValueSource(booleans = [false, true])
     fun `forward native entry is still anticipated by both drivers`(reverse: Boolean) {
         withFixture(reverse, approaching = true) { f ->
-            assertTrue(f.train.publishedFrame.bodyTraversal.none { it.railId == f.short.id })
+            assertTrue(f.train.frame.bodyTraversal.none { it.railId == f.short.id })
             f.plan()
             listOf(f.automaticTargets(), manualProtectionFrame(f.train, f.actuator.controlCapabilities(0.0)))
                 .forEach { frame ->
@@ -81,12 +81,12 @@ class NativeBodySpeedLimitsTest {
             var sawCleared = false
             var acceleratedAfterClear = false
             for (tick in 0 until 1800) {
-                val before = f.train.publishedFrame
+                val before = f.train.frame
                 val occupied = before.bodyTraversal.any { it.railId == f.short.id }
                 f.world.physicsCoordinator.stepSimulation(50.0).await()
                 assertFalse(f.world.simpleAtoWorldData.atoCoordinator.isStalled,
                     f.world.simpleAtoWorldData.atoCoordinator.lastStall.toString())
-                val after = f.train.publishedFrame
+                val after = f.train.frame
                 val decision = requireNotNull(f.world.simpleAtoWorldData.controlRuntime.latestDecision(f.train))
                 if (occupied) {
                     occupiedTicks++
@@ -114,22 +114,22 @@ class NativeBodySpeedLimitsTest {
     @Test
     fun `empty body is unavailable and manual composition captures only one physical frame`() {
         withFixture(false) { f ->
-            val frame = f.train.publishedFrame
-            val empty = TrainFrameSnapshot.create(frame.trainId, frame.trainName, frame.revision, frame.physicsEpoch,
-                frame.speedMetersPerSecond, frame.derailed, frame.reversed, frame.cars, frame.head, frame.tail,
-                frame.occupiedIntervals, emptyList(), frame.sweptSpans, frame.headTraversal, frame.tailTraversal)
+            val captured = f.train.frame
+            val empty = TrainFrameSnapshot.create(captured.trainId, captured.trainName, captured.revision, captured.physicsEpoch,
+                captured.speedMetersPerSecond, captured.derailed, captured.reversed, captured.cars, captured.head, captured.tail,
+                captured.occupiedIntervals, emptyList(), captured.sweptSpans, captured.headTraversal, captured.tailTraversal)
             assertThrows(IllegalStateException::class.java) { nativeBodySpeedLimits(f.train, empty) }
-            val missingBody = object : Train by f.train { override val publishedFrame = empty }
+            val missingBody = object : Train by f.train { override val frame = empty }
             assertThrows(IllegalStateException::class.java) {
                 manualProtectionFrame(missingBody, f.actuator.controlCapabilities(0.0))
             }
             var reads = 0
             val singleFrame = object : Train by f.train {
-                override val publishedFrame: TrainFrameSnapshot get() {
+                override val frame: TrainFrameSnapshot get() {
                     check(++reads == 1) { "second physical sample" }
-                    return frame
+                    return captured
                 }
-                override val headLocation get() = error("manual composition must use captured frame head")
+                override fun headForOperation(): Nothing = error("manual composition must use captured frame head")
             }
             assertCurrentBodyLimit(manualProtectionFrame(singleFrame, f.actuator.controlCapabilities(0.0)), f.short, true)
             assertEquals(1, reads)
@@ -195,7 +195,7 @@ class NativeBodySpeedLimitsTest {
                 method.invoke(ato, ControlDemand(0.0)) as TrainControlFrame
             }
         fun authorize() {
-            val head = train.publishedFrame.head
+            val head = train.frame.head
             world.basicWorldData.wayPoints.add(WayPoint("origin", head.railId, head.arcLengthInAbMeters))
             world.basicWorldData.wayPoints.add(if (reverse) WayPoint("target", before.id, 20.0)
                 else WayPoint("target", after.id, 145.0))

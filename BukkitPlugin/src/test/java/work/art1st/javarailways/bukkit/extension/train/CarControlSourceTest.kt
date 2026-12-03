@@ -11,6 +11,12 @@ import work.art1st.javarailways.simpleato.api.depot.TrainCandidateFacts
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import work.art1st.javarailways.bukkit.api.model.extension.PartExtensionResources
+import work.art1st.javarailways.bukkit.api.model.extension.packageConfig
+import work.art1st.javarailways.bukkit.config.model.CarDefinition
+import work.art1st.javarailways.bukkit.config.model.SavedCarModelTree
+import work.art1st.javarailways.bukkit.config.model.SnapshotPartRegistry
+import work.art1st.javarailways.bukkit.config.model.TrainResourceVersion
 import work.art1st.javarailways.bukkit.config.TrainModelUpdatePolicy
 import work.art1st.javarailways.bukkit.config.model.CarControlConfig
 import work.art1st.javarailways.bukkit.config.model.SavedTrainPackageSnapshot
@@ -78,16 +84,16 @@ class CarControlSourceTest {
         val combined = facts(cars)
         assertNull(combined.modelPackageId)
         assertEquals(8.0, combined.maximumSpeedMetersPerSecond)
-        val train = cars.first().train as work.art1st.javarailways.core.physics.train.CoreTrain
+        val train = cars.first().trainForOperation() as work.art1st.javarailways.core.physics.train.CoreTrain
         val world = train.world as work.art1st.javarailways.core.physics.CoreWorld
         val pending = train.splitBefore(cars.last().id, "fact-split")
         world.onOwnerForTest { world.physicsCoordinator.drainBetweenFramesOperations() }
         val separated = pending.get(5, java.util.concurrent.TimeUnit.SECONDS)
         assertEquals("first", facts(train.cars).modelPackageId)
         assertEquals(8.0, facts(train.cars).maximumSpeedMetersPerSecond)
-        assertEquals("second", facts(separated.cars).modelPackageId)
-        assertEquals(12.0, facts(separated.cars).maximumSpeedMetersPerSecond)
-        assertEquals(combined.carFacts, facts(train.cars).carFacts + facts(separated.cars).carFacts)
+        assertEquals("second", facts(separated.carsForOperation()).modelPackageId)
+        assertEquals(12.0, facts(separated.carsForOperation()).maximumSpeedMetersPerSecond)
+        assertEquals(combined.carFacts, facts(train.cars).carFacts + facts(separated.carsForOperation()).carFacts)
     }
 
     @Test
@@ -148,6 +154,35 @@ class CarControlSourceTest {
             { error("Live candidate query cannot read pinned source") }) { version.copy(carPackages = mapOf("external/head" to changed)) }
         assertEquals(7.0, liveFacts!!.maximumSpeedMetersPerSecond)
 
+    }
+
+    @Test
+    fun `published car retains its exact package after a reload and later publication`() = withCars { cars ->
+        val car = cars.first()
+        val train = requireNotNull(car.trainForOperation())
+        val modelName = "external/head"
+        val binding = extension(car, modelName)
+        val model = SavedCarModelTree.build(CarDefinition(modelName), SnapshotPartRegistry(emptyMap()))
+        fun bind(yaml: String) {
+            val files = PartExtensionResources(files = mapOf("audio.yml" to yaml))
+            val source = snapshot("external", 8_000.0).copy(extensions = mapOf("test:sound" to files))
+            binding.bindCreatedResources("template", modelName, TrainResourceVersion(
+                snapshot("template", 9_000.0), mapOf(modelName to model), mapOf(modelName to source), listOf(modelName)))
+        }
+        bind("old")
+        train.commit()
+        val oldFrame = requireNotNull(car.frame)
+        bind("new")
+        assertSame(oldFrame, car.frame)
+        train.commit()
+        val selected = requireNotNull(car.packageConfig("test:sound"))
+        assertEquals("head", selected.carModelName)
+        assertEquals("new", selected.resources.files["audio.yml"])
+        assertEquals("old", oldFrame.packageConfig("test:sound")!!.resources.files["audio.yml"])
+        assertSame(oldFrame.properties, car.frame!!.properties)
+        assertEquals(train.id, oldFrame.trainId)
+        assertNull(car.frame!!.packageConfig("test:missing"))
+        assertNull(cars.last().packageConfig("test:sound"))
     }
 
     private fun extension(car: Car, name: String, hash: String? = null) = CarExtension().also {

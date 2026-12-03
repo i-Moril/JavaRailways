@@ -223,7 +223,7 @@ class PhysTestCommand(
         val oldController = controller ?: run { sender.sendMessage("Stopped"); return }
         val train = oldController.controlledTrain as CoreTrain
         train.world.physicsCoordinator.submitBetweenFrames {
-            if (train.controller === oldController) train.setController(null)
+            if (train.controllerForOperation() === oldController) train.setController(null)
             if (controller === oldController) controller = null
         }.whenComplete { _, failure ->
             BukkitPlugin.INSTANCE.platformDispatcher.runForEntity(sender, action = {

@@ -36,7 +36,7 @@ class TrainControlWorldIsolationTest {
                     entered.countDown()
                     check(release.await(5, TimeUnit.SECONDS))
                     try {
-                        manager.registerManualControl(playerId, train, train.controller as RealisticManualController, null)
+                        manager.registerManualControl(playerId, train, train.controllerForOperation() as RealisticManualController, null)
                         true
                     } catch (failure: IllegalStateException) {
                         check(failure.message.orEmpty().contains("Cross-world"))
@@ -75,7 +75,7 @@ class TrainControlWorldIsolationTest {
                 }
             }
             trains.forEach { train -> train.world.onOwnerForTest {
-                manager.registerManualControl(UUID.randomUUID(), train, train.controller as RealisticManualController, null)
+                manager.registerManualControl(UUID.randomUUID(), train, train.controllerForOperation() as RealisticManualController, null)
             } }
             val source = trains[0]
             val other = trains[1]
@@ -87,7 +87,7 @@ class TrainControlWorldIsolationTest {
             assertNotNull(manager.sessionFor(other))
             // The original player no longer owns an installed manual controller after completion.
             assertNull(manager.ownerOf(source))
-            assertNotNull(other.controller)
+            assertNotNull(other.controllerForOperation())
         } finally {
             worlds.forEach(::close)
         }

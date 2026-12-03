@@ -155,7 +155,7 @@ class MissionRouteProgressTest {
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(100.0, 1))
         val train = createTrainWithConfig("physical-origin", rail, world, listOf(10.0))
         if (direction == ViewDirection.BA) world.onOwnerForTest { train.reverse() }
-        val anchor = train.publishedFrame.head
+        val anchor = train.frame.head
         val origin = AtoMissionOrigin.FormationOutput("cycle-0/split", "first", anchor)
         val start = if (direction == ViewDirection.AB) anchor.arcLengthInAbMeters
             else rail.curve.totalArcLength - anchor.arcLengthInAbMeters

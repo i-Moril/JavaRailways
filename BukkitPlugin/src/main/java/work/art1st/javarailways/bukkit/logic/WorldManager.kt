@@ -243,7 +243,7 @@ class WorldManager internal constructor(
                         worldId = bukkitWorld.uid,
                         world = railWorld,
                         latestObservation = {
-                            observationService?.current(bukkitWorld.uid, railWorld.latestWorldFrame())
+                            observationService?.current(bukkitWorld.uid, railWorld.latestWorldFrame(), railWorld.basicWorldData.railMetadata)
                         },
                         stallWorld = { reason, failure ->
                             stallWorldRuntime(bukkitWorld, railWorld, reason, failure)
@@ -382,7 +382,9 @@ class WorldManager internal constructor(
                         "Train '${train.id}' has no configuration binding"
                     }.resolveControl()
                     val cars = train.cars.map { car ->
-                        requireNotNull(car.carRendererOrNull?.resolveCarControl()) {
+                        val binding = car.carRendererOrNull
+                        binding?.refreshFramePackage()
+                        requireNotNull(binding?.resolveCarControl()) {
                             "Car '${car.id}' has no control configuration"
                         }
                     }
@@ -507,7 +509,7 @@ class WorldManager internal constructor(
                     attempt { signalEpochSourceService?.removeWorld(bukkitWorld.uid) }
                     attempt { observationService?.removeWorld(bukkitWorld.uid) }
                     attempt { closeModelOperations(ownedWorld) }
-                    ownedWorld.allTrains.flatMap { it.cars }.forEach { car ->
+                    ownedWorld.allTrains.flatMap { it.carsForOperation() }.forEach { car ->
                         attempt { car.carRendererOrNull?.closeBehavior() }
                     }
                     attempt { coreWorld?.physicsCoordinator?.close() }
@@ -624,7 +626,7 @@ class WorldManager internal constructor(
                     publishObservation = {
                         val nanos = measureNanoTime {
                             val observation = observationService?.publish(
-                                world.uid, coreWorld.latestWorldFrame(), completedTicket.epoch)
+                                world.uid, coreWorld.latestWorldFrame(), completedTicket.epoch, coreWorld.basicWorldData.railMetadata)
                             if (observation != null) infrastructureResourceService?.consumeObservation(world.uid, observation)
                         }
                         phaseBreakdown["world:${world.name}:observation_publish"] = nanos
@@ -679,7 +681,7 @@ class WorldManager internal constructor(
                         train.cars.forEachIndexed { index, car ->
                             TrainDebugLog.logRow(listOf(
                                 System.currentTimeMillis(), "physics", world.uid, train.id, index, car.id,
-                                train.speed, train.isDerailed, train.controller?.javaClass?.simpleName ?: "",
+                                train.speed, train.isDerailed, train.controllerForOperation()?.javaClass?.simpleName ?: "",
                                 train.head.location.rail.id, train.head.location.arcLength,
                                 train.head.location.position.x(), train.head.location.position.y(), train.head.location.position.z(),
                                 car.position.x(), car.position.y(), car.position.z(),
@@ -763,7 +765,7 @@ class WorldManager internal constructor(
                         trainFrame, index, trainType, tickIndex,
                         operationalByCar[trainFrame.cars[index].carId] ?: OperationalPartRenderProjection.EMPTY,
                         train.publicationStreamId, displayLines,
-                        operatingTail = train.behaviorRelativeTail(train.cars[index], checkNotNull(controlTail))
+                        operatingTail = trainFrame.behaviorRelativeTail(trainFrame.cars[index], checkNotNull(controlTail))
                     ) else samples.latest(trainFrame, index, train.publicationStreamId)
                 )
             }
@@ -979,7 +981,7 @@ internal fun consumePendingTrainFrames(
 ) {
     coreWorld.drainPublishedTrainFrames().forEach { queuedFrame ->
         val train = coreWorld.getTrain(queuedFrame.trainId) ?: return@forEach
-        val latestFrame = train.publishedFrame
+        val latestFrame = train.frame
         consume(train, latestFrame)
     }
 }
@@ -999,7 +1001,7 @@ internal fun consumeTrainRenderFrames(
     }
     if (!refreshStationary) return
     coreWorld.allTrains.forEach { train ->
-        val frame = train.publishedFrame
+        val frame = train.frame
         val indices = frame.cars.indices.filter { index ->
             val car = train.cars[index]
             car !in dispatched && needsClock(car)

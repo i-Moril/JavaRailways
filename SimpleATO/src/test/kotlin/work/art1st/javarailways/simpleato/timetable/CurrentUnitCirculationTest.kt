@@ -30,7 +30,7 @@ class CurrentUnitCirculationTest {
                     TestSimpleATOWorldDataRegistry.setCandidateFacts(world) { captured ->
                         TrainCandidateFacts("emu", emptySet(), 20.0, emptySet()).takeIf { captured.id == train.id }
                     }
-                    world.basicWorldData.wayPoints.add(WayPoint("A-point", rail.id, train.publishedFrame.head.arcLengthInAbMeters))
+                    world.basicWorldData.wayPoints.add(WayPoint("A-point", rail.id, train.frame.head.arcLengthInAbMeters))
                     world.basicWorldData.wayPoints.add(WayPoint("B-point", rail.id, 120.0))
                     world.onOwnerForTest { world.publishOwnerChanges(listOf(train)) }
                     fun trip(id: String, from: DepotId, to: DepotId) = TimetableService(id, steps = listOf(

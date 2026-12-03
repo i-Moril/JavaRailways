@@ -1195,8 +1195,8 @@ class TimetableValidator(
                     val selector = it
                     val origins = depotValidationOrigins(selector).map { point -> point.point.destinationId }.toSet()
                     val candidates = world.allTrains.filter { train ->
-                        val frame = train.publishedFrame ?: return@filter false
-                        selector.matches(world.simpleAtoWorldData.candidateFacts(train), train.cars.size) &&
+                        val frame = train.frame ?: return@filter false
+                        selector.matches(world.simpleAtoWorldData.candidateFacts(train), requireNotNull(train.frame).cars.size) &&
                             origins.any { id -> world.wayPoints[id]?.let { origin ->
                                 frame.head.railId == origin.railId &&
                                     abs(frame.head.arcLengthInAbMeters - origin.arcLength) <= 0.5
@@ -1204,7 +1204,7 @@ class TimetableValidator(
                     }
                     allPoints.filter { point -> candidates.any { train ->
                         val facts = world.simpleAtoWorldData.candidateFacts(train)
-                        (point.point.usableLengthMeters == null || train.cars.sumOf { car -> car.length } <= point.point.usableLengthMeters) &&
+                        (point.point.usableLengthMeters == null || requireNotNull(train.frame).cars.sumOf { car -> car.lengthMeters } <= point.point.usableLengthMeters) &&
                             (point.point.allowedTags.isEmpty() || facts?.tags?.any(point.point.allowedTags::contains) == true)
                     } }
                 }?.filter {
@@ -1411,10 +1411,10 @@ class TimetableValidator(
         world.simpleAtoWorldData.depots.stablingPoints(selector.depotId).filter { point ->
             val waypoint = world.wayPoints[point.point.destinationId] ?: return@filter false
             world.allTrains.any { train ->
-                val frame = train.publishedFrame ?: return@any false
+                val frame = train.frame ?: return@any false
                 frame.head.railId == waypoint.railId &&
                     abs(frame.head.arcLengthInAbMeters - waypoint.arcLength) <= 0.5 &&
-                    selector.matches(world.simpleAtoWorldData.candidateFacts(train), train.cars.size)
+                    selector.matches(world.simpleAtoWorldData.candidateFacts(train), requireNotNull(train.frame).cars.size)
             }
         }.sortedBy { it.point.ref.pointId }
 

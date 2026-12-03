@@ -34,7 +34,7 @@ class CouplingControlRuntimeTest {
     @Test
     fun `manual coupling exempts only the exact peer end and retains native signal and obstacle protection`() =
         withContact { world, moving, target, authority ->
-            val rail = checkNotNull(world.getRail(moving.publishedFrame.head.railId))
+            val rail = checkNotNull(world.getRail(moving.frame.head.railId))
             val third = createTrainWithConfig("third", rail, world, listOf(10.0), carIdPrefix = "third-")
             world.onOwnerForTest {
                 third.setLocation(RailLocationWithFacing(rail.viewAB, 85.0)); third.commitMaintenancePlacement()
@@ -114,9 +114,9 @@ class CouplingControlRuntimeTest {
                 assertSame(authority, runtime.couplingAuthority(moving))
                 val clamped = AsyncTickTestSupport.run { runtime.constrainMovementDistance(moving, 100.0) }
                 assertEquals(1.4, clamped, 0.002)
-                assertEquals(50.0, moving.publishedFrame.head.arcLengthInAbMeters, 1e-8)
+                assertEquals(50.0, moving.frame.head.arcLengthInAbMeters, 1e-8)
                 world.onOwnerForTest {
-                    target.setLocation(RailLocationWithFacing(checkNotNull(world.getRail(target.publishedFrame.head.railId)).viewAB, 63.0))
+                    target.setLocation(RailLocationWithFacing(checkNotNull(world.getRail(target.frame.head.railId)).viewAB, 63.0))
                     target.commitMaintenancePlacement()
                 }
                 val equipment = ImmediateEquipmentFixture()
@@ -159,11 +159,11 @@ class CouplingControlRuntimeTest {
                 val first = runtime.acquireCouplingHold(moving)
                 val second = runtime.acquireCouplingHold(moving)
                 try {
-                    val before = moving.publishedFrame
+                    val before = moving.frame
                     physics.start()
                     repeat(2) { physics.stepSimulation(50.0).await() }
-                    assertEquals(before.head, moving.publishedFrame.head)
-                    assertEquals(0.0, moving.publishedFrame.speedMetersPerSecond)
+                    assertEquals(before.head, moving.frame.head)
+                    assertEquals(0.0, moving.frame.speedMetersPerSecond)
                     assertNull(data.trainDynamicsHistory.latest(moving), "a held controller must not invent a dynamics step")
                     assertEquals(2, observations)
                     assertTrue(runtime.incidents.isEmpty())
@@ -174,14 +174,14 @@ class CouplingControlRuntimeTest {
                     assertFalse(runtime.isMovementHeld(different))
                     assertThrows(IllegalStateException::class.java) { runtime.acquireCouplingHold(different) }
                     physics.stepSimulation(50.0).await()
-                    assertEquals(before.head, moving.publishedFrame.head)
+                    assertEquals(before.head, moving.frame.head)
                     assertEquals(3, observations)
                     second.close()
                     assertFalse(runtime.isMovementHeld(moving))
                     repeat(5) { physics.stepSimulation(50.0).await() }
-                    assertTrue(moving.publishedFrame.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
+                    assertTrue(moving.frame.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
                     assertNotNull(data.trainDynamicsHistory.latest(moving))
-                    assertSame(controller, moving.controller)
+                    assertSame(controller, moving.controllerForOperation())
                 } finally { first.close(); second.close(); runtime.close() }
             }
         }
@@ -201,27 +201,27 @@ class CouplingControlRuntimeTest {
                 world.onOwnerForTest { controller.applyDirection(work.art1st.javarailways.basic.control.TrainDriveDirection.FORWARD) }
                 physics.start()
                 physics.stepSimulation(50.0).await()
-                val before = moving.publishedFrame
+                val before = moving.frame
                 assertEquals(1.0, before.speedMetersPerSecond, 1e-8)
                 val hold = runtime.acquireCouplingHold(moving)
                 try {
                     controller.setHandle("P")
                     assertFalse(runtime.isMovementHeld(moving))
                     physics.stepSimulation(50.0).await()
-                    val braking = moving.publishedFrame
+                    val braking = moving.frame
                     assertTrue(braking.speedMetersPerSecond in 0.0..before.speedMetersPerSecond)
                     assertTrue(braking.speedMetersPerSecond > 0.0, "the moving train must brake through real dynamics")
                     assertTrue(braking.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
                     var steps = 1
                     while (!runtime.isMovementHeld(moving) && steps++ < 100) physics.stepSimulation(50.0).await()
                     assertTrue(runtime.isMovementHeld(moving))
-                    val stopped = moving.publishedFrame
+                    val stopped = moving.frame
                     assertEquals(0.0, stopped.speedMetersPerSecond)
                     assertTrue(stopped.head.arcLengthInAbMeters > braking.head.arcLengthInAbMeters)
                     assertTrue(stopped.head.arcLengthInAbMeters < 51.4, "stopping must precede the actual peer contact")
                     val history = data.trainDynamicsHistory.latest(moving)
                     repeat(3) { physics.stepSimulation(50.0).await() }
-                    assertEquals(stopped.head, moving.publishedFrame.head)
+                    assertEquals(stopped.head, moving.frame.head)
                     assertSame(history, data.trainDynamicsHistory.latest(moving))
                     assertTrue(runtime.incidents.isEmpty(), runtime.incidents.toString())
                     assertEquals("P", controller.handle, "parking must not replace player input or its controller")

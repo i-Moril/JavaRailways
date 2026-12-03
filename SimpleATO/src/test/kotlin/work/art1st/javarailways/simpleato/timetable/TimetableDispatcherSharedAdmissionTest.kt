@@ -163,15 +163,15 @@ class TimetableDispatcherSharedAdmissionTest {
         assertTrue(fixture.status().routeGrantActive)
         val idleId = TimetableServiceRunId("tt", "idle")
         assertFalse(fixture.dispatcher.status(idleId)!!.routeGrantActive)
-        val activeController = fixture.train.controller
-        val idleController = other.controller
+        val activeController = fixture.train.controllerForOperation()
+        val idleController = other.controllerForOperation()
         val before = fixture.dispatcher.statuses()
         assertThrows(IllegalStateException::class.java) {
             world.onOwnerForTest { fixture.dispatcher.forceDiscardTimetable(world, "tt") }
         }
         assertEquals(before, fixture.dispatcher.statuses())
-        assertSame(activeController, fixture.train.controller)
-        assertSame(idleController, other.controller)
+        assertSame(activeController, fixture.train.controllerForOperation())
+        assertSame(idleController, other.controllerForOperation())
     }
 
     @Test
@@ -304,7 +304,7 @@ class TimetableDispatcherSharedAdmissionTest {
         assertTrue(registry.claimSnapshots().isEmpty())
         assertTrue(fixture.service.intents.isEmpty())
         assertTrue(fixture.dispatcher.statuses().isEmpty())
-        assertEquals(null, fixture.train.controller)
+        assertEquals(null, fixture.train.controllerForOperation())
 
         assertEquals(1, fixture.world.onOwnerForTest { fixture.dispatcher.forceDiscardTimetable(fixture.world, "tt") })
 
@@ -748,7 +748,7 @@ class TimetableDispatcherSharedAdmissionTest {
 
         assertEquals(1, fixture.service.intents.size)
         assertEquals(TimetableControlMode.MANUAL_ROUTED, fixture.status().controlMode)
-        assertSame(manual, fixture.train.controller)
+        assertSame(manual, fixture.train.controllerForOperation())
         assertFalse(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
         // Exercise the registered routed-manual source, not the detached ATO as a driver.
         // This existing dispatcher fixture uses an explicit ideal actuator for control contracts.
@@ -808,7 +808,7 @@ class TimetableDispatcherSharedAdmissionTest {
         for (parkingError in listOf(-0.1, 0.1)) {
             val fixture = fixture(originOffsetMeters = parkingError)
             fixture.service.onRequest = fixture.service::grant
-            val actualHead = fixture.train.publishedFrame.head
+            val actualHead = fixture.train.frame.head
             fixture.start()
             fixture.dispatch()
             val mission = checkNotNull(fixture.ato.publishedState.currentMission)
@@ -816,7 +816,7 @@ class TimetableDispatcherSharedAdmissionTest {
             val last = mission.legs.last().plannedRoute.expandedRoute.segments.last()
             assertEquals(actualHead.arcLengthInAbMeters, first.startArcLength)
             assertEquals(fixture.data.wayPoints["B"]!!.arcLength, last.endArcLength)
-            assertEquals(actualHead, fixture.train.publishedFrame.head)
+            assertEquals(actualHead, fixture.train.frame.head)
             assertFalse(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
             assertTrue(fixture.service.intents.isNotEmpty(), fixture.status().toString())
         }
@@ -990,7 +990,7 @@ class TimetableDispatcherSharedAdmissionTest {
         assertTrue(continued != null, dispatcher.status(TimetableServiceRunId("depart", "second")).toString())
         assertEquals(owner, continued!!.owner)
         assertTrue(service.grants.all { it.grantId === service.grantId })
-        assertSame(originalAto, train.controller)
+        assertSame(originalAto, train.controllerForOperation())
     }
 
     @Test
@@ -1084,7 +1084,7 @@ class TimetableDispatcherSharedAdmissionTest {
         assertTrue(service.intents.drop(requestCountAfterFirst).all { it.owner == firstOwner })
         assertEquals(1, dependencies.applied.size)
         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled)
-        assertSame(externalAto, train.controller)
+        assertSame(externalAto, train.controllerForOperation())
     }
 
     private fun fixture(
@@ -1213,7 +1213,7 @@ class TimetableDispatcherSharedAdmissionTest {
         var dispatchTicks = 0
 
         val ato: SimpleATO
-            get() = train.controller as SimpleATO
+            get() = train.controllerForOperation() as SimpleATO
 
         fun start() {
             assertTrue(

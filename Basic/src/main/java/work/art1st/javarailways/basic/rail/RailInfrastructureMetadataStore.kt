@@ -72,6 +72,15 @@ class RailInfrastructureMetadataStore {
         })
     }
 
+    /** Subgrade limits in m/s from one metadata revision, for the published route only. */
+    fun subgradeSpeedLimits(railIds: Set<UUID>): Map<UUID, Double> = synchronized(transactionLock) {
+        buildMap {
+            for (railId in railIds) {
+                this@RailInfrastructureMetadataStore.values[railId]?.speedLimits?.value(SpeedLimitType.SUBGRADE)?.let { put(railId, it) }
+            }
+        }
+    }
+
     fun restore(restored: Map<UUID, RailInfrastructureMetadata>) = synchronized(transactionLock) {
         require(values.isEmpty()) { "Rail infrastructure metadata store is not empty" }
         values.putAll(restored)

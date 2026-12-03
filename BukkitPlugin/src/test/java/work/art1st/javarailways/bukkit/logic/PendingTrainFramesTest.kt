@@ -32,7 +32,7 @@ class PendingTrainFramesTest {
                 val calls = mutableListOf<List<Int>>()
                 world.onOwnerForTest {
                     consumeTrainRenderFrames(world, true, { it === train.cars.last() }) { _, frame, indices ->
-                        assertSame(train.publishedFrame, frame)
+                        assertSame(train.frame, frame)
                         calls += indices
                     }
                 }
@@ -47,7 +47,7 @@ class PendingTrainFramesTest {
                     consumeTrainRenderFrames(world, false, { true }) { _, _, indices -> calls += indices }
                     assertTrue(calls.isEmpty(), "no heartbeat outside the chosen time bucket")
                     consumeTrainRenderFrames(world, true, { it === train.cars.last() }) { _, frame, indices ->
-                        assertSame(train.publishedFrame, frame)
+                        assertSame(train.frame, frame)
                         calls += indices
                     }
                 }
@@ -107,10 +107,10 @@ class PendingTrainFramesTest {
                     original.destroy().toCompletableFuture().get(5, TimeUnit.SECONDS)
                     saved.load(world)
                 } else original
-                val initialFrame = train.publishedFrame
+                val initialFrame = train.frame
                 coordinator.start()
                 repeat(3) { coordinator.stepSimulation(50.0).await() }
-                assertNotSame(initialFrame, train.publishedFrame)
+                assertNotSame(initialFrame, train.frame)
                 assertEquals(1, world.trainFrameMailboxMetrics().size)
 
                 val consumed = mutableListOf<TrainFrameSnapshot>()
@@ -121,7 +121,7 @@ class PendingTrainFramesTest {
                     }
                 }
                 assertEquals(1, consumed.size, "initial visibility must not depend on later movement")
-                assertSame(train.publishedFrame, consumed.single())
+                assertSame(train.frame, consumed.single())
                 assertEquals(0, world.trainFrameMailboxMetrics().size)
                 coordinator.stepSimulation(50.0).await()
                 assertTrue(world.drainPublishedTrainFrames().isEmpty(), "stationary suppression remains active")
@@ -143,14 +143,14 @@ class PendingTrainFramesTest {
                 world.onOwnerForTest { consumePendingTrainFrames(world) { _, _ -> } }
                 controller.requestedSpeed = 0.0
                 coordinator.stepSimulation(50.0).await()
-                val stopped = train.publishedFrame
+                val stopped = train.frame
                 repeat(3) { coordinator.stepSimulation(50.0).await() }
-                assertNotSame(stopped, train.publishedFrame)
+                assertNotSame(stopped, train.frame)
 
                 val consumed = mutableListOf<TrainFrameSnapshot>()
                 world.onOwnerForTest { consumePendingTrainFrames(world) { _, frame -> consumed += frame } }
                 assertEquals(1, consumed.size, "the last visible position must be delivered after stopping")
-                assertSame(train.publishedFrame, consumed.single())
+                assertSame(train.frame, consumed.single())
                 assertEquals(0.0, consumed.single().speedMetersPerSecond)
                 assertEquals(stopped.cars.single().state, consumed.single().cars.single().state)
             }
@@ -172,7 +172,7 @@ class PendingTrainFramesTest {
                 }
             }
             assertEquals(1, count)
-            assertSame(train.publishedFrame, world.drainPublishedTrainFrames().single())
+            assertSame(train.frame, world.drainPublishedTrainFrames().single())
         }
     }
 

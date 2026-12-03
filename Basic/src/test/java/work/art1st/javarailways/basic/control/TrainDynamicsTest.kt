@@ -12,8 +12,6 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.joml.Vector3d
-import org.joml.Vector3dc
 import work.art1st.javarailways.basic.BasicWorldData
 import work.art1st.javarailways.basic.api.ato.BrakingGradeSegment
 import work.art1st.javarailways.basic.api.ato.VehicleControlCommand
@@ -34,7 +32,6 @@ import work.art1st.javarailways.core.api.physics.train.Car
 import work.art1st.javarailways.core.api.physics.train.Train
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ExecutionException
-import kotlin.math.sqrt
 
 class TrainDynamicsTest {
     private val worldFixtures = mutableListOf<TestWorldFixture>()
@@ -123,10 +120,10 @@ class TrainDynamicsTest {
 
                 val rejected = controller.setDirection(TrainDriveDirection.REVERSE)
                 train.setControllerForTest(null)
-                val beforeRejected = train.publishedFrame
+                val beforeRejected = train.frame
                 world.onOwnerForTest { coordinator.drainBetweenFramesOperations() }
                 assertThrows(ExecutionException::class.java) { rejected.get(5, TimeUnit.SECONDS) }
-                assertSame(beforeRejected, train.publishedFrame)
+                assertSame(beforeRejected, train.frame)
                 assertEquals(TrainDriveDirection.FORWARD, controller.direction)
                 assertEquals(displaySpeed, controller.displaySpeed)
                 coordinator.beginShutdown()
@@ -142,8 +139,8 @@ class TrainDynamicsTest {
 
     @Test
     fun `prepared union uses counterpart exact bindings before resolving unknown cars`() = withDynamicsTrain { train ->
-        val first = train.cars[0]
-        val second = train.cars[1]
+        val first = train.carsForOperation()[0]
+        val second = train.carsForOperation()[1]
         val incoming = ObservedCar(first, 0.0)
         val own = TestCarProfile(mass = 20_000.0)
         val other = TestCarProfile(mass = 30_000.0)
@@ -167,8 +164,8 @@ class TrainDynamicsTest {
     @Test
     fun `manual split retains controller handle and partitions exact car bindings`() = withDynamicsTrain { train ->
         val original = train.original as work.art1st.javarailways.core.physics.train.CoreTrain
-        val first = original.cars[0]
-        val second = original.cars[1]
+        val first = original.carsForOperation()[0]
+        val second = original.carsForOperation()[1]
         val heavy = TestCarProfile(mass = 20_000.0)
         val light = TestCarProfile(mass = 10_000.0)
         val controller = RealisticManualController(original, trainProfile, listOf(heavy, light), 10.0)
@@ -181,14 +178,14 @@ class TrainDynamicsTest {
         original.world.onOwnerForTest { original.world.physicsCoordinator.drainBetweenFramesOperations() }
         val separated = future.get(5, TimeUnit.SECONDS)
 
-        assertSame(controller, original.controller)
+        assertSame(controller, original.controllerForOperation())
         assertEquals("P2", controller.handle)
         assertSame(heavy, controller.dynamicsProfileFor(first))
         assertEquals(firstDevice,controller.dynamicsDeviceStateFor(first))
         assertEquals(null,controller.dynamicsDeviceStateFor(second))
         assertTrue(requireNotNull(secondDevice).pressureKpa>0.0)
         assertEquals(null, controller.dynamicsProfileFor(second))
-        assertSame(separated, second.train)
+        assertSame(separated, second.trainForOperation())
     }
 
     @Test
@@ -227,8 +224,8 @@ class TrainDynamicsTest {
 
     @Test
     fun `executor keeps profiles with car instances through reorder and subset`() = withDynamicsTrain { train ->
-        val heavyCar = ObservedCar(train.cars[0], 0.1)
-        val lightCar = ObservedCar(train.cars[1], -0.05)
+        val heavyCar = ObservedCar(train.carsForOperation()[0], 0.1)
+        val lightCar = ObservedCar(train.carsForOperation()[1], -0.05)
         train.currentCars = listOf(heavyCar, lightCar)
         val heavy = TestCarProfile(mass = 20_000.0, brakeMaxForce = 40_000.0)
         val light = TestCarProfile(mass = 10_000.0, brakeMaxForce = 5_000.0)
@@ -257,8 +254,8 @@ class TrainDynamicsTest {
         executor.step(10.0, "P2", 0.1)
         val state = executor.state
         val lastResult = executor.lastResult
-        val replacement = ObservedCar(train.cars[0], 0.1)
-        assertEquals(train.cars[0].id, replacement.id)
+        val replacement = ObservedCar(train.carsForOperation()[0], 0.1)
+        assertEquals(train.carsForOperation()[0].id, replacement.id)
         train.currentCars = listOf(replacement)
 
         assertThrows(IllegalStateException::class.java) { executor.preview(10.0, "B2", 0.1) }
@@ -287,7 +284,7 @@ class TrainDynamicsTest {
         assertSame(carProfile, controller.dynamicsProfileFor(train.cars.first()))
         assertTrue(!controller.setHandle("P3"))
         train.world.onOwnerForTest { train.applyControllerConfiguration(controller, updates) }
-        assertSame(controller, train.controller)
+        assertSame(controller, train.controllerForOperation())
         assertEquals(originalDevices,train.cars.map { controller.dynamicsDeviceStateFor(it) })
         assertSame(replacement, controller.dynamicsProfileFor(train.cars.first()))
         assertEquals("P2", controller.handle)
@@ -305,7 +302,7 @@ class TrainDynamicsTest {
     @Test
     fun `head uphill does not attribute uphill braking work to the downhill tail`() {
         withDynamicsTrain { train ->
-            train.currentCars = listOf(ObservedCar(train.cars[0], 0.02), ObservedCar(train.cars[1], -0.02))
+            train.currentCars = listOf(ObservedCar(train.carsForOperation()[0], 0.02), ObservedCar(train.carsForOperation()[1], -0.02))
             val actuator = HandleTrainActuator(train, trainProfile, List(2) { carProfile }, 9.80665,
                 initialSpeedMetersPerSecond = 5.0)
             val headUphill = actuator.brakingEnvelope(listOf(BrakingGradeSegment(100.0, 0.02)), 0.05, 0.2)
@@ -329,12 +326,12 @@ class TrainDynamicsTest {
 
     /** Unit boundary: vary the current consist without exercising Core's structural transaction. */
     private class MutableConsist(val original: Train) : Train by original {
-        var currentCars: List<Car> = original.cars
-        override val cars: List<Car> get() = currentCars
+        var currentCars: List<Car> = original.carsForOperation()
+        override fun carsForOperation(): List<Car> = currentCars
     }
 
     private class ObservedCar(car: Car, var grade: Double) : Car by car {
-        override val operatingDirection: Vector3dc get() = Vector3d(sqrt(1.0 - grade * grade), grade, 0.0)
+        override fun gradeForControl(): Double = grade
     }
 
     @Test
@@ -542,7 +539,7 @@ class TrainDynamicsTest {
         val expected = TrainDynamics.step(
             TrainDynamics.State(),
             trainProfile,
-            listOf(TrainDynamics.CarInput(carProfile, train.cars.single().operatingDirection.y())),
+            listOf(TrainDynamics.CarInput(carProfile, train.cars.single().gradeForControl())),
             "P1",
             9.80665,
             0.1
@@ -621,8 +618,8 @@ class TrainDynamicsTest {
                 0.05
             )
             assertEquals(startX + expected.distance, train.headLocation.position.x(), 1.0e-9)
-            assertEquals(expected.state.speed, train.publishedFrame.speedMetersPerSecond, 1.0e-12)
-            train.publishedFrame.cars.single().let { car ->
+            assertEquals(expected.state.speed, train.frame.speedMetersPerSecond, 1.0e-12)
+            train.frame.cars.single().let { car ->
                 assertEquals(expected.state.speed, car.state.velocityX, 1.0e-12)
                 car.bogies.forEach { bogie ->
                     assertEquals(expected.state.speed, bogie.velocityX, 1.0e-12)
@@ -723,7 +720,7 @@ class TrainDynamicsTest {
             override val equipment = TrainDynamics.Equipment(nominalCylinderPressureKpa = 400.0,
                 commandDelaySeconds = 0.1)
         }
-        val originalCars = train.cars.toList()
+        val originalCars = train.carsForOperation().toList()
         val first = TrainDynamicsExecutor(train, profile, listOf(firstCarProfile, secondCarProfile), 10.0, 5.0)
         var speed = 5.0
         repeat(8) { speed = first.step(speed, VehicleControlCommand(brakeRatio = 0.5), 0.05).state.speed }
@@ -828,7 +825,7 @@ class TrainDynamicsTest {
         assertEquals(original.state, replacement.state)
         assertEquals(command, replacement.lastCommand)
         val expected = TrainDynamics.step(result.state, profile,
-            listOf(TrainDynamics.CarInput(carProfile, train.cars.single().operatingDirection.y())),
+            listOf(TrainDynamics.CarInput(carProfile, train.cars.single().gradeForControl())),
             VehicleControlCommand.COAST, 10.0, 0.1)
         assertEquals(expected, replacement.step(result.state.speed, VehicleControlCommand.COAST, 0.1))
         val history = data.trainDynamicsHistory.read(train, expected.state.speed)!!
@@ -873,18 +870,18 @@ class TrainDynamicsTest {
             train.setControllerForTest(controller)
             physics.start()
             physics.stepSimulation(50.0).await()
-            assertTrue(train.publishedFrame.speedMetersPerSecond > 0.0)
+            assertTrue(train.frame.speedMetersPerSecond > 0.0)
             val history = data.trainDynamicsHistory.latest(train)!!
             assertTrue(history.state.brakeScale > 0.0 && history.state.brakeScale < 1.0)
             world.onOwnerForTest { controller.publishExternalStop = true }
             physics.stepSimulation(50.0).await()
-            assertEquals(0.0, train.publishedFrame.speedMetersPerSecond)
+            assertEquals(0.0, train.frame.speedMetersPerSecond)
             val hold = world.onOwnerForTest {
                 assertInstanceOf(work.art1st.javarailways.core.api.physics.train.FormationMovementHoldRestoration.Accepted::class.java,
                     world.restoreFormationMovementHold(train.id, train.cars.map { it.id })).hold
             }
             physics.stepSimulation(50.0).await()
-            assertEquals(0.0, train.publishedFrame.speedMetersPerSecond)
+            assertEquals(0.0, train.frame.speedMetersPerSecond)
             val stopped = retained.controlState(0.0)
             assertEquals(0.0, stopped.accelerationMetersPerSecondSquared)
             assertEquals(history.state.brakeScale, stopped.actualBrakeRatio)
@@ -915,13 +912,13 @@ class TrainDynamicsTest {
         assertEquals(manualBrake, resumed.lastCommand)
         val next = VehicleControlCommand.COAST
         val expected = TrainDynamics.step(bResult.state, profile,
-            listOf(TrainDynamics.CarInput(carProfile, train.cars.single().operatingDirection.y())), next, 10.0, 0.1)
+            listOf(TrainDynamics.CarInput(carProfile, train.cars.single().gradeForControl())), next, 10.0, 0.1)
         val actual = originalAto.step(bResult.state.speed, next, 0.1)
         assertEquals(expected.state, originalAto.lastDynamicsResult.state)
         assertEquals(expected.distance, actual.distanceMeters)
         // Reusing B through step() directly also sees A's new publication without a prior state query.
         val expectedB = TrainDynamics.step(expected.state, profile,
-            listOf(TrainDynamics.CarInput(carProfile, train.cars.single().operatingDirection.y())), manualBrake, 10.0, 0.1)
+            listOf(TrainDynamics.CarInput(carProfile, train.cars.single().gradeForControl())), manualBrake, 10.0, 0.1)
         assertEquals(expectedB, manualPhysics.step(expected.state.speed, manualBrake, 0.1))
     }
 
@@ -945,7 +942,7 @@ class TrainDynamicsTest {
         assertEquals(latest.state.brakeScale, activeState.actualBrakeRatio)
         assertEquals(command, activeState.lastCommand)
         val expected = TrainDynamics.step(latest.state, profile,
-            listOf(TrainDynamics.CarInput(carProfile, train.cars.single().operatingDirection.y())),
+            listOf(TrainDynamics.CarInput(carProfile, train.cars.single().gradeForControl())),
             VehicleControlCommand.COAST, 10.0, 0.1)
         assertEquals(expected, preparedDirectStep.step(latest.state.speed, VehicleControlCommand.COAST, 0.1))
         // freeze() changes a diagnostic handle, not the physically established brake state.
@@ -1037,12 +1034,12 @@ class TrainDynamicsTest {
                     val controller = RealisticManualController(train, trainProfile, listOf(carProfile),
                         9.80665, initialSpeedMetersPerSecond = 10.0)
                     train.setControllerForTest(controller)
-                    val before = train.publishedFrame
+                    val before = train.frame
                     controller.tick(0.0)
                     assertTrue(calls.isEmpty())
                     coordinator.start()
                     coordinator.stepSimulation(50.0).await()
-                    val after = train.publishedFrame
+                    val after = train.frame
                     assertEquals(listOf("supervise", "clamp"), calls)
                     assertTrue(requested > 0.02)
                     assertEquals(before.head.arcLengthInAbMeters + 0.02, after.head.arcLengthInAbMeters, 1e-8)

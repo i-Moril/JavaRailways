@@ -5,7 +5,7 @@ import work.art1st.javarailways.basic.api.operation.TrainOperationExecutionResul
 import work.art1st.javarailways.basic.api.operation.TrainOperationGateway
 import work.art1st.javarailways.basic.api.operation.TrainOperationRequest
 import work.art1st.javarailways.bukkit.behavior.CarOperationBatch
-import work.art1st.javarailways.bukkit.behavior.behaviorRelativeTail
+import work.art1st.javarailways.bukkit.behavior.tailForBehaviorAction
 import work.art1st.javarailways.bukkit.extension.train.TrainModelOperationResult
 import work.art1st.javarailways.core.api.event.TrainSwitchDirectionEvent
 import work.art1st.javarailways.core.api.event.processor.EventListener
@@ -40,8 +40,8 @@ internal class SimulationTrainOperationGateway(private val world: World) : Train
         if (side == work.art1st.javarailways.basic.api.operation.DoorSide.NONE) return CompletableFuture.completedFuture(0L)
         return try {
             val train = requireNotNull(world.getTrain(trainId)) { "train not found: $trainId" }
-            val captured = train.cars.map { car ->
-                requireNotNull(car.simulationBehaviorOrNull) to train.behaviorRelativeTail(car, train.isReversed)
+            val captured = train.carsForOperation().map { car ->
+                requireNotNull(car.simulationBehaviorOrNull) to car.tailForBehaviorAction()
             }
             CompletableFuture.completedFuture(captured.maxOfOrNull { (car, tail) -> car.estimateDoorCloseDurationTicks(side, tail) } ?: 0L)
         } catch (failure: Exception) { CompletableFuture.failedFuture(failure) }
@@ -87,11 +87,11 @@ internal class SimulationTrainOperationGateway(private val world: World) : Train
         invoke: (SimulationCarBehaviorExtension, Boolean, (Result<Unit>) -> Unit) -> TrainModelOperationResult
     ) {
         // Same fallback as TrainControlManager without a manual session: reversed trains operate TAIL.
-        val captured = train.cars.map { car ->
+        val captured = train.carsForOperation().map { car ->
             val extension = requireNotNull(car.simulationBehaviorOrNull) {
                 "simulation train ${train.id} car ${car.id} has no captured behavior"
             }
-            extension to train.behaviorRelativeTail(car, train.isReversed)
+            extension to car.tailForBehaviorAction()
         }
         val targets = captured.map { (car, tail) ->
             CarOperationBatch.Target(
@@ -115,7 +115,7 @@ internal class SimulationTrainOperationGateway(private val world: World) : Train
         attempt { registration.close() }
         operations.keys.toList().forEach { it.completeExceptionally(IllegalStateException("simulation behavior owner closed")) }
         // Core destroys extensions before retiring a train; transferred cars remain in their new train.
-        val currentCars = world.allTrains.flatMap { it.cars }.mapNotNull { it.simulationBehaviorOrNull }
+        val currentCars = world.allTrains.flatMap { it.carsForOperation() }.mapNotNull { it.simulationBehaviorOrNull }
         currentCars.forEach { attempt(it::close) }
         failure?.let { throw it }
     }

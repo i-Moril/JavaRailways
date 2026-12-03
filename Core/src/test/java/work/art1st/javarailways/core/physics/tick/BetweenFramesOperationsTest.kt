@@ -82,7 +82,7 @@ class BetweenFramesOperationsTest {
                 helper.submit { release.countDown() }
                 coordinator.processBetweenFrames { coordinator.drainBetweenFramesOperations() }
                 val train = created.get(5, TimeUnit.SECONDS)
-                val frame = train.publishedFrame
+                val frame = train.frame
                 assertEquals(ticket.epoch, frame.physicsEpoch)
                 assertEquals(ticket.epoch, world.latestWorldFrame().physicsEpoch)
                 assertTrue(world.latestWorldFrame().trains.any { it === frame })
@@ -131,21 +131,21 @@ class BetweenFramesOperationsTest {
                 coordinator.start()
                 val ticket = coordinator.stepSimulation(50.0)
                 ticket.completion.get(5, TimeUnit.SECONDS)
-                val oldFirst = first.publishedFrame
-                val oldSecond = second.publishedFrame
+                val oldFirst = first.frame
+                val oldSecond = second.frame
                 val oldWorld = world.latestWorldFrame()
                 world.drainPublishedTrainFrames()
                 coordinator.processBetweenFrames {
                     val savedFirst = first.capturePlacementSnapshot()
                     val savedSecond = second.capturePlacementSnapshot()
                     first.setLocation(requireNotNull(rail.viewAB.getRailLocationAt(0.0).forward(120.0)))
-                    assertSame(oldFirst, first.publishedFrame)
+                    assertSame(oldFirst, first.frame)
                     assertThrows(Exception::class.java) { second.setLocation(rail.viewAB.getRailLocationAt(5.0)) }
                     first.restorePlacementSnapshot(savedFirst)
                     second.restorePlacementSnapshot(savedSecond)
                 }
-                assertSame(oldFirst, first.publishedFrame)
-                assertSame(oldSecond, second.publishedFrame)
+                assertSame(oldFirst, first.frame)
+                assertSame(oldSecond, second.frame)
                 assertSame(oldWorld, world.latestWorldFrame())
                 assertTrue(world.drainPublishedTrainFrames().isEmpty())
                 assertEquals(oldFirst.cars.single().state.velocityX, first.cars.single().velocity.x(), 1e-9)
@@ -163,8 +163,8 @@ class BetweenFramesOperationsTest {
                 assertEquals(setOf(first.id, second.id), world.drainPublishedTrainFrames().map { it.trainId }.toSet())
                 assertEquals(120.0, first.headLocation.position.x(), 1e-6)
                 assertEquals(160.0, second.headLocation.position.x(), 1e-6)
-                assertTrue(first.publishedFrame.headTraversal.isEmpty())
-                assertTrue(second.publishedFrame.headTraversal.isEmpty())
+                assertTrue(first.frame.headTraversal.isEmpty())
+                assertTrue(second.frame.headTraversal.isEmpty())
                 assertEquals(0.0, first.cars.single().velocity.length(), 1e-9)
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 assertEquals(120.5, first.headLocation.position.x(), 1e-6)
@@ -237,9 +237,9 @@ class BetweenFramesOperationsTest {
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 // Same-reference binding remains a no-op even while the old worker is in flight.
                 publicTrain.setController(oldController)
-                assertSame(oldController, publicTrain.controller)
+                assertSame(oldController, publicTrain.controllerForOperation())
                 assertThrows(IllegalStateException::class.java) { publicTrain.setController(replacement) }
-                assertSame(oldController, publicTrain.controller)
+                assertSame(oldController, publicTrain.controllerForOperation())
                 val result = coordinator.submitBetweenFrames {
                     assertTrue(ticket.isDone)
                     assertEquals(ticket.epoch, world.latestWorldFrame().physicsEpoch)
@@ -249,16 +249,16 @@ class BetweenFramesOperationsTest {
                         coordinator.wakeFromMainThread()
                     }.get(5, TimeUnit.SECONDS)
                     assertSame(ticket, otherThreadWake)
-                    assertSame(oldController, publicTrain.controller)
+                    assertSame(oldController, publicTrain.controllerForOperation())
                     val differentTrainInstance = object : Train by publicTrain {}
                     val wrongOwner = object : TrainController(differentTrainInstance) {}
                     assertThrows(IllegalArgumentException::class.java) { publicTrain.setController(wrongOwner) }
-                    assertSame(oldController, publicTrain.controller)
+                    assertSame(oldController, publicTrain.controllerForOperation())
                     publicTrain.setController(replacement)
                     "applied"
                 }
                 assertFalse(result.isDone)
-                assertSame(oldController, publicTrain.controller)
+                assertSame(oldController, publicTrain.controllerForOperation())
                 assertEquals(0, newTicks)
                 helper.submit { release.countDown() }
                 coordinator.processBetweenFrames { completed ->
@@ -275,9 +275,9 @@ class BetweenFramesOperationsTest {
                 assertEquals(ticket.epoch + 1, next.epoch)
                 assertEquals(1, oldTicks)
                 assertEquals(1, newTicks)
-                assertSame(replacement, publicTrain.controller)
+                assertSame(replacement, publicTrain.controllerForOperation())
                 val staleReplacement = coordinator.submitBetweenFrames {
-                    check(publicTrain.controller === oldController) { "captured controller was replaced" }
+                    check(publicTrain.controllerForOperation() === oldController) { "captured controller was replaced" }
                     publicTrain.setController(oldController)
                 }
                 val removal = coordinator.submitBetweenFrames { publicTrain.setController(null) }
@@ -287,7 +287,7 @@ class BetweenFramesOperationsTest {
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 assertEquals(1, oldTicks)
                 assertEquals(1, newTicks)
-                assertEquals(null, publicTrain.controller)
+                assertEquals(null, publicTrain.controllerForOperation())
                 // Null identity is also a no-op outside a between-frames operation.
                 publicTrain.setController(null)
                 val destroyed = publicTrain.destroy().toCompletableFuture()
@@ -301,7 +301,7 @@ class BetweenFramesOperationsTest {
                         publicTrain.setController(replacement)
                     }
                     assertEquals("Cannot control a retired train '${publicTrain.id}'", failure.message)
-                    assertEquals(null, publicTrain.controller)
+                    assertEquals(null, publicTrain.controllerForOperation())
                 }
             } finally {
                 release.countDown()
@@ -380,7 +380,7 @@ class BetweenFramesOperationsTest {
                 coordinator.start()
                 val first = coordinator.stepSimulation(50.0)
                 first.completion.get(5, TimeUnit.SECONDS)
-                val oldFrame = train.publishedFrame
+                val oldFrame = train.frame
                 val oldWorld = world.latestWorldFrame()
                 val owner = Thread.currentThread()
                 var eventThread: Thread? = null
@@ -390,7 +390,7 @@ class BetweenFramesOperationsTest {
                     @HandlesEvent
                     fun switched(event: TrainSwitchDirectionEvent) {
                         eventThread = Thread.currentThread()
-                        eventFrame = event.train.publishedFrame
+                        eventFrame = event.train.frame
                         val observed = world.latestWorldFrame()
                         coherent = !ThreadGuard.isAsyncTickThread() &&
                             observed.physicsEpoch == first.epoch &&
@@ -400,18 +400,18 @@ class BetweenFramesOperationsTest {
                 }).use {
                     val reverse = controller.reverse()
                     assertFalse(reverse.isDone)
-                    assertSame(oldFrame, train.publishedFrame)
+                    assertSame(oldFrame, train.frame)
                     coordinator.processBetweenFrames { coordinator.drainBetweenFramesOperations() }
                     reverse.get(5, TimeUnit.SECONDS)
                 }
                 assertSame(owner, eventThread)
-                assertSame(train.publishedFrame, eventFrame)
+                assertSame(train.frame, eventFrame)
                 assertTrue(coherent)
                 assertTrue(train.isReversed)
                 assertEquals(1, ticks)
-                assertEquals(first.epoch, train.publishedFrame.physicsEpoch)
-                assertEquals(oldFrame.tail.arcLengthInAbMeters, train.publishedFrame.head.arcLengthInAbMeters)
-                assertTrue(train.publishedFrame.headTraversal.isEmpty())
+                assertEquals(first.epoch, train.frame.physicsEpoch)
+                assertEquals(oldFrame.tail.arcLengthInAbMeters, train.frame.head.arcLengthInAbMeters)
+                assertTrue(train.frame.headTraversal.isEmpty())
                 assertFalse(oldFrame.reversed)
                 assertSame(oldFrame, oldWorld.trains.single())
                 val reversedHead = train.headLocation.position.x()
@@ -420,12 +420,12 @@ class BetweenFramesOperationsTest {
                 assertEquals(first.epoch + 1L, next.epoch)
                 assertEquals(2, ticks)
                 assertEquals(reversedHead - 0.5, train.headLocation.position.x(), 1e-6)
-                assertFalse(train.publishedFrame.headTraversal.isEmpty())
+                assertFalse(train.frame.headTraversal.isEmpty())
 
                 // Owner creation now publishes at the completed epoch, so reversal stays usable.
                 val created = createTrainWithConfig("new-before-publication", rail, world, listOf(10.0))
-                assertEquals(next.epoch, created.publishedFrame.physicsEpoch)
-                val beforeReverse = train.publishedFrame
+                assertEquals(next.epoch, created.frame.physicsEpoch)
+                val beforeReverse = train.frame
                 val reversedAgain = controller.reverse()
                 coordinator.processBetweenFrames { coordinator.drainBetweenFramesOperations() }
                 reversedAgain.get(5, TimeUnit.SECONDS)
@@ -448,13 +448,13 @@ class BetweenFramesOperationsTest {
                 val train = createTrainWithConfig("reverse-parity", rail, world, listOf(10.0))
                 val controller = object : TrainController(train) {}
                 train.setControllerForTest(controller)
-                val oldFrame = train.publishedFrame
+                val oldFrame = train.frame
                 val first = controller.reverse()
                 val second = controller.reverse()
                 coordinator.processBetweenFrames { coordinator.drainBetweenFramesOperations() }
                 first.get(5, TimeUnit.SECONDS)
                 second.get(5, TimeUnit.SECONDS)
-                assertSame(oldFrame, train.publishedFrame)
+                assertSame(oldFrame, train.frame)
 
                 val cancelledObserver = controller.reverse()
                 val observer = controller.reverse()

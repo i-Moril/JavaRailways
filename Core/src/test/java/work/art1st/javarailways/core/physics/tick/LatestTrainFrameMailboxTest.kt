@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import work.art1st.javarailways.core.api.physics.rail.RailInterval
 import work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot
 import work.art1st.javarailways.core.api.physics.rail.ViewDirection
+import work.art1st.javarailways.core.api.physics.train.CarProperties
 import work.art1st.javarailways.core.api.physics.train.CarFrameSnapshot
 import work.art1st.javarailways.core.api.physics.train.RailTraversalSegmentSnapshot
 import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
@@ -64,7 +65,8 @@ class LatestTrainFrameMailboxTest {
             normal = Vector3Snapshot(0.0, 1.0, 0.0),
             velocity = Vector3Snapshot(0.0, 0.0, 0.0)
         )
-        val sourceCars = mutableListOf(CarFrameSnapshot.create("car-a", 20.0, state, emptyList()))
+        val sourceCars = mutableListOf(CarFrameSnapshot.create(CarProperties("car-a", 20.0, 0.5, 6.0, -6.0),
+            "train-a", false, null, state, emptyList()))
         val railId = UUID.nameUUIDFromBytes("mailbox-test-rail".toByteArray())
         val sourceTraversal = mutableListOf(
             RailTraversalSegmentSnapshot(railId, ViewDirection.AB, 0.0, 1.0)

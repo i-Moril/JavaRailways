@@ -32,12 +32,14 @@ data class TrainFrameSnapshot private constructor(
 
 来源：`Core/src/main/java/work/art1st/javarailways/core/api/physics/train/TrainFrameSnapshot.kt`。
 
-公开列车读取入口为 `Train.publishedFrame: TrainFrameSnapshot?`。CoreTrain 返回其已经原子发布的完整帧，
+公开列车读取入口为 `Train.frame: TrainFrameSnapshot?`。CoreTrain 返回其已经原子发布的完整帧，
 其他不能提供完整帧的实现返回 null；读取为常数时间，不调用曲线、车身求解或渲染操作。
 消费方一次捕获该帧并校验 train ID、physics epoch；不得分次读取“最新车头”和“最新车身”。
 例如 SimpleATO 的入口净空检查沿 `bodyTraversal` 累加当前保守车身长度，保留同一 rail 的多次 occurrence，
 感知和几何应引用同一次捕获的帧；不另拿旧ATO车头与当前帧比较后丢弃有效车体。
 缺帧/空车身不能作为长度为零放行，也不能用 cars.size 或车厢长度之和替代，更不能据此请求整条路线。
+
+`Train.frame` 保存发布时的编组、运行方向、头尾位置、速度和脱轨状态。静态车辆属性在同一物理车辆的帧间共享。单车使用 `Car.frame` 取得最近发布的车厢帧；处理整列车时，从同一份 `TrainFrameSnapshot.cars` 取得各节帧，保证速度、车辆位置和编组对应同一次发布。车包绑定发生在平台的模拟所有者阶段；物理发布只携带当时已经捕获的不可变资源引用。重联或热更新后，保留的历史帧继续引用当时的值。查询帧不会加载 YAML 或调用 Bukkit。
 
 本帧已经覆盖原`TrainSnapshot`的全部物理字段，后者已移除。获取一次引用为O(1)，不额外求解或复制车体。
 正常worker可用上一已提交帧作为输入；controller完成hook须在本轮frame发布后才执行，详见runtime publication。
@@ -93,7 +95,7 @@ if (current != null && current.revision >= frame.revision) {
 
 来源：`Core/src/main/java/work/art1st/javarailways/core/physics/tick/LatestTrainFrameMailbox.kt`。它合并发布通知并拒绝较旧的pending revision；region中的revision gate另行防止迟到task覆盖较新显示状态。
 
-Bukkit把drain结果作为按train ID合并的刷新通知，在world帧间owner中解析当前train并一次捕获其完整`publishedFrame`。队列内的旧快照不再直接用于显示，也不要求与当前帧是同一对象。已删除train的通知跳过；同ID当前实例刷新其自身快照。`drain`在既有mailbox锁下取出并删除本批，之后到达的offer保留给下一批，不在消费结束时另行clear。每批只遍历待刷新列车及其车厢，无全world轮询、重试循环或新状态。
+Bukkit把drain结果作为按train ID合并的刷新通知，在world帧间owner中解析当前train并一次捕获其完整`frame`。队列内的旧快照不再直接用于显示，也不要求与当前帧是同一对象。已删除train的通知跳过；同ID当前实例刷新其自身快照。`drain`在既有mailbox锁下取出并删除本批，之后到达的offer保留给下一批，不在消费结束时另行clear。每批只遍历待刷新列车及其车厢，无全world轮询、重试循环或新状态。
 
 ## 禁止实现
 

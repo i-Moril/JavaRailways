@@ -433,7 +433,7 @@ class CoreWorld(
         if (trains.remove(train.id, train)) {
             publishedTrainFrames.remove(train.id)
         }
-        trainsByName.remove(train.name, train)
+        trainsByName.remove(train.registeredName(), train)
         (train as? CoreTrain)?.retirePublicationOwnership()
     }
 
@@ -1376,7 +1376,7 @@ class CoreWorld(
             check(trains[train.id] === train && train.world === this) { "Owner batch contains a retired train" }
         }
         val prepared = changed.associateWith { it.prepareMaintenancePublication(epoch) }
-        check(trains.values.all { it in prepared || it.publishedFrame.physicsEpoch == epoch }) {
+        check(trains.values.all { it in prepared || it.frame.physicsEpoch == epoch }) {
             "Owner publication requires all unchanged train frames at completed epoch $epoch"
         }
         try {
@@ -1384,7 +1384,7 @@ class CoreWorld(
             prepared.forEach { (train, frame) -> train.applyMaintenancePublication(frame) }
             rebuildSweptOccupancyIndex(epoch)
             publishWorldFrame(epoch)
-            changed.forEach { publishTrainFrame(it.publishedFrame) }
+            changed.forEach { publishTrainFrame(it.frame) }
         } catch (failure: Throwable) {
             throw physicsCoordinator.stall("Owner train publication failed", failure)
         }
@@ -1408,10 +1408,10 @@ class CoreWorld(
     /** Rebuilt by the physics Coordinator after all train states are published. */
     internal fun rebuildSweptOccupancyIndex(physicsEpoch: Long) {
         railTopologyLock.read {
-            val frames = trains.values.map(CoreTrain::publishedFrame)
+            val frames = trains.values.map(CoreTrain::frame)
             val activeContinuations = captureActiveRailContinuations()
             val envelopes = trains.values.associate { train -> train.id to
-                CollisionEnvelope.capture(this, train.publishedFrame,
+                CollisionEnvelope.capture(this, train.frame,
                     train.cars, activeContinuations, previous = sweptOccupancy.collisionEnvelopes[train.id]) }
             sweptOccupancy = RailwayOccupancySnapshot.create(
                 physicsEpoch, frames, envelopes, topologyRevision, activeContinuations
@@ -1428,12 +1428,12 @@ class CoreWorld(
         val survivors = trains.values.filter { it !== master && it !== removed }
         val activeContinuations = captureActiveRailContinuations()
         val envelopes = survivors.associate { train -> train.id to
-            (sweptOccupancy.collisionEnvelopes[train.id]?.takeIf { it.frame === train.publishedFrame }
+            (sweptOccupancy.collisionEnvelopes[train.id]?.takeIf { it.frame === train.frame }
                 ?.takeIf { it.activeContinuations === activeContinuations }
-                ?: CollisionEnvelope.capture(this, train.publishedFrame, train.cars, activeContinuations)) } +
+                ?: CollisionEnvelope.capture(this, train.frame, train.cars, activeContinuations)) } +
             (master.id to CollisionEnvelope.capture(this, result, resultCars, activeContinuations, reversedCars))
         RailwayOccupancySnapshot.create(
-            result.physicsEpoch, survivors.map(CoreTrain::publishedFrame) + result,
+            result.physicsEpoch, survivors.map(CoreTrain::frame) + result,
             envelopes, topologyRevision, activeContinuations
         )
     }
@@ -1476,7 +1476,7 @@ class CoreWorld(
             RailwayWorldFrameSnapshot.createWithOccupancy(
                 physicsEpoch = physicsEpoch,
                 topologyRevision = publishedTopologyState.revision,
-                trains = trains.values.map(CoreTrain::publishedFrame),
+                trains = trains.values.map(CoreTrain::frame),
                 occupancy = sweptOccupancy,
                 activeContinuations = activeContinuations
             )
@@ -1504,7 +1504,7 @@ class CoreWorld(
             check(frame.occupancy === sweptOccupancy) {
                 "swept occupancy changed while processing physics epoch ${frame.physicsEpoch}"
             }
-            val currentFrames = trains.values.map(CoreTrain::publishedFrame)
+            val currentFrames = trains.values.map(CoreTrain::frame)
                 .sortedBy(TrainFrameSnapshot::trainId)
             check(frame.trains == currentFrames) {
                 "train frames changed while processing physics epoch ${frame.physicsEpoch}"
@@ -1751,7 +1751,7 @@ class CoreWorld(
     ): work.art1st.javarailways.core.api.physics.train.FormationMovementHoldRestoration {
         physicsCoordinator.ensureBetweenFrames("CoreWorld.restoreFormationMovementHold")
         val train = getTrain(trainId)
-        val frame = train?.publishedFrame
+        val frame = train?.frame
         return if (expectedCarIds.isEmpty() || expectedCarIds.any(String::isBlank) ||
             expectedCarIds.distinct().size != expectedCarIds.size || train == null ||
             train.cars.map { it.id } != expectedCarIds ||
@@ -1777,7 +1777,7 @@ class CoreWorld(
     /** Enqueues the current immutable frame after an explicit command-side train commit. */
     fun publishCurrentTrainFrame(trainId: String): Boolean {
         val train = getTrain(trainId) ?: return false
-        publishTrainFrame(train.publishedFrame)
+        publishTrainFrame(train.frame)
         return true
     }
 

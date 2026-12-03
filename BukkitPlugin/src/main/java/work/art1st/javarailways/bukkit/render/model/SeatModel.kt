@@ -373,7 +373,7 @@ class SeatModel internal constructor(
             val carrier = binding.carrier ?: return null
             if (!carrier.passengers.any { it.uniqueId == player.uniqueId }) return null
             val ownerCar = binding.ownerCar ?: return null
-            val train = ownerCar.world.allTrains.firstOrNull { train -> train.cars.any { it === ownerCar } } ?: return null
+            val train = ownerCar.trainForOperation() ?: return null
             return DriverSeatContext(train, ownerCar, binding.controlEnd)
         }
 
@@ -402,7 +402,7 @@ class SeatModel internal constructor(
             })
             if (!binding.driverSeat) return
             val ownerCar = binding.ownerCar ?: return
-            val train = ownerCar.world.allTrains.firstOrNull { train -> train.cars.any { it === ownerCar } } ?: return
+            val train = ownerCar.trainForOperation() ?: return
             notifyDriverSeatVacated(player, train)
         }
 

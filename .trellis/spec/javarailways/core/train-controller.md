@@ -20,7 +20,7 @@
 - `CoreTrain.setController(value)`负责在帧间owner阶段同步安装、替换或移除控制器；协调器内部按确切旧实例校验并更新唯一注册表。
 - protected `moveControlledTrain(deltaS,speedMetersPerSecond)`是所有override `tick`的controller子类合同：两个值必须来自同一个physics tick。CoreTrain走内部速度传播，非Core Train才回退公开distance-only调用。
 
-`protected open onPhysicsStatePublished()`在本轮完整`TrainFrameSnapshot`发布以后调用，用于发布controller自身值状态。仅翻转speed/train buffers尚不足以通知；hook读取的`train.publishedFrame`必须已包含本次运动。Core内部保留纯buffer翻转`publishPhysicsBuffers()`与hook通知`notifyPhysicsStatePublished()`的职责区分：coordinator的Core发布受close与exact-ticket门禁保护，hook在锁外执行。显式`commit()`同样先flip buffers、完成train.commit，再通知一次，不重复提交物理帧。hook不在关闭锁中，不得假设close会等待其完成或撤销其外部效果；完整门禁及失败边界见[runtime publication](./runtime-publication.md)。
+`protected open onPhysicsStatePublished()`在本轮完整`TrainFrameSnapshot`发布以后调用，用于发布controller自身值状态。仅翻转speed/train buffers尚不足以通知；hook读取的`train.frame`必须已包含本次运动。Core内部保留纯buffer翻转`publishPhysicsBuffers()`与hook通知`notifyPhysicsStatePublished()`的职责区分：coordinator的Core发布受close与exact-ticket门禁保护，hook在锁外执行。显式`commit()`同样先flip buffers、完成train.commit，再通知一次，不重复提交物理帧。hook不在关闭锁中，不得假设close会等待其完成或撤销其外部效果；完整门禁及失败边界见[runtime publication](./runtime-publication.md)。
 
 ## 输入/结果矩阵
 
@@ -77,7 +77,7 @@ Bukkit换向命令在Future完成后经entity scheduler告知玩家，不把“�
 
 外部手动接管、释放和导航请求先由所属world的协调器排队；宿主等待完整ticket以后，
 在同一阶段内完成运营状态与控制器交接。公共 `core.api.physics.train.Train` 定义
-`val controller: TrainController?` 与 `fun setController(value: TrainController?)`，由 `CoreTrain`
+`fun controllerForOperation(): TrainController?` 与 `fun setController(value: TrainController?)`，由 `CoreTrain`
 以 `final override` 直接实现，保留原方法不可被子类覆盖的约束；调用方不应仅为读取或安装
 controller 转换成 `CoreTrain`。读取返回当前绑定的确切实例，
 不是 controller 状态的物理帧快照。同步 `setController` 不自行排队或等待：
@@ -108,7 +108,7 @@ Dispatcher 清理仍只卸下自己拥有的 ATO。不能把这些检查删除�
 `BetweenFramesOperationsTest`用真实阻塞worker检查阶段外替换拒绝且旧引用不变、排队期间不提前tick新controller、
 exact ticket完成后的替换、下一epoch只执行新controller，以及旧请求拒绝和移除后无controller继续tick。
 绑定用例通过公共 `Train` 引用操作，另验证错误归属拒绝保留旧绑定，以及同引用设置的原有短路行为；
-Java consumer 编译 `getController()` 和 `setController(...)`，防止仅 Kotlin 实现类可调用的签名漂移。
+Java consumer 编译 `controllerForOperation()` 和 `setController(...)`，防止仅 Kotlin 实现类可调用的签名漂移。
 Basic方向输入在物理换向成功后才更新有效/显示方向；平台手动会话及Dispatcher完整操作见对应模块契约。
 
 ## 项目内正确示例

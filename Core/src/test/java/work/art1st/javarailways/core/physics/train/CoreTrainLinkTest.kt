@@ -70,8 +70,8 @@ class CoreTrainLinkTest {
             assertEquals(2, world.allTrains.size)
             assertEquals(4, rail.trains.size)
 
-            val originalLeadFrame = lead.publishedFrame
-            val originalFollowerFrame = follower.publishedFrame
+            val originalLeadFrame = lead.frame
+            val originalFollowerFrame = follower.frame
             val originalEnds = rail.trains.toList()
             var successFrame: TrainFrameSnapshot? = null
             var successCalls = 0
@@ -94,9 +94,9 @@ class CoreTrainLinkTest {
                     @HandlesEvent
                     fun succeeded(event: TrainLinkSuccessEvent) {
                         successCalls++
-                        successFrame = event.train.publishedFrame
+                        successFrame = event.train.frame
                         trainsAtSuccess = world.allTrains.map { it.id }
-                        ownersAtSuccess = event.train.cars.map { it.train?.id }
+                        ownersAtSuccess = event.train.carsForOperation().map { it.trainForOperation()?.id }
                     }
                 }).use { world.onOwnerForTest { world.physicsCoordinator.drainBetweenFramesOperations() } }
             }
@@ -107,11 +107,11 @@ class CoreTrainLinkTest {
                 if (outcome == "prepare failure") assertSame(preparationFailure, failure.cause)
                 assertEquals(if (outcome == "veto") 0 else 1, preparationCalls)
                 assertEquals(0, successCalls)
-                assertSame(originalLeadFrame, lead.publishedFrame)
-                assertSame(originalFollowerFrame, follower.publishedFrame)
+                assertSame(originalLeadFrame, lead.frame)
+                assertSame(originalFollowerFrame, follower.frame)
                 assertEquals(originalEnds, rail.trains.toList())
                 assertEquals(setOf("lead", "follower"), world.allTrains.map { it.id }.toSet())
-                assertSame(controller, lead.controller)
+                assertSame(controller, lead.controllerForOperation())
                 assertEquals(listOf(lead.cars.single()), controller.consist.value)
                 assertSame(follower, movedCar.train)
                 assertTrue(movedCar.isOwnedByPublicationStream(oldStream))
@@ -120,14 +120,14 @@ class CoreTrainLinkTest {
             assertSame(lead, result.get(5, TimeUnit.SECONDS))
             assertEquals(1, preparationCalls)
             assertEquals(1, successCalls)
-            assertSame(lead.publishedFrame, successFrame)
+            assertSame(lead.frame, successFrame)
             assertEquals(listOf("lead"), trainsAtSuccess)
             assertEquals(listOf("lead", "lead"), ownersAtSuccess)
             assertEquals(lead.cars.map { it.id }, successFrame!!.cars.map { it.carId })
             assertEquals(originalLeadFrame.head, successFrame!!.head)
             assertEquals(originalFollowerFrame.tail, successFrame!!.tail)
             assertEquals(originalLeadFrame.physicsEpoch, successFrame!!.physicsEpoch)
-            assertSame(controller, lead.controller)
+            assertSame(controller, lead.controllerForOperation())
             assertEquals("P2", controller.handle)
             assertEquals(lead.cars, controller.consist.value)
 
@@ -179,7 +179,7 @@ class CoreTrainLinkTest {
             world.onOwnerForTest { world.unregisterTrain(old) }
 
             assertSame(replacement, world.getTrain("reused"))
-            assertSame(replacement.publishedFrame, world.drainPublishedTrainFrames().single())
+            assertSame(replacement.frame, world.drainPublishedTrainFrames().single())
             assertTrue(replacement.cars.single().isOwnedByPublicationStream(replacement.publicationStreamId))
             assertSame(replacement, replacement.cars.single().train)
         } finally {

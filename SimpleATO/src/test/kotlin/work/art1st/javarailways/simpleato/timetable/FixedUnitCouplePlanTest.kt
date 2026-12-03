@@ -44,7 +44,7 @@ class FixedUnitCouplePlanTest {
             }
             fun grant(train: CoreTrain) = RouteGrantSnapshot(RouteAdmissionTestFixtures.grantId(),
                 InfrastructureOwner("test:${train.id}", 1), train.id, "route-${train.id}", 1,
-                RailwayStateStamp("world", train.publishedFrame.physicsEpoch, world.topologyState.revision), RouteBoundary(100.0))
+                RailwayStateStamp("world", train.frame.physicsEpoch, world.topologyState.revision), RouteBoundary(100.0))
             val movingGrant = grant(moving)
             val stationaryGrant = grant(stationary)
             val end = FormationStationaryEnd.TAIL

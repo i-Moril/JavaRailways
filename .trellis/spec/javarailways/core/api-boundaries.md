@@ -45,7 +45,7 @@ data class RailPositionSnapshot(
 
 `arcLengthInAbMeters` 必须 finite、`>= 0`；它不保留 live `Rail`。完整 render frame contract 归[render publication](./render-publication.md)。
 
-`Train.publishedFrame: TrainFrameSnapshot?` 提供已经发布的完整不可变物理帧，非阻塞、不执行几何求解；
+`Train.frame: TrainFrameSnapshot?` 提供已经发布的完整不可变物理帧，非阻塞、不执行几何求解；
 CoreTrain 复用已有原子 publication，不另建 snapshot。不能提供帧的实现返回 null，consumer 必须视为缺少证明，
 不得 cast 为 CoreTrain 或从 live car/head/tail 拼接替代帧。需要一致车身几何的 consumer 一次捕获此值，
 校验列车身份与计算周期，再从同一对象读取 head、tail 和有序 bodyTraversal；帧 shape 不因新增读取入口而升级持久化版本。
@@ -96,9 +96,9 @@ Core不选择批次、不检查跨列车重叠，也不定义时刻表/Depot放�
 
 API KDoc 必须写 identity、单位、调用线程、blocking、live/value、failure/result、注册与释放；无法写清这些字段的类型不得新增到候选面。
 
-`Car.train: Train?`是当前所属编组的只读live身份查询，O(1)、非阻塞。构造成功绑定前或退休后为null，结构转移保留car而更换owner；返回后关联仍可能变化。跨线程只允许读取该身份，不授权读取返回train的mutable状态；需要当前cars/方向的consumer仍须在simulation owner捕获。Core唯一owner及exact-instance退休机制由[train physics](./train-physics.md#owner签名单位与-lifecycle)拥有，不另设全世界索引，不持久化此引用。
+`Car.trainForOperation(): Train?`是当前所属编组的只读live身份查询，O(1)、非阻塞。构造成功绑定前或退休后为null，结构转移保留car而更换owner；返回后关联仍可能变化。跨线程只允许读取该身份，不授权读取返回train的mutable状态；需要当前cars/方向的consumer仍须在simulation owner捕获。Core唯一owner及exact-instance退休机制由[train physics](./train-physics.md#owner签名单位与-lifecycle)拥有，不另设全世界索引，不持久化此引用。
 
-`Car.id`公开既有稳定持久化身份，运营换向不会改变；不承诺world范围唯一。`Train.splitBefore(carId,newId): Future<Train>`按稳定car ID排入owner结构队列，调用方可从`Train.cars`取得ID，不需要cast为CoreCar/CoreTrain。入口、extension结构钩子、`CollisionEvent.requestLink`及对应事件使用现成的`org.jetbrains.annotations.ApiStatus.Experimental`明确标为unstable：正式能力，但不保证后续签名/语义或二进制兼容。该注解供文档和IDE检查使用，不要求Kotlin `@OptIn`，不增加运行时检查；Core显式以`compileOnly`声明JetBrains annotations依赖，不依赖根项目声明或传递依赖碰巧可见。Java/Kotlin调用方均遵守KDoc；不因该标记升级存档版本。解编前决策与成功通知是main线程live事件，不加入跨线程value类型清单；完整流程由[train physics](./train-physics.md#解编事务)拥有。
+`Car.id`公开既有稳定持久化身份，运营换向不会改变；不承诺world范围唯一。`Train.splitBefore(carId,newId): Future<Train>`按稳定car ID排入owner结构队列，调用方可从一次发布的 `Train.frame.cars` 读取各节车的 carId，不需要cast为CoreCar/CoreTrain。入口、extension结构钩子、`CollisionEvent.requestLink`及对应事件使用现成的`org.jetbrains.annotations.ApiStatus.Experimental`明确标为unstable：正式能力，但不保证后续签名/语义或二进制兼容。该注解供文档和IDE检查使用，不要求Kotlin `@OptIn`，不增加运行时检查；Core显式以`compileOnly`声明JetBrains annotations依赖，不依赖根项目声明或传递依赖碰巧可见。Java/Kotlin调用方均遵守KDoc；不因该标记升级存档版本。解编前决策与成功通知是main线程live事件，不加入跨线程value类型清单；完整流程由[train physics](./train-physics.md#解编事务)拥有。
 
 ## 项目内正确示例
 

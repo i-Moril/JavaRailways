@@ -4,7 +4,7 @@ import work.art1st.javarailways.basic.api.operation.DoorSide
 import work.art1st.javarailways.bukkit.BukkitPlugin
 import work.art1st.javarailways.bukkit.behavior.TrainBehaviorActionDefinition
 import work.art1st.javarailways.bukkit.behavior.CarOperationBatch
-import work.art1st.javarailways.bukkit.behavior.behaviorRelativeTail
+import work.art1st.javarailways.bukkit.behavior.tailForBehaviorAction
 import work.art1st.javarailways.bukkit.config.TrainModelUpdatePolicy
 import work.art1st.javarailways.bukkit.config.model.DriverControlEnd
 import work.art1st.javarailways.bukkit.config.model.SavedTrainPackageSnapshot
@@ -54,7 +54,9 @@ class TrainExtension : CoreTrainExtension {
     private fun capture(): List<Target> {
         ThreadGuard.ensureMainThread("TrainExtension.captureBehaviorTargets")
         val controlTail = BukkitPlugin.INSTANCE.trainControlManager.operatingControlEndFor(self) == DriverControlEnd.TAIL
-        return self.cars.map { car -> Target(car.carRenderer, self.behaviorRelativeTail(car, controlTail)) }
+        return self.carsForOperation().map { car ->
+            Target(car.carRenderer, car.tailForBehaviorAction(controlTail))
+        }
     }
 
     fun executeDoorOperation(side: DoorSide, opening: Boolean, isPending: () -> Boolean = { true }): CompletableFuture<Unit> =
@@ -142,7 +144,7 @@ class TrainExtension : CoreTrainExtension {
     /** Immutable YAML values; no Context initialization. Durations include every source car. */
     fun resolveActions(): Map<String, TrainActionConfig> {
         ThreadGuard.ensureMainThread("TrainExtension.resolveActions")
-        return self.cars.flatMap { it.carRenderer.resolveActions().values }.groupBy { it.name }.mapValues { (_, entries) ->
+        return self.carsForOperation().flatMap { it.carRenderer.resolveActions().values }.groupBy { it.name }.mapValues { (_, entries) ->
             entries.first().copy(executable = entries.all { it.executable }, requiresControl = entries.any { it.requiresControl },
                 animations = entries.flatMap { it.animations }, sounds = entries.flatMap { it.sounds })
         }

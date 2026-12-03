@@ -79,7 +79,7 @@ abstract class TrainController(
                 }
             }
             check(controlledTrain.world.getTrain(controlledTrain.id) === controlledTrain &&
-                controlledTrain.controller === this) {
+                controlledTrain.controllerForOperation() === this) {
                 "Reversal controller no longer owns train '${controlledTrain.id}'"
             }
             if (requestCount % 2 != 0) controlledTrain.reverse()

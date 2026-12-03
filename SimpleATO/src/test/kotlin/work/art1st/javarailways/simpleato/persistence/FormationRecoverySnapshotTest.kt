@@ -74,7 +74,7 @@ class FormationRecoverySnapshotTest {
                 })
                 physics.start()
                 physics.stepSimulation(50.0).await()
-                assertTrue(train.publishedFrame.speedMetersPerSecond > 0.0, "checkpoint must contain actual moving committed output")
+                assertTrue(train.frame.speedMetersPerSecond > 0.0, "checkpoint must contain actual moving committed output")
             }
             val infrastructure = source.saveInfrastructure(0L)
             val epoch = source.latestWorldFrame().physicsEpoch
@@ -85,17 +85,17 @@ class FormationRecoverySnapshotTest {
                     val restored = IsolatedSimulationThreadMarker.run { CoreWorld.load(infrastructure, coreRuntime, CoreWorld.SnapshotDependency(tick, restoredPhysics)) }
                     TestSimpleATOWorldDataRegistry.register(restored, BasicWorldData())
                     configure(restored)
-                    val savedHeads = restored.allTrains.associate { it.id to it.publishedFrame!!.head }
+                    val savedHeads = restored.allTrains.associate { it.id to it.frame!!.head }
                     // Core's current save boundary contains pose/direction, not controller or
                     // velocity. Even a genuinely moving checkpoint loads stopped before ticks.
-                    if (stage == 4) assertTrue(restored.allTrains.all { body -> body.publishedFrame!!.let { frame ->
+                    if (stage == 4) assertTrue(restored.allTrains.all { body -> body.frame!!.let { frame ->
                         frame.speedMetersPerSecond == 0.0 && frame.cars.all { car -> (car.bogies + car.state).all {
                             it.velocityX == 0.0 && it.velocityY == 0.0 && it.velocityZ == 0.0
                         } }
                     } })
                     restored.onOwnerForTest { operational.restore(restored) }
-                    assertEquals(savedHeads, restored.allTrains.associate { it.id to it.publishedFrame!!.head }, "recovery may clear motion but never change saved pose")
-                    assertTrue(restored.allTrains.all { body -> body.publishedFrame!!.let { frame ->
+                    assertEquals(savedHeads, restored.allTrains.associate { it.id to it.frame!!.head }, "recovery may clear motion but never change saved pose")
+                    assertTrue(restored.allTrains.all { body -> body.frame!!.let { frame ->
                         frame.speedMetersPerSecond == 0.0 && frame.cars.all { car -> (car.bogies + car.state).all {
                             it.velocityX == 0.0 && it.velocityY == 0.0 && it.velocityZ == 0.0
                         } }
@@ -130,9 +130,9 @@ class FormationRecoverySnapshotTest {
                             assertTrue(core.movementHeld)
                             core.setMovementHeld(false)
                             assertTrue(core.movementHeld, "configuration release must not release unresolved formation")
-                            val position = core.publishedFrame.head
+                            val position = core.frame.head
                             core.moveTrainForward(1.0)
-                            assertEquals(position, core.publishedFrame.head)
+                            assertEquals(position, core.frame.head)
                         }
                     }
                     TestSimpleATOWorldDataRegistry.unregister(restored)

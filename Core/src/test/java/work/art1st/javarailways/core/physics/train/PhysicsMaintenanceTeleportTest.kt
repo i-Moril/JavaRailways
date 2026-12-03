@@ -33,7 +33,7 @@ class PhysicsMaintenanceTeleportTest {
         val rail = straight(world)
         val train = createTrainWithConfig("multi", rail, world, listOf(10.0, 8.0), connectorLength = 0.4)
         if (reversed) world.onOwnerForTest { train.reverse() }
-        val oldFrame = train.publishedFrame
+        val oldFrame = train.frame
         val oldWorld = world.latestWorldFrame()
         val oldCars = train.cars.map(CoreCar::capturePlacementState)
         world.drainPublishedTrainFrames()
@@ -42,7 +42,7 @@ class PhysicsMaintenanceTeleportTest {
             world.withPhysicsStalled { maintenance ->
                 assertEquals(PhysicsCoordinatorStatus.STALLED, world.physicsCoordinator.status)
                 val candidate = ready(maintenance, train, target)
-                assertSame(oldFrame, train.publishedFrame)
+                assertSame(oldFrame, train.frame)
                 assertSame(oldWorld, world.latestWorldFrame())
                 assertEquals(oldCars, train.cars.map(CoreCar::capturePlacementState))
                 assertEquals(reversed, train.isReversed)
@@ -52,13 +52,13 @@ class PhysicsMaintenanceTeleportTest {
                     candidate.tailLocation.arcLengthInAbMeters, 0.005)
                 val expectedIntervals = candidate.occupiedRailIntervals
                 maintenance.teleport(candidate)
-                assertSame(oldFrame, train.publishedFrame)
+                assertSame(oldFrame, train.frame)
                 assertSame(oldWorld, world.latestWorldFrame())
                 assertTrue(world.drainPublishedTrainFrames().isEmpty())
                 assertEquals(expectedIntervals, candidate.occupiedRailIntervals)
             }
         }
-        val frame = train.publishedFrame
+        val frame = train.frame
         assertFalse(frame.reversed)
         assertEquals(facing, frame.head.facing)
         assertEquals(120.0, frame.head.arcLengthInAbMeters, 1e-8)
@@ -76,7 +76,7 @@ class PhysicsMaintenanceTeleportTest {
     fun `failed inspection changes neither live geometry nor publication`() = withWorld { world ->
         val rail = straight(world)
         val train = createTrainWithConfig("unplaceable", rail, world, listOf(10.0, 8.0))
-        val frame = train.publishedFrame
+        val frame = train.frame
         val oldWorld = world.latestWorldFrame()
         val cars = train.cars.map(CoreCar::capturePlacementState)
         world.drainPublishedTrainFrames()
@@ -84,11 +84,11 @@ class PhysicsMaintenanceTeleportTest {
             world.withPhysicsStalled { maintenance ->
                 assertTrue(maintenance.inspectTeleport(train, RailPositionSnapshot(rail.id, ViewDirection.AB, 2.0))
                     is TrainTeleportInspection.Rejected)
-                assertSame(frame, train.publishedFrame)
+                assertSame(frame, train.frame)
                 assertEquals(cars, train.cars.map(CoreCar::capturePlacementState))
             }
         }
-        assertSame(frame, train.publishedFrame)
+        assertSame(frame, train.frame)
         assertSame(oldWorld, world.latestWorldFrame())
         assertTrue(world.drainPublishedTrainFrames().isEmpty())
     }
@@ -98,7 +98,7 @@ class PhysicsMaintenanceTeleportTest {
         val rail = straight(world)
         val first = createTrainWithConfig("first", rail, world, listOf(10.0))
         val second = createTrainWithConfig("second", rail, world, listOf(8.0))
-        val oldFrames = listOf(first.publishedFrame, second.publishedFrame)
+        val oldFrames = listOf(first.frame, second.frame)
         val oldCars = listOf(first, second).map { it.cars.map(CoreCar::capturePlacementState) }
         val oldWorld = world.latestWorldFrame()
         world.drainPublishedTrainFrames()
@@ -114,7 +114,7 @@ class PhysicsMaintenanceTeleportTest {
             }
         }
         listOf(first, second).forEachIndexed { index, train ->
-            assertSame(oldFrames[index], train.publishedFrame)
+            assertSame(oldFrames[index], train.frame)
             assertEquals(oldCars[index], train.cars.map(CoreCar::capturePlacementState))
         }
         assertSame(oldWorld, world.latestWorldFrame())
@@ -125,7 +125,7 @@ class PhysicsMaintenanceTeleportTest {
     fun `caught duplicate candidate failure cannot publish the earlier teleport`() = withWorld { world ->
         val rail = straight(world)
         val train = createTrainWithConfig("duplicate", rail, world, listOf(10.0))
-        val oldFrame = train.publishedFrame
+        val oldFrame = train.frame
         val oldWorld = world.latestWorldFrame()
         owner {
             assertThrows(IllegalStateException::class.java) {
@@ -136,7 +136,7 @@ class PhysicsMaintenanceTeleportTest {
                 }
             }
         }
-        assertSame(oldFrame, train.publishedFrame)
+        assertSame(oldFrame, train.frame)
         assertSame(oldWorld, world.latestWorldFrame())
         assertEquals(oldFrame.head, RailPositionSnapshot.capture(train.head.location, train.head.location.facing))
     }
@@ -147,7 +147,7 @@ class PhysicsMaintenanceTeleportTest {
         val train = createTrainWithConfig("expired", rail, world, listOf(10.0))
         lateinit var scope: PhysicsMaintenance
         lateinit var candidate: PreparedTrainTeleport
-        val oldFrame = train.publishedFrame
+        val oldFrame = train.frame
         owner {
             world.withPhysicsStalled { maintenance ->
                 scope = maintenance
@@ -159,7 +159,7 @@ class PhysicsMaintenanceTeleportTest {
                 world.withPhysicsStalled { maintenance -> maintenance.teleport(candidate) }
             }
         }
-        assertSame(oldFrame, train.publishedFrame)
+        assertSame(oldFrame, train.frame)
     }
 
     @Test
@@ -168,8 +168,8 @@ class PhysicsMaintenanceTeleportTest {
         val first = createTrainWithConfig("nested-first", rail, world, listOf(10.0))
         val second = createTrainWithConfig("nested-second", rail, world, listOf(8.0))
         val oldWorld = world.latestWorldFrame()
-        val oldFirst = first.publishedFrame
-        val oldSecond = second.publishedFrame
+        val oldFirst = first.frame
+        val oldSecond = second.frame
         world.drainPublishedTrainFrames()
         owner {
             world.withPhysicsStalled { outer ->
@@ -177,17 +177,17 @@ class PhysicsMaintenanceTeleportTest {
                 world.withPhysicsStalled { inner ->
                     inner.teleport(ready(inner, first, RailPositionSnapshot(rail.id, ViewDirection.AB, 100.0)))
                 }
-                assertSame(oldFirst, first.publishedFrame)
-                assertSame(oldSecond, second.publishedFrame)
+                assertSame(oldFirst, first.frame)
+                assertSame(oldSecond, second.frame)
                 assertSame(oldWorld, world.latestWorldFrame())
                 assertTrue(world.drainPublishedTrainFrames().isEmpty())
                 outer.teleport(secondTarget)
             }
         }
-        assertEquals(100.0, first.publishedFrame.head.arcLengthInAbMeters, 1e-8)
-        assertEquals(150.0, second.publishedFrame.head.arcLengthInAbMeters, 1e-8)
+        assertEquals(100.0, first.frame.head.arcLengthInAbMeters, 1e-8)
+        assertEquals(150.0, second.frame.head.arcLengthInAbMeters, 1e-8)
         assertEquals(2, world.drainPublishedTrainFrames().size)
-        assertTrue(world.latestWorldFrame().trains.containsAll(listOf(first.publishedFrame, second.publishedFrame)))
+        assertTrue(world.latestWorldFrame().trains.containsAll(listOf(first.frame, second.frame)))
     }
 
     @Test
@@ -212,14 +212,14 @@ class PhysicsMaintenanceTeleportTest {
                                 RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0)))
                         }
                     }
-                    val placed = train.publishedFrame
+                    val placed = train.frame
                     assertEquals(120.0, placed.head.arcLengthInAbMeters, 1e-8)
                     assertTrue(placed.cars.all { stopped(it.state) })
                     val next = coordinator.stepSimulation(50.0)
                     next.completion.get(5, TimeUnit.SECONDS)
-                    assertEquals(next.epoch, train.publishedFrame.physicsEpoch)
-                    assertEquals(120.2, train.publishedFrame.head.arcLengthInAbMeters, 0.005)
-                    assertTrue(train.publishedFrame.cars.all { it.state.velocityX > 3.9 })
+                    assertEquals(next.epoch, train.frame.physicsEpoch)
+                    assertEquals(120.2, train.frame.head.arcLengthInAbMeters, 0.005)
+                    assertTrue(train.frame.cars.all { it.state.velocityX > 3.9 })
                 } finally {
                     coordinator.close()
                 }
@@ -245,20 +245,20 @@ class PhysicsMaintenanceTeleportTest {
                                 maintenance.teleport(ready(maintenance, train,
                                     RailPositionSnapshot(rail.id, ViewDirection.AB, 120.0)))
                                 train.commitMaintenancePlacement()
-                                installed = train.publishedFrame
+                                installed = train.frame
                                 throw originalFailure
                             }
                         }
                     }
                     assertSame(originalFailure, thrown)
                     assertTrue(thrown.suppressed.any { it.message?.contains("after publication") == true })
-                    assertSame(installed, train.publishedFrame)
+                    assertSame(installed, train.frame)
                     assertSame(installed, world.latestWorldFrame().trains.single())
                     assertEquals(120.0, installed.head.arcLengthInAbMeters, 1e-8)
                     assertEquals(PhysicsCoordinatorStatus.STALLED, coordinator.status)
                     val halted = assertThrows(PhysicsStalledException::class.java) { coordinator.stepSimulation(50.0) }
                     assertSame(originalFailure, halted.cause)
-                    assertSame(installed, train.publishedFrame)
+                    assertSame(installed, train.frame)
                 } finally {
                     coordinator.close()
                 }
@@ -270,7 +270,7 @@ class PhysicsMaintenanceTeleportTest {
     fun `stale candidate rejection does not roll back an external staged placement`() = withWorld { world ->
         val rail = straight(world)
         val train = createTrainWithConfig("stale-source", rail, world, listOf(10.0))
-        val oldFrame = train.publishedFrame
+        val oldFrame = train.frame
         world.drainPublishedTrainFrames()
         owner {
             assertThrows(IllegalStateException::class.java) {
@@ -283,10 +283,10 @@ class PhysicsMaintenanceTeleportTest {
             }
         }
         assertEquals(90.0, train.head.activeLocation.arcLength, 1e-8)
-        assertSame(oldFrame, train.publishedFrame)
+        assertSame(oldFrame, train.frame)
         assertTrue(world.drainPublishedTrainFrames().isEmpty())
         world.onOwnerForTest { train.commitMaintenancePlacement() }
-        assertEquals(90.0, train.publishedFrame.head.arcLengthInAbMeters, 1e-8)
+        assertEquals(90.0, train.frame.head.arcLengthInAbMeters, 1e-8)
     }
 
     @Test
@@ -312,7 +312,7 @@ class PhysicsMaintenanceTeleportTest {
                 maintenance.teleport(candidate)
             }
         }
-        assertEquals(first.id, train.publishedFrame.tail.railId)
+        assertEquals(first.id, train.frame.tail.railId)
         assertSame(selected, stem.viewBA.activeRail)
     }
 
@@ -344,8 +344,8 @@ class PhysicsMaintenanceTeleportTest {
         }
         assertFalse(train.isReversed)
         assertEquals(listOf(false, true), train.cars.map { it.isReversed })
-        val first = train.publishedFrame.cars[0]
-        val second = train.publishedFrame.cars[1]
+        val first = train.frame.cars[0]
+        val second = train.frame.cars[1]
         assertEquals(-1.0, first.state.directionX, 1e-8)
         assertEquals(1.0, second.state.directionX, 1e-8)
         assertTrue(first.bogies.all { it.directionX < -0.99 })
@@ -366,7 +366,7 @@ class PhysicsMaintenanceTeleportTest {
                 assertTrue(intervals.isNotEmpty())
             }
         }
-        val frame = train.publishedFrame
+        val frame = train.frame
         assertEquals(100.0, frame.head.arcLengthInAbMeters, 1e-8)
         listOf(10.0, 8.0).forEachIndexed { index, spacing ->
             val car = frame.cars[index]

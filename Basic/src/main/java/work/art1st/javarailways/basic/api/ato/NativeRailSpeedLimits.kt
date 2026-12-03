@@ -29,7 +29,7 @@ data class NativeHeadSpeedLimitContext(val rail: Rail, val facing: ViewDirection
  * @throws IllegalStateException if the head does not provide physical facing.
  */
 fun nativeHeadSpeedLimitContext(train: Train): NativeHeadSpeedLimitContext {
-    val head = train.headLocation as? RailLocationWithFacing
+    val head = train.headForOperation() as? RailLocationWithFacing
         ?: error("SimpleATO requires a facing-aware train head location")
     return NativeHeadSpeedLimitContext(head.rail, head.facing)
 }

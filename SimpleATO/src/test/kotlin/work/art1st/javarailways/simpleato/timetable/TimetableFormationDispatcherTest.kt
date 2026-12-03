@@ -41,7 +41,7 @@ class TimetableFormationDispatcherTest {
     fun `scheduled split continues FIRST and keeps REST physically held`(safetyDistanceMeters: Double) {
         Fixture(false, safetyDistanceMeters = safetyDistanceMeters, measureTasks = true).use { f ->
             f.begin()
-            val before = f.train.publishedFrame
+            val before = f.train.frame
             f.physics.start()
             repeat(1800) { f.tick() }
             assertEquals(2, f.world.allTrains.size)
@@ -49,24 +49,24 @@ class TimetableFormationDispatcherTest {
             val continuing = f.world.getTrain(run.trainId) as CoreTrain
             val held = f.world.allTrains.single { it.id != continuing.id } as CoreTrain
             assertEquals(TimetableServiceRunState.COMPLETED, run.state, run.toString())
-            assertEquals(120.0, continuing.publishedFrame.head.arcLengthInAbMeters, 0.5)
+            assertEquals(120.0, continuing.frame.head.arcLengthInAbMeters, 0.5)
             assertTrue(f.outputRequests.last().route.segments.last().endArcLengthMeters >=
                 120.0 + safetyDistanceMeters - 1e-6,
                 "departure completes the full stopping margin after the body-only handoff")
             assertTrue(f.outputBindings.all {
                 it.route.totalLengthMeters == it.desiredAuthority.distanceFromRouteStartMeters
             }, "bootstrap grants protect only the actual complete body route")
-            assertTrue(continuing.publishedFrame!!.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters + 10.0)
+            assertTrue(continuing.frame!!.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters + 10.0)
             assertTrue(held.movementHeld)
-            assertEquals(0.0, held.publishedFrame.speedMetersPerSecond)
-            assertEquals(before.tail.arcLengthInAbMeters, held.publishedFrame.tail.arcLengthInAbMeters, 1e-6)
+            assertEquals(0.0, held.frame.speedMetersPerSecond)
+            assertEquals(before.tail.arcLengthInAbMeters, held.frame.tail.arcLengthInAbMeters, 1e-6)
             assertEquals(1, f.preparations, "scheduled split must prepare and publish once")
             val measured = f.dispatcher.statuses().single { it.id.serviceId == "source" }.taskTimings.single()
             assertEquals("divide-task", measured.taskId)
             assertTrue(measured.endTick!! >= measured.startTick, "source task timing survives physical output handoff")
             assertEquals(listOf(before.cars.first().carId), continuing.cars.map { it.id })
             assertEquals(setOf("unit-0", "unit-1"), f.world.simpleAtoWorldData.depots.allFixedUnitAssignments().map { it.unitId }.toSet())
-            assertInstanceOf(AtoMissionOrigin.FormationOutput::class.java, (continuing.controller as SimpleATO).currentMission!!.origin)
+            assertInstanceOf(AtoMissionOrigin.FormationOutput::class.java, (continuing.controllerForOperation() as SimpleATO).currentMission!!.origin)
         }
     }
 
@@ -93,10 +93,10 @@ class TimetableFormationDispatcherTest {
             repeat(1800) { f.tick() }
             val run = f.dispatcher.statuses().single { it.id == TimetableServiceRunId("split", "source") }
             val output = f.world.getTrain(run.trainId) as CoreTrain
-            val mission = (output.controller as SimpleATO).currentMission!!
+            val mission = (output.controllerForOperation() as SimpleATO).currentMission!!
             assertEquals(listOf("mid", "end"), mission.legs.map { it.point.target.id })
             assertEquals(TimetableServiceRunState.COMPLETED, run.state, run.toString())
-            assertEquals(120.0, output.publishedFrame.head.arcLengthInAbMeters, 0.5)
+            assertEquals(120.0, output.frame.head.arcLengthInAbMeters, 0.5)
             assertEquals(1, f.preparations)
         }
     }
@@ -116,7 +116,7 @@ class TimetableFormationDispatcherTest {
             assertFalse(run.selectedBerthCommitted)
             assertEquals(TimetableServiceRunState.COMPLETED, run.state, run.toString())
             val output = f.world.getTrain(run.trainId) as CoreTrain
-            assertEquals(120.0, output.publishedFrame.head.arcLengthInAbMeters, 0.5)
+            assertEquals(120.0, output.frame.head.arcLengthInAbMeters, 0.5)
             assertEquals(1, f.preparations)
             assertTrue(f.world.allTrains.filter { it.id != run.trainId }.all { it.movementHeld })
         }
@@ -132,7 +132,7 @@ class TimetableFormationDispatcherTest {
             assertEquals(listOf(1), f.observedBranchCarCounts)
             assertEquals(TimetableServiceRunState.COMPLETED, run.state, run.toString())
             val output = f.world.getTrain(run.trainId) as CoreTrain
-            assertEquals(2.0, output.publishedFrame.head.arcLengthInAbMeters, 0.5)
+            assertEquals(2.0, output.frame.head.arcLengthInAbMeters, 0.5)
             assertTrue(output.isReversed)
             assertTrue(f.world.allTrains.filter { it.id != run.trainId }.all { it.movementHeld })
         }
@@ -150,7 +150,7 @@ class TimetableFormationDispatcherTest {
                 f.tick()
                 val run = f.dispatcher.statuses().single { it.id == TimetableServiceRunId("split", "source") }
                 val output = f.world.getTrain(run.trainId) as CoreTrain
-                val ato = output.controller as? SimpleATO
+                val ato = output.controllerForOperation() as? SimpleATO
                 val call = ato?.currentStationCall
                 if (call?.berthRef == StationBerthRef(StationId("marker"), "short") &&
                     call.call.missionRevision == ato.currentMission?.revision) {
@@ -171,7 +171,7 @@ class TimetableFormationDispatcherTest {
                         "authorization margin is measured from the actual stop, not the physical suffix end")
                     observedStation = true
                     if (run.state == TimetableServiceRunState.DWELLING) {
-                        assertEquals(90.0 - offset, output.publishedFrame.head.arcLengthInAbMeters, 0.3)
+                        assertEquals(90.0 - offset, output.frame.head.arcLengthInAbMeters, 0.3)
                         observedBerth = true
                     }
                 }
@@ -180,7 +180,7 @@ class TimetableFormationDispatcherTest {
             assertTrue(observedBerth)
             val run = f.dispatcher.statuses().single { it.id == TimetableServiceRunId("split", "source") }
             assertEquals(TimetableServiceRunState.COMPLETED, run.state, run.toString())
-            assertEquals(120.0, f.world.getTrain(run.trainId)!!.publishedFrame.head.arcLengthInAbMeters, 0.5)
+            assertEquals(120.0, f.world.getTrain(run.trainId)!!.frame.head.arcLengthInAbMeters, 0.5)
         }
     }
 
@@ -196,13 +196,13 @@ class TimetableFormationDispatcherTest {
             assertEquals(TimetableServiceRunState.WAITING_TIMETABLE_TIME, branch.state)
             assertEquals(0, branch.nextStepIndex, "future acquisition remains unconsumed")
             assertNull(branch.currentWayPointId, "physical output does not inherit a named source marker")
-            assertTrue(f.train.publishedFrame.head.arcLengthInAbMeters > 30.01,
-                "FIRST departs independently before the other duty acquires: ${f.dispatcher.statuses()} / ${(f.train.controller as SimpleATO).runtimeDiagnostics}")
+            assertTrue(f.train.frame.head.arcLengthInAbMeters > 30.01,
+                "FIRST departs independently before the other duty acquires: ${f.dispatcher.statuses()} / ${(f.train.controllerForOperation() as SimpleATO).runtimeDiagnostics}")
             val output = f.world.getTrain(branch.trainId) as CoreTrain
-            val start = output.publishedFrame.head
-            assertEquals(0.0, output.publishedFrame.speedMetersPerSecond)
+            val start = output.frame.head
+            assertEquals(0.0, output.frame.speedMetersPerSecond)
             repeat(1200) { f.tick() }
-            assertTrue(output.publishedFrame.head.arcLengthInAbMeters > start.arcLengthInAbMeters + 10.0)
+            assertTrue(output.frame.head.arcLengthInAbMeters > start.arcLengthInAbMeters + 10.0)
             assertEquals(1, f.preparations)
             assertEquals(2, f.world.allTrains.size)
             assertEquals(2, f.world.simpleAtoWorldData.depots.allFixedUnitAssignments().map { it.assignmentId }.distinct().size)
@@ -213,7 +213,7 @@ class TimetableFormationDispatcherTest {
     @CsvSource("false,false", "false,true", "true,false", "true,true")
     fun `operating HEAD output retains exact whole unit and authored departure orientation`(sourceReversed: Boolean, outputReversed: Boolean) {
         Fixture(false, sourceReversed, outputReversed, orientationCase = true).use { f ->
-            val initial = f.train.publishedFrame
+            val initial = f.train.frame
             val expectedCar = if (sourceReversed) initial.cars.last().carId else initial.cars.first().carId
             f.begin()
             f.physics.start()
@@ -222,9 +222,9 @@ class TimetableFormationDispatcherTest {
             val output = f.world.getTrain(run.trainId) as CoreTrain
             assertEquals(listOf(expectedCar), output.cars.map { it.id })
             assertEquals(sourceReversed xor outputReversed, output.isReversed)
-            val origin = (output.controller as SimpleATO).currentMission!!.origin as AtoMissionOrigin.FormationOutput
-            val displacement = output.publishedFrame.head.arcLengthInAbMeters - origin.position.arcLengthInAbMeters
-            val detail = "$displacement / $run / held=${output.movementHeld} / ${(output.controller as SimpleATO).runtimeDiagnostics}"
+            val origin = (output.controllerForOperation() as SimpleATO).currentMission!!.origin as AtoMissionOrigin.FormationOutput
+            val displacement = output.frame.head.arcLengthInAbMeters - origin.position.arcLengthInAbMeters
+            val detail = "$displacement / $run / held=${output.movementHeld} / ${(output.controllerForOperation() as SimpleATO).runtimeDiagnostics}"
             if (output.isReversed) assertTrue(displacement < -3.0, detail)
             else assertTrue(displacement > 3.0, detail)
             assertEquals(1, f.preparations)
@@ -261,7 +261,7 @@ class TimetableFormationDispatcherTest {
                         restored.simpleAtoWorldData.depots.addStablingPoint(depot, "home",
                             DepotStablingPoint(StablingPointRef(depot, "p"), "origin"))
                         f.world.basicWorldData.wayPoints.all().forEach(restored.basicWorldData.wayPoints::add)
-                        val savedHeads = restored.allTrains.associate { it.id to it.publishedFrame!!.head }
+                        val savedHeads = restored.allTrains.associate { it.id to it.frame!!.head }
                         restored.onOwnerForTest { operational.restore(restored) }
                         val dispatcher = restored.simpleAtoWorldData.dispatcher
                         assertFalse(TimetableValidator(restored).validate(definition).isSuccess,
@@ -270,7 +270,7 @@ class TimetableFormationDispatcherTest {
                         assertEquals(listOf(definition), dispatcher.recoveryRequiredTimetableDefinitions())
                         assertEquals(originalCheckpoint.runs, dispatcher.recoveryRequiredRuns())
                         assertTrue(dispatcher.statuses().isEmpty(), "no live run/controller/mission is recreated")
-                        assertTrue(restored.allTrains.all { it.controller == null })
+                        assertTrue(restored.allTrains.all { it.controllerForOperation() == null })
                         val heldIds = operational.heldFormationOutputs.map { it.trainId }.toSet()
                         assertTrue(heldIds.isNotEmpty())
                         assertTrue(heldIds.all { (restored.getTrain(it) as CoreTrain).movementHeld })
@@ -297,7 +297,7 @@ class TimetableFormationDispatcherTest {
                             restoredPhysics.stepSimulation(50.0).await()
                             restored.onOwnerForTest { dispatcher.tick(restored) }
                         }
-                        assertEquals(savedHeads, restored.allTrains.associate { it.id to it.publishedFrame!!.head })
+                        assertEquals(savedHeads, restored.allTrains.associate { it.id to it.frame!!.head })
                         assertEquals(f.world.simpleAtoWorldData.depots.allFixedUnitAssignments(),
                             restored.simpleAtoWorldData.depots.allFixedUnitAssignments())
                         val retainedClaims = restored.simpleAtoWorldData.depots.allFixedUnitAssignments()
@@ -332,7 +332,7 @@ class TimetableFormationDispatcherTest {
                         assertTrue(dispatcher.recoveryRequiredRuns().isEmpty())
                         assertTrue(heldIds.all { (restored.getTrain(it) as CoreTrain).movementHeld },
                             "explicit diagnostic disposal does not release a Core/Depot physical recovery fence")
-                        assertEquals(savedHeads, restored.allTrains.associate { it.id to it.publishedFrame!!.head })
+                        assertEquals(savedHeads, restored.allTrains.associate { it.id to it.frame!!.head })
                         assertEquals(definition, restored.simpleAtoWorldData.timetables["split"])
                     } finally { TestSimpleATOWorldDataRegistry.unregister(restored) }
                 }
@@ -374,7 +374,7 @@ class TimetableFormationDispatcherTest {
             assertTrue(f.dispatcher.statuses().all { it.state == TimetableServiceRunState.COMPLETED }, f.dispatcher.statuses().toString())
             assertEquals(2, observed.size)
             for ((trainId, values) in observed) {
-                val actual = f.world.allTrains.single { it.id == trainId }.publishedFrame!!
+                val actual = f.world.allTrains.single { it.id == trainId }.frame!!
                 assertEquals(kotlinx.serialization.json.JsonPrimitive(actual.trainName), values["NAME"])
                 assertEquals(kotlinx.serialization.json.JsonPrimitive(1), values["CAR_COUNT"])
                 assertEquals(kotlinx.serialization.json.JsonPrimitive(if (actual.reversed) "REVERSED" else "FORWARD"), values["DIRECTION"])
@@ -388,19 +388,19 @@ class TimetableFormationDispatcherTest {
         Fixture(false, sourceReversed = true, outputReversed = true, orientationCase = true,
             separateDutyCaps = true).use { f ->
             f.begin()
-            val previousAto = f.train.controller as SimpleATO
+            val previousAto = f.train.controllerForOperation() as SimpleATO
             previousAto.setSpeedLimit("test:independent-speed", 0.6)
             f.physics.start()
             var peak = 0.0
             repeat(100) {
                 f.tick()
-                peak = maxOf(peak, f.train.publishedFrame.speedMetersPerSecond)
-                assertTrue(f.train.publishedFrame.speedMetersPerSecond <= 0.61,
-                    "independent restriction must survive transfer: ${f.train.publishedFrame.speedMetersPerSecond}")
+                peak = maxOf(peak, f.train.frame.speedMetersPerSecond)
+                assertTrue(f.train.frame.speedMetersPerSecond <= 0.61,
+                    "independent restriction must survive transfer: ${f.train.frame.speedMetersPerSecond}")
             }
             val branch = f.dispatcher.statuses().single { it.id == TimetableServiceRunId("split", "branch") }
             assertEquals(f.train.id, branch.trainId, "REST must retain the original physical container in this reversed source case")
-            assertSame(previousAto, f.train.controller)
+            assertSame(previousAto, f.train.controllerForOperation())
             assertTrue(peak > 0.3, "old source line cap0.2 must not constrain new duty line cap2.0: $peak")
         }
     }
@@ -424,11 +424,11 @@ class TimetableFormationDispatcherTest {
             }, "both actual coupling participants complete their invocation at handoff")
             assertEquals(3, f.world.simpleAtoWorldData.depots.allFixedUnits().size)
             if (continueOutput) {
-                assertTrue(f.train.publishedFrame.head.arcLengthInAbMeters > 80.0, f.dispatcher.statuses().toString())
-                assertInstanceOf(AtoMissionOrigin.FormationOutput::class.java, (f.train.controller as SimpleATO).currentMission!!.origin)
+                assertTrue(f.train.frame.head.arcLengthInAbMeters > 80.0, f.dispatcher.statuses().toString())
+                assertInstanceOf(AtoMissionOrigin.FormationOutput::class.java, (f.train.controllerForOperation() as SimpleATO).currentMission!!.origin)
             } else {
                 assertTrue(f.train.movementHeld)
-                assertEquals(0.0, f.train.publishedFrame.speedMetersPerSecond)
+                assertEquals(0.0, f.train.frame.speedMetersPerSecond)
             }
         }
     }
@@ -446,7 +446,7 @@ class TimetableFormationDispatcherTest {
             assertEquals(listOf(1, 2), f.world.allTrains.map { it.cars.size }.sorted())
             assertEquals(3, f.world.allTrains.flatMap { it.cars }.map { it.id }.distinct().size)
             assertTrue(f.world.allTrains.all { it.speed == 0.0 && it.movementHeld })
-            assertTrue(f.world.allTrains.all { it.publishedFrame!!.head.arcLengthInAbMeters > 80.0 })
+            assertTrue(f.world.allTrains.all { it.frame!!.head.arcLengthInAbMeters > 80.0 })
         }
     }
 
@@ -531,14 +531,14 @@ class TimetableFormationDispatcherTest {
             }
             assertEquals(1, f.world.allTrains.size)
             assertEquals(3, f.train.cars.size)
-            assertSame(manual, f.train.controller)
+            assertSame(manual, f.train.controllerForOperation())
             assertEquals(1, f.releasedControlTrains.size)
             assertSame(target, f.releasedControlTrains.single(), "only the consumed target loses its host control session")
             assertEquals(3, f.atoCreationCarCounts.last(), "replacement protection must resolve every actual output car")
             val run = f.dispatcher.statuses().single { it.id.serviceId == "source" }
             assertEquals(TimetableControlMode.MANUAL_ROUTED, run.controlMode)
             assertEquals("driver", run.controlTransferOwner)
-            assertTrue(f.train.publishedFrame.head.arcLengthInAbMeters > 45.0, run.toString())
+            assertTrue(f.train.frame.head.arcLengthInAbMeters > 45.0, run.toString())
         }
     }
 
@@ -547,7 +547,7 @@ class TimetableFormationDispatcherTest {
         Fixture(false, coupling = true).use { f ->
             f.begin()
             val claims = f.world.simpleAtoWorldData.depots.allFixedUnitAssignments()
-            val heads = f.world.allTrains.associate { it.id to it.publishedFrame!!.head }
+            val heads = f.world.allTrains.associate { it.id to it.frame!!.head }
             f.owner {
                 assertInstanceOf(TimetableControlTransferResult.Failure::class.java,
                     f.dispatcher.enterManualRoutedControl(f.world, f.train.id, "operator"))
@@ -558,7 +558,7 @@ class TimetableFormationDispatcherTest {
             assertEquals(0, f.preparations)
             assertEquals(2, f.world.allTrains.size)
             assertEquals(claims, f.world.simpleAtoWorldData.depots.allFixedUnitAssignments())
-            assertEquals(heads, f.world.allTrains.associate { it.id to it.publishedFrame!!.head })
+            assertEquals(heads, f.world.allTrains.associate { it.id to it.frame!!.head })
             assertTrue(f.world.simpleAtoWorldData.depots.unresolvedFormationChanges().isEmpty())
         }
     }
@@ -618,14 +618,14 @@ class TimetableFormationDispatcherTest {
             assertEquals(2,outputs.size)
             f.world.onOwnerForTest {
                 val displays=outputs.flatMap { f.dispatcher.unitDisplaysForTrain(f.world,it.id,"split",0) }.associateBy { it.unitId }
-                assertEquals(if(dynamic) f.train.publishedFrame.trainName else "D express",displays.getValue("unit-0").values["destination"].toString().trim('"'))
+                assertEquals(if(dynamic) f.train.frame.trainName else "D express",displays.getValue("unit-0").values["destination"].toString().trim('"'))
                 if(dynamic) assertEquals(kotlinx.serialization.json.JsonPrimitive(2), displays.getValue("unit-0").values["cars"])
-                assertEquals(if (wholeTrain) (if (dynamic) f.train.publishedFrame.trainName else "D express") else "E", displays.getValue("unit-1").values["destination"].toString().trim('"'))
+                assertEquals(if (wholeTrain) (if (dynamic) f.train.frame.trainName else "D express") else "E", displays.getValue("unit-1").values["destination"].toString().trim('"'))
                 val captured = f.dispatcher.captureUnitDisplays(f.world)
                 assertEquals(setOf("unit-0", "unit-1"), captured.map { it.unitId }.toSet())
                 assertEquals(outputs.map { it.id }.toSet(), captured.map { it.trainId }.toSet(), "held output needs no running duty to resolve its own context")
                 captured.forEach { context ->
-                    val actual = checkNotNull(f.world.getTrain(context.trainId)).publishedFrame!!
+                    val actual = checkNotNull(f.world.getTrain(context.trainId)).frame!!
                     assertEquals(actual.cars.map { it.carId }.toSet(), context.carIds.toSet())
                     assertEquals("split", context.timetableId)
                     assertEquals(displays.getValue(context.unitId).values, context.display!!.values)
@@ -704,7 +704,7 @@ class TimetableFormationDispatcherTest {
                 val result=TimetableValidator(f.world).validate(invalid)
                 assertFalse(result.isSuccess)
                 assertTrue(result.errors.any { "absent complete-unit slot" in it },result.errors.toString())
-                assertNull(f.train.controller)
+                assertNull(f.train.controllerForOperation())
             }
         }
     }
@@ -723,7 +723,7 @@ class TimetableFormationDispatcherTest {
                 val result=TimetableValidator(f.world).validate(table.copy(services=listOf(updated),operationalTrips=listOf(trip)))
                 assertFalse(result.isSuccess)
                 assertTrue(result.errors.any { "unrelated physical unit" in it },result.errors.toString())
-                assertNull(f.train.controller)
+                assertNull(f.train.controllerForOperation())
             }
         }
     }
@@ -739,7 +739,7 @@ class TimetableFormationDispatcherTest {
                 CoreTrain.create("unregistered", listOf(car), f.world).also { it.setLocation(head); it.commitMaintenancePlacement() }
             }
             f.world.onOwnerForTest {
-                f.world.basicWorldData.wayPoints.add(WayPoint("other-origin",otherRail.id,other.publishedFrame.head.arcLengthInAbMeters))
+                f.world.basicWorldData.wayPoints.add(WayPoint("other-origin",otherRail.id,other.frame.head.arcLengthInAbMeters))
                 f.world.basicWorldData.wayPoints.add(WayPoint("other-end",otherRail.id,80.0))
                 val table=checkNotNull(f.world.simpleAtoWorldData.timetables["split"])
                 val source=table.services.single()
@@ -759,7 +759,7 @@ class TimetableFormationDispatcherTest {
                 assertEquals("unrelated-run",run.currentRunId,run.toString())
                 assertNotEquals(TimetableServiceRunState.MANUAL_INTERVENTION,run.state,run.toString())
                 val display = run.unitDisplays.single()
-                assertEquals(other.composition.units.single().unitId, display.unitId)
+                assertEquals(other.frame.composition.units.single().unitId, display.unitId)
                 assertTrue(display.active)
                 assertNotEquals("trip", display.operationalTripId)
             }
@@ -844,9 +844,9 @@ class TimetableFormationDispatcherTest {
             signalRestrictionSnapshots = signals, inspectionRuntime = inspection,
             infrastructureDependencyService = dependencies,
             atoFactory = TimetableAtoFactory { selected, selectedWorld ->
-                atoCreationCarCounts += selected.cars.size
+                atoCreationCarCounts += requireNotNull(selected.frame).cars.size
                 SimpleATO(selected, selectedWorld,
-                    HandleTrainActuator(selected, Dynamics, List(selected.cars.size) { CarDynamics }, 9.8), profile,
+                    HandleTrainActuator(selected, Dynamics, List(requireNotNull(selected.frame).cars.size) { CarDynamics }, 9.8), profile,
                     inspection::maximumDeclaredLeadTimeSeconds)
             })
         init {
@@ -857,7 +857,7 @@ class TimetableFormationDispatcherTest {
             val cars = train.cars.map { it.id }
             cars.forEachIndexed { index, id -> depots.registerUnitControlCompatibility("unit-$index", "emu") }
             work.art1st.javarailways.simpleato.testing.TestSimpleATOWorldDataRegistry.setCandidateFacts(world, train.id, work.art1st.javarailways.simpleato.api.depot.TrainCandidateFacts("emu", emptySet(), 2.0, emptySet()))
-            world.basicWorldData.wayPoints.add(WayPoint("origin", rail.id, train.publishedFrame.head.arcLengthInAbMeters))
+            world.basicWorldData.wayPoints.add(WayPoint("origin", rail.id, train.frame.head.arcLengthInAbMeters))
             world.basicWorldData.wayPoints.add(WayPoint("end", rail.id, if (orientationCase) { if (sourceReversed xor outputReversed) 50.0 else 200.0 } else if (marginCrossesRail) 248.0 else if (newDuty) 180.0 else if (reverseOutputBranch) 2.0 else 120.0))
             world.basicWorldData.wayPoints.add(WayPoint("branch-end", rail.id, if (orientationCase) { if (sourceReversed xor outputReversed) 2.0 else 248.0 } else if (marginCrossesRail) 248.0 else 120.0))
             val first = TimetableFormationOutput("first", if (reverseOutputBranch) FormationOutputDisposition.Hold else FormationOutputDisposition.Duty("source"))
@@ -932,7 +932,7 @@ class TimetableFormationDispatcherTest {
                 val ids = peer.cars.map { it.id }
                 depots.registerUnitControlCompatibility("unit-peer", "emu")
                 work.art1st.javarailways.simpleato.testing.TestSimpleATOWorldDataRegistry.setCandidateFacts(world, peer.id, work.art1st.javarailways.simpleato.api.depot.TrainCandidateFacts("emu", emptySet(), 2.0, emptySet()))
-                world.basicWorldData.wayPoints.add(WayPoint("peer-origin", rail.id, peer.publishedFrame.head.arcLengthInAbMeters))
+                world.basicWorldData.wayPoints.add(WayPoint("peer-origin", rail.id, peer.frame.head.arcLengthInAbMeters))
                 val joinAction = if (measureTasks) listOf(TimetableStep.At(0, TimetableAction.TaskStart("join-task")),
                     TimetableStep.At(couplingEventTick, TimetableAction.Couple("join")), TimetableStep.At(couplingEventTick, TimetableAction.TaskEnd("join-task")))
                     else listOf(TimetableStep.At(couplingEventTick, TimetableAction.Couple("join")))

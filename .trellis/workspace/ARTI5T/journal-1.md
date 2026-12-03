@@ -1485,3 +1485,26 @@ Implemented view-relative fixed-speed passenger movement and stable carrier hand
 ### Next Steps
 
 - 未推送或部署；SSH/HTTPS/connector认证限制导致远端最新性未核实。
+
+
+## Session 48: 列车车辆帧与可选音效插件
+<!-- trellis-session: v=2 fp=56f4828ee64635ad -->
+
+**Date**: 2026-12-03
+**Task**: 列车车辆帧与可选音效插件
+**Package**: javarailways
+**Branch**: `codex/world-frame-publication`
+
+### Summary
+
+宿主发布同帧车辆资源并迁移状态读取；独立音效插件 fb8fa6f。宿主 3909 项通过、1 项跳过；音效 12 项通过；完成隔离 Folia 启停与有效及无效车包重载验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `42243ce3` | Separate live train operations from frame state and publish car package resources |
+
+### Status
+
+[OK] **Completed**

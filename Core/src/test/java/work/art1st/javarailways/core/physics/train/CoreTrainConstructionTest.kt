@@ -34,7 +34,7 @@ class CoreTrainConstructionTest {
         val extensions = ExtensionDataContainer<TrainExtension>()
         extensions.setExtensionDataAt(0, object : TrainExtension {
             override fun initialize(host: Train, savedExtensionData: Map<String, SerializableExtensionData>) {
-                observed = host.composition
+                observed = host.compositionForInitialization()
                 assertEquals(listOf(car.id), observed!!.units.single().carIds)
             }
             override fun save(): Pair<String, SerializableExtensionData>? = null
@@ -43,10 +43,10 @@ class CoreTrainConstructionTest {
         })
         val train = world.onOwnerForTest { CoreTrain("bootstrap-unit", listOf(car), world, emptyMap(), extensionDataContainer = extensions) }
         assertEquals(observed, train.composition)
-        assertNull(train.physicsSnapshot)
+        assertNull(train.frame)
         world.onOwnerForTest { train.commit() }
         assertEquals(observed, train.physicsSnapshotForTest.composition)
-        assertSame(world.latestWorldFrame().trains.single(), train.physicsSnapshot)
+        assertSame(world.latestWorldFrame().trains.single(), train.frame)
     }
 
     @Test
@@ -143,7 +143,7 @@ class CoreTrainConstructionTest {
                     assertEquals(listOf("front", "rear"), visibleUnits.map { it.unitId })
                     assertEquals(visibleUnits.size, visibleUnits.map { it.unitId }.distinct().size,
                         "a read-only fixed unit provider must never see two committed owners during initialization")
-                    assertEquals(listOf("rear"), host.composition.units.map { it.unitId })
+                    assertEquals(listOf("rear"), host.compositionForInitialization().units.map { it.unitId })
                     assertSame(host, world.getTrain(newId), "staging still reserves the exact train identity")
                     assertEquals(listOf(train), world.allTrains.toList())
                     if (fail) error("new host initialization failed")
@@ -165,7 +165,7 @@ class CoreTrainConstructionTest {
         } else {
             val separated = split.get(5, TimeUnit.SECONDS)
             assertEquals(listOf("front"), train.composition.units.map { it.unitId })
-            assertEquals(listOf("rear"), separated.composition.units.map { it.unitId })
+            assertEquals(listOf("rear"), requireNotNull(separated.frame).composition.units.map { it.unitId })
             assertEquals(listOf("front", "rear"), old.units.map { it.unitId })
             assertEquals(2, world.allTrains.size)
             assertEquals(setOf("front", "rear"), world.allTrains.flatMap { it.composition.units }.map { it.unitId }.toSet())
@@ -196,9 +196,9 @@ class CoreTrainConstructionTest {
             val separated = split.get(5, TimeUnit.SECONDS)
             assertEquals("internal-source", train.composition.units.single().unitId)
             assertEquals(listOf("car-0"), train.composition.units.single().carIds)
-            assertEquals("internal-separated", separated.composition.units.single().unitId)
-            assertEquals(canonical.filter { it != "car-0" }, separated.composition.units.single().carIds)
-            assertEquals(canonicalReversed, separated.composition.units.single().isReversedIn(listOf("car-1", "car-2")))
+            assertEquals("internal-separated", requireNotNull(separated.frame).composition.units.single().unitId)
+            assertEquals(canonical.filter { it != "car-0" }, requireNotNull(separated.frame).composition.units.single().carIds)
+            assertEquals(canonicalReversed, requireNotNull(separated.frame).composition.units.single().isReversedIn(listOf("car-1", "car-2")))
             assertEquals(original, composition)
         }
     }
@@ -213,7 +213,7 @@ class CoreTrainConstructionTest {
             override fun splitBefore(carId: String, newId: String): TrainExtension = object : TrainExtension {
                 override fun initialize(host: Train, savedExtensionData: Map<String, SerializableExtensionData>) {
                     assertEquals(listOf(source), world.allTrains.toList())
-                    assertEquals(newId, host.composition.units.single().unitId)
+                    assertEquals(newId, host.compositionForInitialization().units.single().unitId)
                     assertThrows(IllegalArgumentException::class.java) {
                         world.validateDefaultTrainCreationIdentity(newId)
                     }
@@ -239,7 +239,7 @@ class CoreTrainConstructionTest {
         world.onOwnerForTest { world.physicsCoordinator.drainBetweenFramesOperations() }
         val suffix = split.get(5, TimeUnit.SECONDS)
         assertEquals(1, checked.get())
-        assertEquals("reserved-suffix", suffix.composition.units.single().unitId)
+        assertEquals("reserved-suffix", requireNotNull(suffix.frame).composition.units.single().unitId)
         assertEquals(2, world.allTrains.size)
     }
 
@@ -385,7 +385,7 @@ class CoreTrainConstructionTest {
         assertRailEnds(rail, original.head, original.tail)
         assertSame(originalFrame, original.physicsSnapshotForTest)
         assertSame(originalFrame, world.drainPublishedTrainFrames().single())
-        assertSame(controller, original.controller)
+        assertSame(controller, original.controllerForOperation())
         assertSame(originalCar, original.cars.single())
         assertSame(original, originalCar.train)
         assertEquals(originalBogieLocations, originalCar.bogies.map { it.location })
@@ -474,8 +474,8 @@ class CoreTrainConstructionTest {
             assertRailEnds(rail, original.head, original.tail)
             assertEquals(RailObjectLifecycleState.REMOVED, failedTrain.head.lifecycleState)
             assertEquals(RailObjectLifecycleState.REMOVED, failedTrain.tail.lifecycleState)
-            assertNull(failedTrain.controller)
-            assertSame(originalController, original.controller)
+            assertNull(failedTrain.controllerForOperation())
+            assertSame(originalController, original.controllerForOperation())
             assertSame(originalFrame, original.physicsSnapshotForTest)
             assertSame(originalFrame, world.drainPublishedTrainFrames().single())
             assertEquals(bogieLocations, car.bogies.map { it.location })
@@ -489,7 +489,7 @@ class CoreTrainConstructionTest {
             assertSame(retry, world.getTrain("Failed"))
             assertSame(car, retry.cars.single())
             assertSame(retry, car.train)
-            assertNull(retry.physicsSnapshot)
+            assertNull(retry.frame)
             assertRailEnds(rail, original.head, original.tail, retry.head, retry.tail)
             step(world)
             assertEquals("failed-id", retry.physicsSnapshotForTest.trainId)

@@ -6,7 +6,7 @@ import work.art1st.javarailways.core.api.util.annotation.AsyncEventApi
 /**
  * Synchronous notification on the worker before this train's work for an epoch. Also delivered
  * for frozen and uncontrolled trains. Listeners on different workers can run concurrently.
- * [Train.physicsSnapshot] reads the latest committed world snapshot. Listeners observe the train
+ * [Train.frame] reads the latest committed world snapshot. Listeners observe the train
  * under the physics-worker access rules and must return before this train's work can begin.
  * Movement remains under the train controller's authority.
  *

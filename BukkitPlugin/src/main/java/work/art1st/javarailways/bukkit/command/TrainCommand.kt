@@ -110,7 +110,7 @@ object TrainCommand {
         val train = findDrivenTrain(sender, world) ?: run {
             sender.sendMessage("请先坐在驾驶座上"); return true
         }
-        val expectedController = train.controller
+        val expectedController = train.controllerForOperation()
         val manager = BukkitPlugin.INSTANCE.trainControlManager
         val expectedSession = manager.sessionFor(train)
         val playerId = sender.uniqueId
@@ -120,7 +120,7 @@ object TrainCommand {
         reportControllerOperation(sender, world.physicsCoordinator.submitBetweenFrames {
             try {
                 check(pendingCouplingEntries[playerId] === request && world.getTrain(train.id) === train &&
-                    train.controller === expectedController && manager.sessionFor(train) === expectedSession) {
+                    train.controllerForOperation() === expectedController && manager.sessionFor(train) === expectedSession) {
                     "驾驶员或控制器已变化，请重新请求"
                 }
                 when (val result = world.couplingModes.enter(train.id, targetId)) {
@@ -157,7 +157,7 @@ object TrainCommand {
                 reportControllerOperation(sender, (world as CoreWorld).physicsCoordinator.submitBetweenFrames {
                     try {
                         check(pendingAtpAcknowledgements[playerId] === request &&
-                            world.getTrain(train.id) === train && train.controller === controller &&
+                            world.getTrain(train.id) === train && train.controllerForOperation() === controller &&
                             (if (session != null) manager.sessionFor(train) === session && session.playerId == playerId
                              else playerControllers[playerId] === controller)) { "驾驶员或控制器已变化，请重新请求" }
                         if (train.acknowledgeAtp()) listOf("已请求解除 ATP；下一次安全检查通过且停车后解除")
@@ -288,7 +288,7 @@ object TrainCommand {
         val newName = args[1]
         return try {
             world.physicsCoordinator.submitBetweenFrames {
-                require(train.controller == null) {
+                require(train.controllerForOperation() == null) {
                     "列车 ${train.name} 正被控制或分配给 service，不能重命名"
                 }
                 require(world.simpleAtoWorldDataOrNull?.depots?.allFixedUnitAssignments()
@@ -392,7 +392,7 @@ object TrainCommand {
 
                 onFailure { coreWorld.basicWorldDataOrNull?.trainSpeedProfiles?.remove(train.id) }
                 publish()
-                val frame = checkNotNull(train.physicsSnapshot)
+                val frame = checkNotNull(train.frame)
                 val head = checkNotNull(frame.head.locationIn(coreWorld))
                 val tail = checkNotNull(frame.tail.locationIn(coreWorld))
                 val messages = buildList {
@@ -473,10 +473,10 @@ object TrainCommand {
         }
 
         val playerId = sender.uniqueId
-        val expectedController = train.controller
+        val expectedController = train.controllerForOperation()
         val initialHandle = args.firstOrNull()
         reportControllerOperation(sender, coreWorld.physicsCoordinator.submitBetweenFrames {
-            check(coreWorld.getTrain(train.id) === train && train.controller === expectedController &&
+            check(coreWorld.getTrain(train.id) === train && train.controllerForOperation() === expectedController &&
                 playerControllers[playerId] == null) { "列车或驾驶员控制状态已变化，请重试" }
             val (controlConfig, carControls) = resolveControlProfile(train)
             val initialSpeedMetersPerSecond = if (train.movementHeld) 0.0 else expectedController?.speed ?: 0.0
@@ -485,7 +485,7 @@ object TrainCommand {
                 BukkitPlugin.INSTANCE.physicsConfig.track.gravityMetersPerSecondSquared,
                 initialSpeedMetersPerSecond = initialSpeedMetersPerSecond,
                 profileResolver = { car -> car.carRendererOrNull?.resolveCarControl() },
-                initialDeviceSource = train.controller as? work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
+                initialDeviceSource = train.controllerForOperation() as? work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
             )
             train.setController(controller)
             playerControllers[playerId] = controller
@@ -517,7 +517,7 @@ object TrainCommand {
         val train = controller.controlledTrain as CoreTrain
         reportControllerOperation(sender, train.world.physicsCoordinator.submitBetweenFrames {
             check(playerControllers[playerId] === controller && train.world.getTrain(train.id) === train &&
-                train.controller === controller) { "控制器已变化，请重试" }
+                train.controllerForOperation() === controller) { "控制器已变化，请重试" }
             train.setController(null)
             playerControllers.remove(playerId, controller)
             listOf("控制器已断开连接")
@@ -553,7 +553,7 @@ object TrainCommand {
         if (handle == null) {
             sender.sendMessage("用法: /jr train handle <P1..P5|N|B1..B7|EB>")
             sender.sendMessage("当前手柄: ${controller.handle}")
-            val speed = controller.controlledTrain.physicsSnapshot?.speedMetersPerSecond
+            val speed = controller.controlledTrain.frame?.speedMetersPerSecond
             val speedLabel = speed?.let { "%.2f m/s".format(it) } ?: "暂无数据"
             sender.sendMessage("当前速度: $speedLabel")
             sender.sendMessage("当前加速度: ${"%.3f".format(controller.acceleration)} m/s²")
@@ -838,7 +838,7 @@ object TrainCommand {
         val train = controller?.controlledTrain ?: nearestTrain
         if (train != null) {
             val (frame, headMessages) = BukkitThreadGuardBridge.runInSimulationContext(train.world) {
-                val frame = train.physicsSnapshot
+                val frame = train.frame
                 val headMessages = frame?.head?.let { position ->
                     val head = position.locationIn(train.world) ?: return@let null
                     val arc = head.arcLengthIn(position.facing)
@@ -936,9 +936,9 @@ object TrainCommand {
             }
             controller.coast()
             playerControllers.remove(playerId)
-            if (train.controller === controller) train.setController(null)
+            if (train.controllerForOperation() === controller) train.setController(null)
         }
-        val activeController = train.controller
+        val activeController = train.controllerForOperation()
         if (activeController is SimpleATO) {
             return AtoNavigationControlPreparation(releasedController = controller)
         }
@@ -960,7 +960,7 @@ object TrainCommand {
         controller: TrainController?
     ) {
         train.world.physicsCoordinator.ensureBetweenFrames("TrainCommand.restoreAfterFailedAtoNavigation")
-        if (controller == null || train.controller != null) return
+        if (controller == null || train.controllerForOperation() != null) return
         train.setController(controller)
         if (controller is RealisticManualController) {
             playerControllers[playerId] = controller
@@ -991,7 +991,7 @@ object TrainCommand {
 internal fun carIdForTrain(trainId: String, index: Int): String = "$trainId-car-$index"
 
 internal fun trainIdentityLabel(train: Train): String =
-    if (train.name == train.id) train.name else "${train.name} [${train.id}]"
+    train.registeredName().let { name -> if (name == train.id) name else "$name [${train.id}]" }
 
 /** An explicit ID is authoritative: a typo must never target a nearby train. */
 internal fun selectTrainForDeletion(

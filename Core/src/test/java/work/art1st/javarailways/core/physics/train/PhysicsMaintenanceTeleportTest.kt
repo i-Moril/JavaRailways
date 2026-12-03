@@ -199,7 +199,7 @@ class PhysicsMaintenanceTeleportTest {
             @HandlesEvent
             fun switched(event: TrainSwitchDirectionEvent) {
                 if (event.train !== train) return
-                observedFrame = event.train.physicsSnapshot
+                observedFrame = event.train.frame
                 reentrantFailure = runCatching {
                     event.train.teleport(RailPositionSnapshot(rail.id, ViewDirection.BA, 150.0))
                 }.exceptionOrNull()

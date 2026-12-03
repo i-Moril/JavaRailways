@@ -117,20 +117,20 @@ class NativeBodySpeedLimitsTest {
     @Test
     fun `empty body is unavailable and manual composition captures only one physical frame`() {
         withFixture(false) { f ->
-            val frame = f.train.physicsSnapshotForTest
-            val empty = TrainFrameSnapshot.create(frame.trainId, frame.trainName, frame.revision, frame.physicsEpoch,
-                frame.speedMetersPerSecond, frame.derailed, frame.reversed, frame.cars, frame.head, frame.tail,
-                frame.occupiedIntervals, emptyList(), frame.sweptSpans, frame.headTraversal, frame.tailTraversal)
+            val captured = f.train.physicsSnapshotForTest
+            val empty = TrainFrameSnapshot.create(captured.trainId, captured.trainName, captured.revision, captured.physicsEpoch,
+                captured.speedMetersPerSecond, captured.derailed, captured.reversed, captured.cars, captured.head, captured.tail,
+                captured.occupiedIntervals, emptyList(), captured.sweptSpans, captured.headTraversal, captured.tailTraversal)
             assertThrows(IllegalStateException::class.java) { nativeBodySpeedLimits(f.train, empty) }
-            val missingBody = object : Train by f.train { override val physicsSnapshot = empty }
+            val missingBody = object : Train by f.train { override val frame = empty }
             assertThrows(IllegalStateException::class.java) {
                 manualProtectionFrame(missingBody, f.actuator.controlCapabilities(0.0))
             }
             var reads = 0
             val singleFrame = object : Train by f.train {
-                override val physicsSnapshot: TrainFrameSnapshot get() {
+                override val frame: TrainFrameSnapshot get() {
                     check(++reads == 1) { "second physical sample" }
-                    return frame
+                    return captured
                 }
             }
             assertCurrentBodyLimit(manualProtectionFrame(singleFrame, f.actuator.controlCapabilities(0.0)), f.short, true)

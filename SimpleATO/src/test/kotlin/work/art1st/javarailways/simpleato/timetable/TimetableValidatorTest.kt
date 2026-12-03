@@ -720,6 +720,6 @@ class TimetableValidatorTest {
         assertTrue(start is TimetableServiceStartResult.Failure)
         assertFalse(coordinator.isStalled)
         assertEquals(null, dispatcher.status(TimetableServiceRunId(timetable.id, "service")))
-        assertEquals(null, train.controller)
+        assertEquals(null, train.controllerForOperation())
     }
 }

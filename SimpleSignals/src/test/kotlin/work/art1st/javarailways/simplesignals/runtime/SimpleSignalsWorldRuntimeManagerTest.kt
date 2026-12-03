@@ -6829,7 +6829,7 @@ class SimpleSignalsWorldRuntimeManagerTest {
                 TimetableDispatcher(contextProvider, runtime.signalRestrictions, runtime.inspectionRuntime, dependencies,
                     atoFactory = TimetableAtoFactory { train, world ->
                         SimpleATO(train, world, HandleTrainActuator(train, TrainControlConfig(),
-                            train.cars.map { CarControlConfig() }, 9.81), AtoSafetyProfile(),
+                            train.carsForOperation().map { CarControlConfig() }, 9.81), AtoSafetyProfile(),
                             runtime.inspectionRuntime::maximumDeclaredLeadTimeSeconds)
                     })
             })
@@ -7162,7 +7162,7 @@ class SimpleSignalsWorldRuntimeManagerTest {
             val selected = simulation.runtime.protectionRouteSelectionSnapshot()!!.selections.getValue("test:actual-entry")
             assertEquals("test:actual-protection-route", selected.routeId)
             assertTrue(selected.routeReady, selected.toString())
-            val ato = world.allTrains.single().controller as work.art1st.javarailways.simpleato.controller.SimpleATO
+            val ato = world.allTrains.single().controllerForOperation() as work.art1st.javarailways.simpleato.controller.SimpleATO
             assertTrue(ato.runtimeDiagnostics.permittedSpeedMetersPerSecond > 2.0)
             assertTrue(simulation.runtime.sectionSignalSnapshot()!!.states
                 .getValue("test:actual-protection-signal").effectiveSpeedLimitMetersPerSecond.let { it == null || it > 0.0 })

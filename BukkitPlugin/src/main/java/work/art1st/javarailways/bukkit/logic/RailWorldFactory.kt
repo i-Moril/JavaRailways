@@ -143,7 +143,7 @@ object RailWorldFactory {
             couplingControlReleased = couplingControlReleased,
             candidateFacts = { train ->
                 work.art1st.javarailways.simpleato.api.depot.TrainCandidateFacts.fromCars(
-                    train.cars.associate { car -> car.id to (car.carRendererOrNull?.resolveCandidateFacts()
+                    train.carsForOperation().associate { car -> car.id to (car.carRendererOrNull?.resolveCandidateFacts()
                         ?: work.art1st.javarailways.simpleato.api.depot.TrainCandidateFacts(null, emptySet(), null, emptySet())) }
                 )
             },
@@ -211,7 +211,7 @@ object RailWorldFactory {
                             world,
                             HandleTrainActuator(train, trainProfile, carProfiles, gravity,
                                 profileResolver = { car -> car.carRendererOrNull?.resolveCarControl() },
-                                initialDeviceSource = train.controller as? work.art1st.javarailways.basic.api.ato.DynamicsProfileSource),
+                                initialDeviceSource = train.controllerForOperation() as? work.art1st.javarailways.basic.api.ato.DynamicsProfileSource),
                             profile,
                             inspectionRuntime::maximumDeclaredLeadTimeSeconds
                         )

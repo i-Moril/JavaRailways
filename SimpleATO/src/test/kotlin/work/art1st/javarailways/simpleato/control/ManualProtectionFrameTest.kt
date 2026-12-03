@@ -120,7 +120,7 @@ class ManualProtectionFrameTest {
                 val rail = world.createRailForTest(straight(0.0, 150.0))
                 val train = createTrainWithConfig("manual-missing-body", rail, world, listOf(10.0, 10.0))
                 val missing = object : Train by train {
-                    override val physicsSnapshot: TrainFrameSnapshot? get() = null
+                    override val frame: TrainFrameSnapshot? get() = null
                 }
                 val equipment = ReferenceEquipmentFixture()
                 val capabilities = VehicleControlCapabilityModel(equipment.profile, equipment.cars, 9.80665)

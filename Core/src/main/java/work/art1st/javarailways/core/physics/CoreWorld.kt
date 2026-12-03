@@ -31,6 +31,7 @@ import work.art1st.javarailways.core.api.physics.rail.RailwayOccupancySnapshot
 import work.art1st.javarailways.core.api.physics.train.Train
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveImpl
 import work.art1st.javarailways.core.physics.rail.curve.ReversedCurve
+import work.art1st.javarailways.core.api.physics.train.CarFrameSnapshot
 import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import work.art1st.javarailways.core.api.util.annotation.MainThread
 import work.art1st.javarailways.core.api.util.plugin.Extendable
@@ -440,7 +441,7 @@ class CoreWorld(
         if (trains.remove(train.id, train)) {
             publishedTrainFrames.remove(train.id)
         }
-        trainsByName.remove(train.name, train)
+        trainsByName.remove(train.registeredName(), train)
         (train as? CoreTrain)?.retirePublicationOwnership()
     }
 
@@ -1694,6 +1695,16 @@ class CoreWorld(
     internal fun physicsSnapshotOf(train: CoreTrain): TrainFrameSnapshot? =
         publishedWorld.framesByStream[train.publicationStreamId]
 
+    /** Structural transfer can change the live owner before its world frame commits. */
+    internal fun physicsSnapshotOf(car: CoreCar, owner: CoreTrain?): CarFrameSnapshot? {
+        val publication = publishedWorld
+        val candidate = owner?.let { publication.framesByStream[it.publicationStreamId] }
+        candidate?.cars?.firstOrNull { it.properties === car.properties }?.let { return it }
+        return publication.frame.trains.firstNotNullOfOrNull { train ->
+            train.cars.firstOrNull { it.properties === car.properties }
+        }
+    }
+
     internal fun sweptOccupancyStats(): Pair<Int, Int> =
         sweptOccupancy.spanCount to sweptOccupancy.bucketReferenceCount
 
@@ -1777,7 +1788,7 @@ class CoreWorld(
     ): work.art1st.javarailways.core.api.physics.train.FormationMovementHoldRestoration {
         physicsCoordinator.ensureBetweenFrames("CoreWorld.restoreFormationMovementHold")
         val train = getTrain(trainId)
-        val frame = train?.physicsSnapshot
+        val frame = train?.frame
         return if (expectedCarIds.isEmpty() || expectedCarIds.any(String::isBlank) ||
             expectedCarIds.distinct().size != expectedCarIds.size || train == null ||
             train.cars.map { it.id } != expectedCarIds ||
@@ -1803,7 +1814,7 @@ class CoreWorld(
     /** Enqueues the current immutable frame after an explicit command-side train commit. */
     fun publishCurrentTrainFrame(trainId: String): Boolean {
         val train = getTrain(trainId) ?: return false
-        val frame = train.physicsSnapshot ?: return false
+        val frame = train.frame ?: return false
         publishTrainFrame(frame)
         return true
     }

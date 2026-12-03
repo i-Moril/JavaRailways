@@ -576,7 +576,7 @@ public final class SignalApiConsumerPlugin extends JavaPlugin {
         work.art1st.javarailways.core.api.physics.train.Train train,
         work.art1st.javarailways.core.api.control.TrainController replacement
     ) {
-        var previous = train.getController();
+        var previous = train.controllerForOperation();
         train.setController(replacement);
         train.setController(null);
         return previous;
@@ -695,7 +695,7 @@ public final class SignalApiConsumerPlugin extends JavaPlugin {
     private static InspectionClearanceSnapshot compileClearanceValues(
         work.art1st.javarailways.core.api.physics.train.Train train, RailwayStateStamp stamp, RouteSnapshot route
     ) {
-        var frame = train.getPhysicsSnapshot(); // Null explicitly means no physical clearance proof.
+        var frame = train.getFrame(); // Null explicitly means no physical clearance proof.
         if (frame != null) Objects.requireNonNull(frame.getBodyTraversal());
         return new InspectionClearanceSnapshot("example.signaladdon:main", train.getId(), stamp,
             FrozenRouteBinding.from(route), List.of(new InspectionEntryClearanceState(

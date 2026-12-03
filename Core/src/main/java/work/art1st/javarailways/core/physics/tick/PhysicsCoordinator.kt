@@ -621,8 +621,8 @@ class PhysicsCoordinator(
         val pair = CollisionPair.of(train.id, other.id)
         val first = if (train.id == pair.firstTrainId) train else other
         val second = if (first === train) other else train
-        val firstFrame = first.physicsSnapshot ?: return false
-        val secondFrame = second.physicsSnapshot ?: return false
+        val firstFrame = first.frame ?: return false
+        val secondFrame = second.frame ?: return false
         trainsPendingCollision.add(pair.firstTrainId)
         trainsPendingCollision.add(pair.secondTrainId)
 
@@ -803,7 +803,7 @@ class PhysicsCoordinator(
             AsyncTickThreadMarker.runInAsyncTickContext {
                 controlledSteps.forEach { detectSweptCollision(it.train) }
             }
-            val steps = controlledSteps + attachedWorld.allTrains.filter { it.controller == null }.map {
+            val steps = controlledSteps + attachedWorld.allTrains.filter { it.controllerForOperation() == null }.map {
                 TrainPhysicsStep(it, null)
             }
             val batches = partition(steps, workerCount)

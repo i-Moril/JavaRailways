@@ -173,7 +173,7 @@ class RollingStationAdmissionTest {
             signalRestrictionSnapshots = signals, inspectionRuntime = inspection,
             infrastructureDependencyService = acceptingInfrastructureDependencyService(),
             atoFactory = TimetableAtoFactory { train, owningWorld -> SimpleATO(train, owningWorld,
-                HandleTrainActuator(train, Dynamics, List(train.cars.size) { CarDynamics }, 9.8),
+                HandleTrainActuator(train, Dynamics, List(requireNotNull(train.frame).cars.size) { CarDynamics }, 9.8),
                 profile, inspection::maximumDeclaredLeadTimeSeconds) })
         init {
             world.onOwnerForTest {

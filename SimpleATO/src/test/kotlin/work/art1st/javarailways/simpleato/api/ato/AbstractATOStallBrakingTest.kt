@@ -132,7 +132,7 @@ class AbstractATOStallBrakingTest {
             f.world.withPhysicsStalled {
                 assertEquals(PhysicsCoordinatorStatus.STALLED, f.physics.status)
                 repeat(3) { f.step() }
-                assertSame(frame, train.physicsSnapshot)
+                assertSame(frame, train.frame)
                 assertEquals(steps, actuator.commands.size)
             }
         }
@@ -189,13 +189,13 @@ class AbstractATOStallBrakingTest {
             if (failure == "actuator") actuator.failStep = true else ato.failBoundary = true
             assertThrows(ExecutionException::class.java) { f.step() }
             assertEquals(PhysicsCoordinatorStatus.STALLED, f.physics.status)
-            assertSame(frame, train.physicsSnapshot)
+            assertSame(frame, train.frame)
             assertEquals(lifetime, ato.lifetimeTravelDistanceMeters)
             assertEquals(0, actuator.freezes)
         }
 
     private fun assertFrameVelocity(train: Train) {
-        val frame = requireNotNull(train.physicsSnapshot)
+        val frame = requireNotNull(train.frame)
         frame.cars.forEach { car ->
             assertEquals(frame.speedMetersPerSecond, car.state.velocityX, 1e-9)
             car.bogies.forEach { assertEquals(frame.speedMetersPerSecond, it.velocityX, 1e-9) }

@@ -52,10 +52,10 @@ class WorldEventTest {
                                 PassSignalEvent(first, signal),
                                 DerailEvent(first, "fixture"),
                                 TrainSwitchDirectionEvent(first),
-                                TrainLinkEvent(first, second, TrainEndSide.A, TrainEndSide.B, 0.5, 0.0, first.physicsSnapshotForTest.head, second.physicsSnapshotForTest.head, second),
+                                TrainLinkEvent(first, second, TrainEndSide.A, TrainEndSide.B, 0.5, 0.0, first.physicsSnapshotForTest.head, second.physicsSnapshotForTest.head, second, first.isReversed, second.isReversed),
                                 TrainLinkSuccessEvent(first, second, first, second, TrainEndSide.A, TrainEndSide.B,
                                     first.cars.map { it.id }, second.cars.map { it.id }, false, false),
-                                TrainSplitEvent(first, first.cars.last().id, "separated"),
+                                TrainSplitEvent(first, first.cars.last().id, "separated", first.isReversed),
                                 TrainSplitSuccessEvent(first, second, first.cars.last().id, first.cars.map { it.id }, false)
                             )
                             events.forEach { event ->

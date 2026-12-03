@@ -71,7 +71,7 @@ class AdmittedSpeedPhysicalIntegrationTest {
                             })
                         val started = world.onOwnerForTest { dispatcher.startService(world, "speed", "service") }
                         assertTrue(started is TimetableServiceStartResult.Started, started.toString())
-                        val ato = train.controller as SimpleATO
+                        val ato = train.controllerForOperation() as SimpleATO
                         physics.start()
                         fun tick() {
                             physics.stepSimulation(50.0).await()

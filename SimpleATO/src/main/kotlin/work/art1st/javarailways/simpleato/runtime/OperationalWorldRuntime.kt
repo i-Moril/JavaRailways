@@ -59,7 +59,7 @@ class OperationalWorldRuntime private constructor(
         world.publishPendingDerailEvents()
         speedMonitor?.drainRequests(physicsEpoch).orEmpty().forEach { request ->
             val train = world.getTrain(request.trainId) ?: return@forEach
-            if (train.physicsSnapshot?.physicsEpoch == request.observedPhysicsEpoch) train.derail(request.reason)
+            if (train.frame?.physicsEpoch == request.observedPhysicsEpoch) train.derail(request.reason)
         }
         beforeDispatcher()
         couplingRuntime?.tick()
@@ -120,7 +120,7 @@ class OperationalWorldRuntime private constructor(
                     runtime.atoCoordinator, dispatcherFactory(runtime), signal, restrictions, inspection,
                     basic.railObjects, basic.safetyInterlock,
                     depots = work.art1st.javarailways.simpleato.api.depot.DepotStore {
-                        world.allTrains.flatMap { train -> train.composition.units.map { unit ->
+                        world.allTrains.flatMap { train -> requireNotNull(train.frame).composition.units.map { unit ->
                             work.art1st.javarailways.simpleato.api.depot.FixedEmuUnit(unit.unitId, unit.carIds)
                         } }
                     },

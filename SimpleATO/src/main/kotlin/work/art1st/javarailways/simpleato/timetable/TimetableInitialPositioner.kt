@@ -34,16 +34,16 @@ class TimetableInitialPositioner(private val world: World) {
                 timetable.initialPositions.forEachIndexed { index, constraint ->
                     val label = "timetable ${timetable.id} initial position #$index"
                     val matchingTrains = world.allTrains.asSequence()
-                        .filter { it.id !in usedTrainIds && constraint.trainSelector.matches(it.name) }
-                        .sortedWith(compareBy<Train>({ it.name }, { it.id }))
+                        .filter { it.id !in usedTrainIds && constraint.trainSelector.matches(it.registeredName()) }
+                        .sortedWith(compareBy<Train>({ it.registeredName() }, { it.id }))
                         .toList()
                     require(matchingTrains.isNotEmpty()) {
                         "$label has no unused train matching its selector"
                     }
-                    val trains = matchingTrains.filter { it.controller == null }
+                    val trains = matchingTrains.filter { it.controllerForOperation() == null }
                     require(trains.isNotEmpty()) {
                         val controlled = matchingTrains.joinToString { train ->
-                            "${train.name}(${train.controller!!::class.java.simpleName})"
+                            "${train.registeredName()}(${train.controllerForOperation()!!::class.java.simpleName})"
                         }
                         "$label cannot move controlled train(s): $controlled; " +
                             "release manual/ATO control before resetting the timetable"
@@ -121,7 +121,7 @@ class TimetableInitialPositioner(private val world: World) {
     }
 
     private fun isAt(train: Train, target: RailPositionSnapshot): Boolean {
-        val head = requireNotNull(train.physicsSnapshot) {
+        val head = requireNotNull(train.frame) {
             "train ${train.id} has no published physical frame"
         }.head
         return head.railId == target.railId && head.facing == target.facing &&
@@ -135,7 +135,7 @@ class TimetableInitialPositioner(private val world: World) {
                 train.occupiedIntervalsAt(target.location)
             } catch (failure: IllegalArgumentException) {
                 throw IllegalStateException(
-                    "cannot place train ${train.name} at ${target.wayPoint.id}: ${failure.message}",
+                    "cannot place train ${train.registeredName()} at ${target.wayPoint.id}: ${failure.message}",
                     failure
                 )
             }
@@ -145,7 +145,7 @@ class TimetableInitialPositioner(private val world: World) {
         val trains = world.allTrains.toList()
         val selectedIds = placements.mapTo(HashSet()) { it.train.id }
         val intervals = trains.associate { train ->
-            train.id to (targetIntervals[train.id] ?: requireNotNull(train.physicsSnapshot) {
+            train.id to (targetIntervals[train.id] ?: requireNotNull(train.frame) {
                 "train ${train.id} has no published physical frame"
             }.occupiedIntervals)
         }
@@ -155,7 +155,7 @@ class TimetableInitialPositioner(private val world: World) {
             if (first.id !in selectedIds && second.id !in selectedIds) continue
             check(intervals.getValue(first.id).none { a ->
                 intervals.getValue(second.id).any { b -> a.overlaps(b) }
-            }) { "initial placement overlaps trains ${first.name} and ${second.name}" }
+            }) { "initial placement overlaps trains ${first.registeredName()} and ${second.registeredName()}" }
         }
         moves.forEach { (train, target) -> train.teleport(target.location) }
     }

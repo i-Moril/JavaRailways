@@ -1118,7 +1118,7 @@ class SimpleATOTest {
                 repeat(5) { physics.stepSimulation(50.0).await() }
                 assertTrue(fixture.train.physicsSnapshotForTest.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
                 assertTrue(fixture.data.trainDynamicsHistory.latest(fixture.train) != null)
-                assertSame(fixture.ato, fixture.train.controller)
+                assertSame(fixture.ato, fixture.train.controllerForOperation())
                 assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
             } finally { first.close(); second.close() }
         }
@@ -1253,7 +1253,7 @@ class SimpleATOTest {
         }
         tickAndPublish(fixture.ato, 0.0)
         assertEquals(if (submitNext) 2L else null, fixture.ato.currentMission?.revision)
-        assertSame(fixture.ato, fixture.train.controller)
+        assertSame(fixture.ato, fixture.train.controllerForOperation())
         assertTrue(fixture.ato.runtimeDiagnostics.constraints.any { it.contains("retained-external") })
         assertFalse(fixture.coordinator.isStalled, fixture.coordinator.lastStall.toString())
     }

@@ -759,9 +759,10 @@ class TimetableDispatcher(
         }
         val train = world.getTrain(trainId)
             ?: return startupFailure("train not found: $trainId")
-        if (train.isDerailed) return startupFailure("train is derailed: $trainId")
+        val startFrame = train.frame ?: return startupFailure("train $trainId has no physics snapshot")
+        if (startFrame.derailed) return startupFailure("train is derailed: $trainId")
 
-        val existingController = train.controller
+        val existingController = train.controllerForOperation()
         if (existingController != null && existingController !is SimpleATO) {
             val reason = "train already has another controller: $trainId"
             if (runs.values.any { it.train.id == trainId && it.isStoredTerminal() }) {
@@ -859,7 +860,7 @@ class TimetableDispatcher(
         }
         run.unitAssignmentId = replaceableTrainRuns.singleOrNull()?.takeUnless { it.storageCompleted }?.unitAssignmentId ?: run.instanceId
         try {
-            world.simpleAtoWorldData.depots.claimFixedFormation(train.id, train.cars.map { it.id }, run.unitAssignmentId)
+            world.simpleAtoWorldData.depots.claimFixedFormation(train.id, startFrame.cars.map { it.carId }, run.unitAssignmentId)
         } catch (failure: IllegalArgumentException) {
             if (existingController == null) train.setController(null)
             return startupFailure("train unit ownership is unavailable: ${failure.message}")
@@ -934,7 +935,7 @@ class TimetableDispatcher(
             )
         val resolved = when (val result = StationCallResolver(world).resolve(
             request,
-            trainLengthMeters = run.train.cars.sumOf { it.length },
+            trainLengthMeters = requireNotNull(run.train.frame).cars.sumOf { it.lengthMeters },
             requiredStartDirection = missionStartDirection,
             retainedRoute = stationCallRoutePrefix(world, request.origin.id, call,
                 run.currentRuntime.mission.legs.map { it.operatingTargetPrefix ?: it.plannedRoute.expandedRoute })
@@ -1099,7 +1100,7 @@ class TimetableDispatcher(
             return TimetableControlTransferResult.Failure(it)
         }
         cancelStationCallForControlTransfer(run)
-        if (run.train.controller === run.ato) run.train.setController(null)
+        if (run.train.controllerForOperation() === run.ato) run.train.setController(null)
         run.controlTransferOwner = transferOwner
         run.controlMode = TimetableControlMode.MANUAL_ROUTED
         run.message = "MANUAL_ROUTED by $transferOwner; Dispatcher route assistance remains active"
@@ -1117,7 +1118,7 @@ class TimetableDispatcher(
         val run = runs.values.firstOrNull {
             it.train.id == trainId && it.controlMode == TimetableControlMode.MANUAL_ROUTED
         } ?: return false
-        if (run.controlTransferOwner != transferOwner || run.train.controller !== controller) {
+        if (run.controlTransferOwner != transferOwner || run.train.controllerForOperation() !== controller) {
             return false
         }
         run.manualController = controller
@@ -1195,7 +1196,7 @@ class TimetableDispatcher(
             return TimetableControlTransferResult.Failure(it)
         }
         cancelStationCallForControlTransfer(run)
-        if (run.train.controller === run.ato) run.train.setController(null)
+        if (run.train.controllerForOperation() === run.ato) run.train.setController(null)
         run.controlTransferOwner = transferOwner
         run.train.world.simpleAtoWorldData.controlRuntime.detachProtectionSource(run.train)
         run.controlMode = TimetableControlMode.FULL_MANUAL
@@ -1264,7 +1265,7 @@ class TimetableDispatcher(
         if (run.stationCall != null) {
             return TimetableReplanResult.Failure("cancelled StationCall has not completed resource cleanup")
         }
-        val frame = run.train.physicsSnapshot
+        val frame = run.train.frame
             ?: return TimetableReplanResult.Failure("train has no physics snapshot: ${run.train.id}")
         if (frame.derailed) {
             return TimetableReplanResult.Failure("train is derailed: ${run.train.id}")
@@ -1442,7 +1443,7 @@ class TimetableDispatcher(
             if (snapshot.derailed) {
                 // Core retains the last valid placement and removes the derailed train's controller.
                 // Keep admission and edit protection alive; only this service has failed.
-                val reason = snapshot.derailReason ?: run.train.derailReason ?: "reason unavailable"
+                val reason = snapshot.derailReason ?: run.train.frame?.derailReason ?: "reason unavailable"
                 val effectiveReason = cancelRunOperations(world, run, "active timetable train derailed: $reason")
                 retireRunDisplays(world, run)
                 run.state = TimetableServiceRunState.FAILED
@@ -1509,7 +1510,7 @@ class TimetableDispatcher(
                 )
                 return@forEach
             }
-            if (run.train.controller !== run.ato) {
+            if (run.train.controllerForOperation() !== run.ato) {
                 stallRun(
                     world,
                     run,
@@ -2061,7 +2062,8 @@ class TimetableDispatcher(
         check(boundWorld === world) { "display runtime belongs to a different or unbound world" }
         val train = requireNotNull(world.getTrain(trainId)) { "train not found: $trainId" }
         val timetable = requireNotNull(world.simpleAtoWorldData.timetables[timetableId]) { "timetable not found: $timetableId" }
-        val cars = train.cars.map { it.id }.let { if (train.isReversed) it.reversed() else it }
+        val frame = requireNotNull(train.frame)
+        val cars = (if (frame.reversed) frame.cars.asReversed() else frame.cars).map { it.carId }
         val units = world.simpleAtoWorldData.depots.fixedUnitsForFormation(cars).map { it.id }
         return displayRuntime.snapshots(timetable,cycleIndex,units)
     }
@@ -2075,7 +2077,7 @@ class TimetableDispatcher(
         val units = data.depots.allFixedUnits()
         val result = arrayListOf<TimetableUnitDisplayContext>()
         for (train in world.allTrains) {
-            val frame = train.physicsSnapshot ?: continue
+            val frame = train.frame ?: continue
             val complete = completeDisplayUnits(frame.cars.map { it.carId }, units)
             if (complete.isEmpty()) continue
             val berth = runs.values.filter { it.train === train && !it.state.isTerminal() }.mapNotNull { run ->
@@ -2234,7 +2236,7 @@ class TimetableDispatcher(
                 owned.all { it.assignmentId == checkpoint.unitAssignmentId })) {
                 "recovered checkpoint does not own the train's current unit claims"
             }
-            check(owned.isEmpty() || world.getTrain(checkpoint.trainId)?.physicsSnapshot?.speedMetersPerSecond == 0.0) {
+            check(owned.isEmpty() || world.getTrain(checkpoint.trainId)?.frame?.speedMetersPerSecond == 0.0) {
                 "recovered train must be physically stopped before discarding its task"
             }
         }
@@ -2296,7 +2298,7 @@ class TimetableDispatcher(
         run.ato.removeSpeedLimit(stationProgramHoldKey(run))
         run.ato.removeSpeedLimit(scheduleHoldKey(run))
         run.ato.removeSpeedLimit(timetableLineSpeedKey(run.id))
-        if (run.train.controller === run.ato) run.train.setController(null)
+        if (run.train.controllerForOperation() === run.ato) run.train.setController(null)
         waypointProgressListeners.remove(run.waypointProgressKey())
         stationProgramReadyListeners.remove(run.waypointProgressKey())
         world.simpleAtoWorldData.depots.releaseFixedFormation(run.train.id, run.unitAssignmentId)
@@ -2886,13 +2888,14 @@ class TimetableDispatcher(
             val preparedRevision = run.lastPublishedAtoState?.preparedReverseRevision
                 ?: run.ato.publishedState.preparedReverseRevision
             if (preparedRevision < reverse.preparationRevision) return
-            val reversedBefore = run.train.isReversed
+            val before = requireNotNull(run.train.frame)
             // Pending direction is expressed at the unchanged waypoint anchor, whose AB basis
             // may differ from the current head's rail after an earlier in-place reversal.
             val facingBefore = run.requiredNextStartDirection
                 ?: capturePublishedTrainFrame(run).head.facing
             run.train.reverse()
-            if (run.train.isReversed == reversedBefore) {
+            val after = requireNotNull(run.train.frame)
+            if (after.reversed == before.reversed) {
                 stallRun(world, run, "InfrastructureInvariantViolation", "train direction did not reverse")
                 return
             }
@@ -2907,13 +2910,13 @@ class TimetableDispatcher(
                 ViewDirection.AB -> ViewDirection.BA
                 ViewDirection.BA -> ViewDirection.AB
             }
-            reverse.reversedAfter = run.train.isReversed
+            reverse.reversedAfter = after.reversed
             reverse.reversedAtDispatcherTick = dispatcherTick
             run.message = "publishing atomically prepared reversed train direction"
             return
         }
         if (dispatcherTick <= requireNotNull(reverse.reversedAtDispatcherTick)) return
-        if (run.train.isReversed != reversedAfter) {
+        if (requireNotNull(run.train.frame).reversed != reversedAfter) {
             stallRun(world, run, "InfrastructureInvariantViolation", "reversed train state changed unexpectedly")
             return
         }
@@ -3263,7 +3266,7 @@ class TimetableDispatcher(
 
     // ATO construction requires a published frame; active runs keep that physical-frame contract.
     private fun capturePublishedTrainFrame(run: ActiveRun): TrainFrameSnapshot =
-        run.train.physicsSnapshot!!
+        run.train.frame!!
 
     private fun releasePassedBerth(run: ActiveRun) {
         val stationCall = run.stationCall ?: return
@@ -3347,7 +3350,7 @@ class TimetableDispatcher(
         selectionContext: FrozenRouteSelectionContext?
     ) {
         if (run.controlTransferOwner == null || run.manualController == null ||
-            run.train.controller !== run.manualController
+            run.train.controllerForOperation() !== run.manualController
         ) {
             stallManualRouted(world, run, snapshot, "MANUAL_ROUTED controller identity mismatch")
             return
@@ -4068,7 +4071,7 @@ class TimetableDispatcher(
             )
             return false
         }
-        val trainLength = run.train.cars.sumOf { it.length }
+        val trainLength = requireNotNull(run.train.frame).cars.sumOf { it.lengthMeters }
         val protectedLength = point.point.usableLengthMeters ?: trainLength
         val stoppingOffset = (runtime.mission.legs.lastOrNull()?.point as? AtoMissionPoint.Stop)?.offsetMetersBefore ?: 0.0
         val storageEntryProgress = (runtime.layout.totalLengthMeters - stoppingOffset - protectedLength)
@@ -4684,7 +4687,7 @@ class TimetableDispatcher(
                             candidates.keys.mapTo(linkedSetOf()) { it.stablingPointRef.pointId }
                         }
                         val reservation = run {
-                            val trainLength = run.train.cars.sumOf { it.length }
+                            val trainLength = requireNotNull(run.train.frame).cars.sumOf { it.lengthMeters }
                             val point = world.simpleAtoWorldData.depots.stablingPoints(action.depotId)
                                 .asSequence()
                                 .filter {
@@ -5006,10 +5009,12 @@ class TimetableDispatcher(
         }
     }
 
-    private fun candidateMetadata(world: World, train: Train): FormationOutputMetadata =
-        FormationOutputMetadata.source(
+    private fun candidateMetadata(world: World, train: Train): FormationOutputMetadata {
+        val cars = requireNotNull(train.frame).cars
+        return FormationOutputMetadata.source(
             world.simpleAtoWorldData.candidateFacts(train) ?: work.art1st.javarailways.simpleato.api.depot.TrainCandidateFacts(null, emptySet(), null, emptySet()),
-            train.cars.map { it.id }, train.cars.associate { it.id to it.length })
+            cars.map { it.carId }, cars.associate { it.carId to it.lengthMeters })
+    }
 
     private fun extensionContext(
         world: World,
@@ -5031,7 +5036,7 @@ class TimetableDispatcher(
                 modelPackageId = record?.modelPackageId,
                 tags = record?.tags.orEmpty(),
                 capabilities = record?.capabilities.orEmpty(),
-                carCount = run.train.cars.size
+                carCount = requireNotNull(run.train.frame).cars.size
             )
         )
     }
@@ -5147,7 +5152,7 @@ class TimetableDispatcher(
             run.admissionClient != null && !run.admissionEnded ||
             !run.ato.isStopped(snapshot.speedMetersPerSecond)
         ) return
-        if (run.controllerOwned && run.train.controller === run.ato) {
+        if (run.controllerOwned && run.train.controllerForOperation() === run.ato) {
             run.train.setController(null)
         }
     }
@@ -5485,22 +5490,24 @@ class TimetableDispatcher(
         points.forEach { point ->
             val wayPointId = point.point.destinationId
             val candidate = world.allTrains.asSequence()
-                .sortedWith(compareBy<Train>({ it.name }, { it.id }))
+                .sortedWith(compareBy<Train>({ it.registeredName() }, { it.id }))
                 .firstOrNull { train ->
                     val locationFailure = validateAtWayPoint(world, train, wayPointId)
+                    val candidateFrame = train.frame
                     val operationalFailure = when {
-                        train.isDerailed -> "derailed"
-                        requireNotNull(train.physicsSnapshot) { "ATO requires a published frame for ${train.id}" }.speedMetersPerSecond != 0.0 -> "moving"
+                        candidateFrame == null -> "train ${train.id} has no physics snapshot"
+                        candidateFrame.derailed -> "derailed"
+                        candidateFrame.speedMetersPerSecond != 0.0 -> "moving"
                         runs.values.any {
                             it.train.id == train.id && !it.canHandOffToSuccessor()
                         } -> "assigned to another service"
-                        train.controller != null && runs.values.none {
+                        train.controllerForOperation() != null && runs.values.none {
                             it.train.id == train.id && it.canHandOffToSuccessor()
                         } -> "controlled outside a replaceable service"
                         else -> null
                     }
-                    val failure = locationFailure ?: (if (take.selector.matches(world.simpleAtoWorldData.candidateFacts(train), train.cars.size)) null else "candidate does not match selector") ?: operationalFailure
-                    if (failure != null) rejected += "$wayPointId/${train.name}: $failure"
+                    val failure = locationFailure ?: (if (candidateFrame != null && take.selector.matches(world.simpleAtoWorldData.candidateFacts(train), candidateFrame.cars.size)) null else "candidate does not match selector") ?: operationalFailure
+                    if (failure != null) rejected += "$wayPointId/${train.registeredName()}: $failure"
                     failure == null
                 }
             if (candidate != null) {
@@ -5536,11 +5543,11 @@ class TimetableDispatcher(
                         it.train.id == train.id && it.canHandOffToSuccessor()
                     }
                     when {
-                        train.isDerailed -> {
+                        requireNotNull(train.frame).derailed -> {
                             rejected += "$wayPointId/${train.id}: derailed"
                             null
                         }
-                        requireNotNull(train.physicsSnapshot) { "ATO requires a published frame for ${train.id}" }.speedMetersPerSecond != 0.0 -> {
+                        requireNotNull(train.frame) { "ATO requires a published frame for ${train.id}" }.speedMetersPerSecond != 0.0 -> {
                             rejected += "$wayPointId/${train.id}: moving"
                             null
                         }
@@ -5550,7 +5557,7 @@ class TimetableDispatcher(
                             rejected += "$wayPointId/${train.id}: assigned to another service"
                             null
                         }
-                        train.controller != null && replaceableRun == null -> {
+                        train.controllerForOperation() != null && replaceableRun == null -> {
                             rejected += "$wayPointId/${train.id}: controlled outside a replaceable service"
                             null
                         }
@@ -5673,7 +5680,7 @@ class TimetableDispatcher(
                 work.art1st.javarailways.simpleato.api.station.StationCallResolutionFailure.ROUTE_UNAVAILABLE,
                 "no retained selection route for $key") else StationCallResolver(world).resolve(
                 StationCallRequest(run.instanceId, retained.first, call),
-                trainLengthMeters = run.train.cars.sumOf { it.length }, requiredStartDirection = facing,
+                trainLengthMeters = requireNotNull(run.train.frame).cars.sumOf { it.lengthMeters }, requiredStartDirection = facing,
                 retainedRoute = ExpandedRoute(retained.second.fromWayPointId,
                     "station-call:${call.callId}:${call.berthRef}", retained.second.segments), retainedTopology = retained.third)
         }
@@ -5889,7 +5896,7 @@ class TimetableDispatcher(
     /** Exact current body only: this acquires protection, never a movement or a searched path. */
     private fun fixedBodyRoute(world: World, train: Train, id: String,
         revision: Long = nextMissionRevision()): RouteSnapshot =
-        RouteSnapshot(id, revision, world.topologyState.revision, train.physicsSnapshot!!.bodyTraversal.map { span ->
+        RouteSnapshot(id, revision, world.topologyState.revision, train.frame!!.bodyTraversal.map { span ->
             val rail = world.topologyState.railProjection[span.railId]!!.single()
             val length = abs(rail.railEndAbMeters - rail.railStartAbMeters)
             RouteSegmentSnapshot(span.railId, span.facing,
@@ -6335,7 +6342,7 @@ class TimetableDispatcher(
             run.message = "waiting for formation output acquisition tick $acquisitionTick"
             return false
         }
-        check(world.getTrain(run.train.id) === run.train && run.train.controller ===
+        check(world.getTrain(run.train.id) === run.train && run.train.controllerForOperation() ===
             (if (run.controlMode == TimetableControlMode.AUTOMATIC) run.ato else run.manualController)) {
             "reserved formation output controller changed before acquisition"
         }
@@ -6369,7 +6376,7 @@ class TimetableDispatcher(
         for (definition in event.event.outputs) {
             val owner = event.outputOwners.getValue(definition.id)
             val train = world.getTrain(owner.trainId) ?: error("published split output is missing")
-            val frame = requireNotNull(train.physicsSnapshot) { "published split output has no physical frame" }
+            val frame = requireNotNull(train.frame) { "published split output has no physical frame" }
             val continuation = event.continuations[definition.id]
             val outputRun: ActiveRun?
             val route: RouteSnapshot
@@ -6490,7 +6497,7 @@ class TimetableDispatcher(
                     }
                     if (run.controlMode == TimetableControlMode.MANUAL_ROUTED) run.ato.attachTransferredProtection()
                     if (run.pendingFormationActivation?.evidence == null && run.pendingFormationActivation != null) {
-                        if (run.train.controller === run.ato) run.ato.retireMissionForFormation()
+                        if (run.train.controllerForOperation() === run.ato) run.ato.retireMissionForFormation()
                         run.ato.setSpeedLimit(formationProgramHoldKey(run), 0.0)
                     }
                     if (run.pendingFormationActivation != null) {
@@ -6517,7 +6524,7 @@ class TimetableDispatcher(
             val originalManualController = previous.manualController
             val retainedManualControl = originalManualController != null &&
                 world.getTrain(previous.train.id) === previous.train &&
-                previous.train.controller === originalManualController
+                previous.train.controllerForOperation() === originalManualController
             if (!retainedManualControl) couplingControlReleased(previous.train)
         }
         // The old source has become a structural record, not a second owner of either output.
@@ -6674,7 +6681,7 @@ class TimetableDispatcher(
         automatic: Boolean = true
     ): MissionSubmission {
         val revision = plan.reservedMissionRevision ?: nextMissionRevision()
-        val initialSnapshot = requireNotNull(ato.train.physicsSnapshot)
+        val initialSnapshot = requireNotNull(ato.train.frame)
         var observedOrigin = if (plan.useObservedOrigin) {
             ObservedAtoMissionOrigin(
                 "$runId/mission/$revision",
@@ -6767,7 +6774,7 @@ class TimetableDispatcher(
         }
         val resolved = AtoMission(runId.toString(), revision, observedOrigin ?: plan.origin, legs)
         val layout = MissionRouteLayout(world, resolved)
-        if (layout.project(requireNotNull(ato.train.physicsSnapshot).head) == null) {
+        if (layout.project(requireNotNull(ato.train.frame).head) == null) {
             return MissionSubmission(null, "train ${ato.train.id} is not facing the planned route from ${plan.origin.id}")
         }
         if (!automatic) return MissionSubmission(PreparedMission(resolved, layout), null)
@@ -6784,7 +6791,7 @@ class TimetableDispatcher(
     private fun validateAtWayPoint(world: World, train: Train, wayPointId: String): String? {
         val wayPoint = world.wayPoints[wayPointId]
             ?: return "waypoint not found: $wayPointId"
-        val head = train.physicsSnapshot?.head
+        val head = train.frame?.head
             ?: return "train ${train.id} has no physics snapshot"
         val requiredDirection = world.simpleAtoWorldData.destinations[wayPointId]?.approachDirection
         return if (head.railId != wayPoint.railId ||
@@ -6846,7 +6853,8 @@ class TimetableDispatcher(
         if (bindings.isEmpty()) literal else resolveTrainInfo(bindings, capturePublishedTrainFrame(run))
 
     private fun registeredOperatingUnits(world: World, run: ActiveRun): List<String> {
-        val cars = run.train.cars.map { it.id }.let { if (run.train.isReversed) it.reversed() else it }
+        val frame = requireNotNull(run.train.frame)
+        val cars = (if (frame.reversed) frame.cars.asReversed() else frame.cars).map { it.carId }
         return world.simpleAtoWorldData.depots.fixedUnitsForFormation(cars).map { it.id }
     }
 
@@ -7328,7 +7336,7 @@ class TimetableDispatcher(
             state.isTerminal() &&
                 (admissionClient == null || admissionEnded) &&
                 stationCall?.registrationKey == null && storageReservation == null &&
-                train.physicsSnapshot?.speedMetersPerSecond?.let(ato::isStopped) != false
+                train.frame?.speedMetersPerSecond?.let(ato::isStopped) != false
 
         /**
          * A completed duty may hand its stopped train and tail-held route directly to the next
@@ -7341,15 +7349,15 @@ class TimetableDispatcher(
             canBeReplaced() || isStoredTerminal() ||
                 (state == TimetableServiceRunState.COMPLETED &&
                     stationCall?.registrationKey == null && storageReservation == null &&
-                    train.physicsSnapshot?.speedMetersPerSecond?.let(ato::isStopped) == true)
+                    train.frame?.speedMetersPerSecond?.let(ato::isStopped) == true)
 
         fun isStoredTerminal(): Boolean =
             state == TimetableServiceRunState.COMPLETED && storageCompleted &&
                 storageReservation == null && stationCall?.registrationKey == null &&
-                train.physicsSnapshot?.speedMetersPerSecond?.let(ato::isStopped) == true
+                train.frame?.speedMetersPerSecond?.let(ato::isStopped) == true
 
         fun snapshot(): TimetableServiceRunSnapshot {
-            val head = train.physicsSnapshot?.head
+            val head = train.frame?.head
             var operationError: String? = null
             val operationTicket = stationCall?.operationTicket
                 ?: destinationStop?.operationTicket

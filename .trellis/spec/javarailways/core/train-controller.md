@@ -20,9 +20,9 @@
 - `CoreTrain.setController(value)`负责在帧间owner阶段同步安装、替换或移除控制器；协调器内部按确切旧实例校验并更新唯一注册表。
 - protected `moveControlledTrain(deltaS,speedMetersPerSecond)`是所有override `tick`的controller子类合同：两个值必须来自同一个physics tick。CoreTrain走内部速度传播，非Core Train才回退公开distance-only调用。
 
-`protected open fun preparePhysicsStepPublication(frame: TrainFrameSnapshot)`在单车候选齐备后由物理 worker 调用。普通运动、编组保持、碰撞冻结和本轮因脱轨解绑的控制器都使用本轮开始时捕获的绑定。参数是该车本轮不可变候选，公开 `train.physicsSnapshot` 此时仍由当前已提交的世界帧提供。覆盖方法只准备本控制器的结果，结果可见性随世界提交。显式 `commit()` 由帧间仿真 owner 提交物理状态。运行顺序及关闭门禁见[发布规范](./runtime-publication.md)。
+`protected open fun preparePhysicsStepPublication(frame: TrainFrameSnapshot)`在单车候选齐备后由物理 worker 调用。普通运动、编组保持、碰撞冻结和本轮因脱轨解绑的控制器都使用本轮开始时捕获的绑定。参数是该车本轮不可变候选，公开 `train.frame` 此时仍由当前已提交的世界帧提供。覆盖方法只准备本控制器的结果，结果可见性随世界提交。显式 `commit()` 由帧间仿真 owner 提交物理状态。运行顺序及关闭门禁见[发布规范](./runtime-publication.md)。
 
-控制器的 `headRailView: RailView` 供物理工作在原采样点取得车头轨道与行驶朝向。Core 从本车车头位置直接取视图引用，查询为 O(1)。Basic 单轨限速沿用原采样顺序，调用方在轨道或朝向变化时取限速。控制器外部的同步观察使用 `Train.physicsSnapshot`。
+控制器的 `headRailView: RailView` 供物理工作在原采样点取得车头轨道与行驶朝向。Core 从本车车头位置直接取视图引用，查询为 O(1)。Basic 单轨限速沿用原采样顺序，调用方在轨道或朝向变化时取限速。控制器外部的同步观察使用 `Train.frame`。
 
 换绑本身可发生在两次世界发布之间。上一份物理快照可以仍记录移动速度。控制初始化和 Basic 前视从当前绑定和保持所需的控制状态取值，例如已解绑的前车在跟车计算中按零速处理。速度显示继续读取已提交物理快照。回归同时确认解绑前后的世界快照为同一对象，并检查控制初值和跟车速度。
 
@@ -81,7 +81,7 @@ Bukkit换向命令在Future完成后经entity scheduler告知玩家，不把“�
 
 外部手动接管、释放和导航请求先由所属world的协调器排队；宿主等待完整ticket以后，
 在同一阶段内完成运营状态与控制器交接。公共 `core.api.physics.train.Train` 定义
-`val controller: TrainController?` 与 `fun setController(value: TrainController?)`，由 `CoreTrain`
+`fun controllerForOperation(): TrainController?` 与 `fun setController(value: TrainController?)`，由 `CoreTrain`
 以 `final override` 直接实现，保留原方法不可被子类覆盖的约束；调用方不应仅为读取或安装
 controller 转换成 `CoreTrain`。读取返回当前绑定的确切实例，
 不是 controller 状态的物理帧快照。同步 `setController` 不自行排队或等待：
@@ -112,7 +112,7 @@ Dispatcher 清理仍只卸下自己拥有的 ATO。不能把这些检查删除�
 `BetweenFramesOperationsTest`用真实阻塞worker检查阶段外替换拒绝且旧引用不变、排队期间不提前tick新controller、
 exact ticket完成后的替换、下一epoch只执行新controller，以及旧请求拒绝和移除后无controller继续tick。
 绑定用例通过公共 `Train` 引用操作，另验证错误归属拒绝保留旧绑定，以及同引用设置的原有短路行为；
-Java consumer 编译 `getController()` 和 `setController(...)`，防止仅 Kotlin 实现类可调用的签名漂移。
+Java consumer 编译 `controllerForOperation()` 和 `setController(...)`，防止仅 Kotlin 实现类可调用的签名漂移。
 Basic方向输入在物理换向成功后才更新有效/显示方向；平台手动会话及Dispatcher完整操作见对应模块契约。
 
 ## 项目内正确示例

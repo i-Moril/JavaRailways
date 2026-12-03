@@ -86,7 +86,7 @@ class PhysicsCoordinatorTest {
             assertEquals(10.0, frame.speedMetersPerSecond)
             assertTrue(frame.bodyTraversal.isNotEmpty())
             assertTrue(hookThread.get().name.startsWith("JavaRailways-PhysicsWorker-"))
-            assertSame(old, train.physicsSnapshot)
+            assertSame(old, train.frame)
             assertSame(oldWorld, world.latestWorldFrame())
             assertTrue(world.drainPublishedTrainFrames().isEmpty())
             // Worker preparation runs outside stateLock, so close can finish first.
@@ -97,7 +97,7 @@ class PhysicsCoordinatorTest {
             release.countDown()
             hookThread.get().join(5000)
             assertTrue(!hookThread.get().isAlive)
-            assertSame(old, train.physicsSnapshot)
+            assertSame(old, train.frame)
             assertSame(oldWorld, world.latestWorldFrame())
             assertTrue(world.drainPublishedTrainFrames().isEmpty())
             assertEquals(PhysicsCoordinatorStatus.CLOSED, coordinator.status)
@@ -384,7 +384,7 @@ class PhysicsCoordinatorTest {
                 assertTrue(processedThreads.values.all { it.startsWith("JavaRailways-PhysicsWorker-") })
                 world.latestWorldFrame().trains.forEach { frame ->
                     assertSame(preparedFrames[frame.trainId], frame)
-                    assertSame(frame, world.getTrain(frame.trainId)?.physicsSnapshot)
+                    assertSame(frame, world.getTrain(frame.trainId)?.frame)
                 }
             } finally {
                 coordinator.close()
@@ -1447,7 +1447,7 @@ class PhysicsCoordinatorTest {
             val stalledFrame = train.stagedFrame
             assertEquals(failed.epoch, stalledFrame.physicsEpoch)
             assertSame(previousWorldFrame, world.latestWorldFrame())
-            assertSame(previousWorldFrame.trains.single(), train.physicsSnapshot)
+            assertSame(previousWorldFrame.trains.single(), train.frame)
             clock.addAndGet(TimeUnit.SECONDS.toNanos(30))
 
             assertTrue(coordinator.resetStall().get(5, TimeUnit.SECONDS))
@@ -1457,9 +1457,9 @@ class PhysicsCoordinatorTest {
             assertEquals(failed.epoch, boundary.completion.get(5, TimeUnit.SECONDS).epoch)
             assertEquals(failed.epoch, world.latestWorldFrame().physicsEpoch)
             assertSame(stalledFrame, world.latestWorldFrame().trains.single())
-            assertSame(stalledFrame, train.physicsSnapshot)
+            assertSame(stalledFrame, train.frame)
             assertEquals(failed.epoch, world.latestWorldFrame().occupancy.physicsEpoch)
-            assertSame(controller, train.controller)
+            assertSame(controller, train.controllerForOperation())
             val afterResetFailure = assertThrows(ExecutionException::class.java) {
                 failed.completion.get(5, TimeUnit.SECONDS)
             }

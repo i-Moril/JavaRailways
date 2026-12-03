@@ -86,17 +86,17 @@ class FormationRecoverySnapshotTest {
                     val restored = IsolatedSimulationThreadMarker.run { CoreWorld.load(infrastructure, coreRuntime, CoreWorld.SnapshotDependency(tick, restoredPhysics)) }
                     TestSimpleATOWorldDataRegistry.register(restored, BasicWorldData())
                     configure(restored)
-                    val savedHeads = restored.allTrains.associate { it.id to it.physicsSnapshot!!.head }
+                    val savedHeads = restored.allTrains.associate { it.id to it.frame!!.head }
                     // Core's current save boundary contains pose/direction, not controller or
                     // velocity. Even a genuinely moving checkpoint loads stopped before ticks.
-                    if (stage == 4) assertTrue(restored.allTrains.all { body -> body.physicsSnapshot!!.let { frame ->
+                    if (stage == 4) assertTrue(restored.allTrains.all { body -> body.frame!!.let { frame ->
                         frame.speedMetersPerSecond == 0.0 && frame.cars.all { car -> (car.bogies + car.state).all {
                             it.velocityX == 0.0 && it.velocityY == 0.0 && it.velocityZ == 0.0
                         } }
                     } })
                     restored.onOwnerForTest { operational.restore(restored) }
-                    assertEquals(savedHeads, restored.allTrains.associate { it.id to it.physicsSnapshot!!.head }, "recovery may clear motion but never change saved pose")
-                    assertTrue(restored.allTrains.all { body -> body.physicsSnapshot!!.let { frame ->
+                    assertEquals(savedHeads, restored.allTrains.associate { it.id to it.frame!!.head }, "recovery may clear motion but never change saved pose")
+                    assertTrue(restored.allTrains.all { body -> body.frame!!.let { frame ->
                         frame.speedMetersPerSecond == 0.0 && frame.cars.all { car -> (car.bogies + car.state).all {
                             it.velocityX == 0.0 && it.velocityY == 0.0 && it.velocityZ == 0.0
                         } }

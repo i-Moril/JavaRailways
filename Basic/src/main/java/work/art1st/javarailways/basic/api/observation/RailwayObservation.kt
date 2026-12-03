@@ -1,5 +1,8 @@
 package work.art1st.javarailways.basic.api.observation
 
+import java.util.UUID
+import work.art1st.javarailways.basic.rail.RailInfrastructureMetadataStore
+import work.art1st.javarailways.core.api.physics.train.CarFrameSnapshot
 import work.art1st.javarailways.core.api.physics.RailwayWorldFrameSnapshot
 import work.art1st.javarailways.core.api.physics.rail.RailwayOccupancySnapshot
 import work.art1st.javarailways.core.api.physics.rail.RailInterval
@@ -46,7 +49,8 @@ data class RailwayTrainObservation private constructor(
     val bodyTraversal: List<RailTraversalSegmentSnapshot>,
     val sweptSpans: List<SweptRailSpanSnapshot>,
     val headTraversal: List<RailTraversalSegmentSnapshot>,
-    val tailTraversal: List<RailTraversalSegmentSnapshot>
+    val tailTraversal: List<RailTraversalSegmentSnapshot>,
+    val cars: List<CarFrameSnapshot>
 ) {
     init {
         require(trainId.isNotBlank()) { "trainId must not be blank" }
@@ -73,7 +77,8 @@ data class RailwayTrainObservation private constructor(
             bodyTraversal: Collection<RailTraversalSegmentSnapshot>,
             sweptSpans: Collection<SweptRailSpanSnapshot>,
             headTraversal: Collection<RailTraversalSegmentSnapshot>,
-            tailTraversal: Collection<RailTraversalSegmentSnapshot>
+            tailTraversal: Collection<RailTraversalSegmentSnapshot>,
+            cars: Collection<CarFrameSnapshot> = emptyList()
         ): RailwayTrainObservation = RailwayTrainObservation(
             trainId,
             trainName,
@@ -87,7 +92,8 @@ data class RailwayTrainObservation private constructor(
             java.util.List.copyOf(bodyTraversal),
             java.util.List.copyOf(sweptSpans),
             java.util.List.copyOf(headTraversal),
-            java.util.List.copyOf(tailTraversal)
+            java.util.List.copyOf(tailTraversal),
+            java.util.List.copyOf(cars)
         )
     }
 }
@@ -109,7 +115,9 @@ data class RailwayObservation private constructor(
     val stamp: RailwayStateStamp,
     val trains: List<RailwayTrainObservation>,
     val occupancy: RailwayOccupancySnapshot,
-    val activeContinuations: ActiveRailContinuationsSnapshot
+    val activeContinuations: ActiveRailContinuationsSnapshot,
+    /** SUBGRADE limits in m/s for rails in the published body and head paths. */
+    val subgradeSpeedLimits: Map<UUID, Double>
 ) {
     init {
         require(trains.map(RailwayTrainObservation::trainId).toSet().size == trains.size) {
@@ -133,21 +141,36 @@ data class RailwayObservation private constructor(
             stamp: RailwayStateStamp,
             trains: Collection<RailwayTrainObservation>,
             occupancy: RailwayOccupancySnapshot,
-            activeContinuations: ActiveRailContinuationsSnapshot
+            activeContinuations: ActiveRailContinuationsSnapshot,
+            subgradeSpeedLimits: Map<UUID, Double> = emptyMap()
         ): RailwayObservation = RailwayObservation(
             stamp,
             java.util.List.copyOf(trains.sortedBy(RailwayTrainObservation::trainId)),
             occupancy,
-            activeContinuations
+            activeContinuations,
+            java.util.Map.copyOf(subgradeSpeedLimits)
         )
 
-        /** Projects a coherent Core frame without retaining render data or mutable Core objects. */
+        /** Shares immutable vehicle frames and captures available track metadata at observation time. */
         @JvmStatic
-        fun fromCore(worldId: String, frame: RailwayWorldFrameSnapshot): RailwayObservation = create(
+        fun fromCore(
+            worldId: String,
+            frame: RailwayWorldFrameSnapshot,
+            railMetadata: RailInfrastructureMetadataStore? = null
+        ): RailwayObservation = create(
             RailwayStateStamp(worldId, frame.physicsEpoch, frame.topologyRevision),
             frame.trains.map(::projectTrain),
             frame.occupancy,
-            frame.activeContinuations
+            frame.activeContinuations,
+            if (railMetadata == null) emptyMap() else {
+                val rails = buildSet {
+                    for (train in frame.trains) {
+                        train.bodyTraversal.forEach { add(it.railId) }
+                        train.headTraversal.forEach { add(it.railId) }
+                    }
+                }
+                railMetadata.subgradeSpeedLimits(rails)
+            }
         )
 
         private fun projectTrain(frame: TrainFrameSnapshot): RailwayTrainObservation =
@@ -164,6 +187,7 @@ data class RailwayObservation private constructor(
                 bodyTraversal = frame.bodyTraversal,
                 sweptSpans = frame.sweptSpans,
                 headTraversal = frame.headTraversal,
+                cars = frame.cars,
                 tailTraversal = frame.tailTraversal
             )
     }

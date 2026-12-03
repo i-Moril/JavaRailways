@@ -40,7 +40,7 @@ P/N/B手柄映射为数字指令交给`TrainDynamicsExecutor`；SimpleATO策略�
 实际kernel调用的内联数组写入入口仍为Basic模块内部能力；SimpleATO只消费设备值与既有纯计算入口。
 
 坡度输入是`sin(theta)`：正值表示当前物理运行方向上坡。实时输入必须读取
-`Car.operatingDirection.y()`，禁止读取模型朝向`Car.direction.y()`。
+`Car.gradeForControl()`，其值为操作方向向量的垂直分量。模型朝向只用于渲染。
 
 `basic.api.ato.RailGradeBounds.minimumGrade(curve)`查询整条不可变有向`PrimeCurve`的最不利坡度，
 不是调用方路线片段的局部下界。算法扫描原切线端点与相邻切线归一化插值的内部极值，

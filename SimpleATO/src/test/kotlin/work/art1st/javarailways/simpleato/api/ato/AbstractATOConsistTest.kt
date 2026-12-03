@@ -105,7 +105,7 @@ class AbstractATOConsistTest {
                     }
                     assertSame(heavy, actuator.dynamicsProfileFor(first))
                     assertEquals(firstDevice, actuator.dynamicsDeviceStateFor(first))
-                    assertSame(controller, train.controller)
+                    assertSame(controller, train.controllerForOperation())
                     assertSame(history, actuator.lastDynamicsResult)
                     assertEquals("P1", actuator.selectedHandle)
                 }
@@ -137,7 +137,7 @@ class AbstractATOConsistTest {
                     assertSame(oldCar, actuator.dynamicsProfileFor(train.cars.single()))
                     assertEquals(30.0, actuator.maximumSpeedMetersPerSecond)
                     world.onOwnerForTest { train.applyControllerConfiguration(controller, updates) }
-                    assertSame(controller, train.controller)
+                    assertSame(controller, train.controllerForOperation())
                     assertSame(history, actuator.lastDynamicsResult)
                     assertEquals(device, actuator.dynamicsDeviceStateFor(train.cars.single()))
                     assertEquals("P1", actuator.selectedHandle)
@@ -202,7 +202,7 @@ class AbstractATOConsistTest {
         assertEquals(3, actuator.preparedCount)
         assertSame(installedSafety, controller.currentSafety)
         assertEquals(15.0, actuator.maximumSpeedMetersPerSecond)
-        assertSame(controller, train.controller)
+        assertSame(controller, train.controllerForOperation())
     }
 
     @Test

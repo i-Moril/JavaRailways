@@ -56,7 +56,7 @@ internal object TrainCoupling {
         if (approachingTrainId == stationaryTrainId) return rejected("coupling requires two different trains")
         val moving = world.getTrain(approachingTrainId) ?: return rejected("approaching train is absent")
         val fixed = world.getTrain(stationaryTrainId) ?: return rejected("stationary train is absent")
-        if (moving.physicsSnapshot?.isStationary() != true || fixed.physicsSnapshot?.isStationary() != true)
+        if (moving.frame?.isStationary() != true || fixed.frame?.isStationary() != true)
             return rejected("both trains must be stopped before entering coupling mode")
         val request = CouplingApproachRequest(moving.id,
             if (moving.isReversed) TrainEndSide.B else TrainEndSide.A,
@@ -79,7 +79,7 @@ internal object TrainCoupling {
             return rejected("approach must use the operating head")
         val own = world.collisionEnvelope(moving.id) ?: return rejected("approach envelope is unavailable")
         val incoming = world.collisionEnvelope(fixed.id) ?: return rejected("stationary envelope is unavailable")
-        if (own.frame !== moving.physicsSnapshot || incoming.frame !== fixed.physicsSnapshot ||
+        if (own.frame !== moving.frame || incoming.frame !== fixed.frame ||
             own.frame.physicsEpoch != incoming.frame.physicsEpoch ||
             !own.dependencies.matches(moving) || !incoming.dependencies.matches(fixed))
             return rejected("coupling observation is stale")
@@ -127,13 +127,13 @@ internal object TrainCoupling {
     fun validateApproach(world: CoreWorld, proof: CouplingApproachProof): Boolean {
         if (!validateApproachGeometry(world, proof)) return false
         val evidence = proof.hostEvidence as? ApproachEvidence ?: return false
-        return evidence.approaching.physicsSnapshot === proof.approachingFrame &&
-            evidence.stationary.physicsSnapshot === proof.stationaryFrame
+        return evidence.approaching.frame === proof.approachingFrame &&
+            evidence.stationary.frame === proof.stationaryFrame
     }
 
     fun validateApproachGeometry(world: CoreWorld, proof: CouplingApproachProof): Boolean {
         val evidence = proof.hostEvidence as? ApproachEvidence ?: return false
-        val targetFrame = evidence.stationary.physicsSnapshot ?: return false
+        val targetFrame = evidence.stationary.frame ?: return false
         return evidence.world === world && world.getTrain(evidence.approaching.id) === evidence.approaching &&
             world.getTrain(evidence.stationary.id) === evidence.stationary &&
             targetFrame.head == proof.stationaryFrame.head && targetFrame.tail == proof.stationaryFrame.tail &&
@@ -154,7 +154,7 @@ internal object TrainCoupling {
         if (publication.activeContinuations !== evidence.approachingEnvelope.activeContinuations) return false
         val moving = publication.trains.firstOrNull { it.trainId == proof.request.approachingTrainId } ?: return false
         val fixed = publication.trains.firstOrNull { it.trainId == proof.request.stationaryTrainId } ?: return false
-        return moving === evidence.approaching.physicsSnapshot && fixed === evidence.stationary.physicsSnapshot &&
+        return moving === evidence.approaching.frame && fixed === evidence.stationary.frame &&
             !moving.derailed && !fixed.derailed && !evidence.approaching.movementHeld && !evidence.stationary.movementHeld &&
             moving.reversed == proof.approachingFrame.reversed &&
             moving.cars.map { it.carId } == proof.approachingFrame.cars.map { it.carId } &&
@@ -185,7 +185,7 @@ internal object TrainCoupling {
         val fixed = evidence.stationary
         val own = world.collisionEnvelope(moving.id) ?: return rejected("approaching contact envelope is unavailable")
         val incoming = world.collisionEnvelope(fixed.id) ?: return rejected("stationary contact envelope is unavailable")
-        if (own.frame !== moving.physicsSnapshot || incoming.frame !== fixed.physicsSnapshot ||
+        if (own.frame !== moving.frame || incoming.frame !== fixed.frame ||
             own.frame.physicsEpoch != incoming.frame.physicsEpoch ||
             !own.dependencies.matches(moving) || !incoming.dependencies.matches(fixed) ||
             !own.frame.isStationary() || !incoming.frame.isStationary())
@@ -252,7 +252,7 @@ internal object TrainCoupling {
                 contact.placements.getValue(this).head.facing),
             RailPositionSnapshot.capture(contact.placements.getValue(other).head,
                 contact.placements.getValue(other).head.facing),
-            if (stationary) this else other
+            if (stationary) this else other, isReversed, other.isReversed
         )
         val listenersSucceeded = try {
             MainRailEventBus.publishAndReportFailures(decision)
@@ -269,8 +269,8 @@ internal object TrainCoupling {
             "collision dependencies changed during link decision"
         }
         val prepared = master.prepareCoupling(removed, masterEnd, removedEnd, decision.resultReversed, contact)
-        val controllerUpdates = master.controller?.prepareConsistChange(
-            prepared.structure.geometry.cars.toList(), removed.controller
+        val controllerUpdates = master.controllerForOperation()?.prepareConsistChange(
+            prepared.structure.geometry.cars.toList(), removed.controllerForOperation()
         ).orEmpty().toList()
 
         // Prepare every union slot before replacing anything. Source state belongs to plugins;
@@ -301,17 +301,17 @@ internal object TrainCoupling {
             controllerUpdates.forEach { it.install() }
             prepared.corrections.forEach { (car, geometry) -> car.applyPreparedStructuralGeometry(geometry) }
             prepared.reversals.forEach { (car, locations) -> car.applyPreparedOperatingReversal(locations) }
-            master.controller?.commitStructuralStop()
+            master.controllerForOperation()?.commitStructuralStop()
             removed.removeController()
             masterSlots.clear()
             masterSlots.addAll(extensions)
+            master.applyPreparedStructure(prepared.structure)
             prepared.structure.geometry.cars.forEach { it.transferPublicationOwnership(master) }
             removed.retireAfterCoupling().whenComplete { _, failure ->
                 if (failure != null) world.physicsCoordinator.stall(
                     "Coupled train retirement failed: train=${removed.id}", failure
                 )
             }
-            master.applyPreparedStructure(prepared.structure)
             if (decision.holdResultMovement) movementHold = master.installFormationMovementHold()
             world.applyPreparedOccupancy(occupancy)
             world.publishWorldFrame(prepared.structure.frame.physicsEpoch)
@@ -340,7 +340,7 @@ internal object TrainCoupling {
     internal fun hasConnectorContact(first: CoreTrain, second: CoreTrain,
                                      own: CollisionEnvelope, incoming: CollisionEnvelope,
                                      recordedTopologyValid: Boolean): Boolean {
-        if (!recordedTopologyValid || own.frame !== first.physicsSnapshot || incoming.frame !== second.physicsSnapshot) return false
+        if (!recordedTopologyValid || own.frame !== first.frame || incoming.frame !== second.frame) return false
         val current = own.ends.any { (a, firstEnd) -> incoming.ends.any { (b, secondEnd) ->
             firstEnd.touches(secondEnd) && own.bridge(a, incoming, b) != null &&
                 own.frame.displacementToward(a) + incoming.frame.displacementToward(b) > 0.0
@@ -680,6 +680,7 @@ internal object TrainCoupling {
         val composition = TrainComposition.create(this.composition.units + other.composition.units, joinedCars.map { it.id })
         val frame = prepareStructureFrame(geometry, reversed, resultSpeed = 0.0, clearMotion = true,
             composition = composition,
+            reversingCars = reversals.mapTo(mutableSetOf()) { it.first },
             preparedCars = corrections.mapValues { (car, placement) -> car.prepareStationaryFrame(placement) })
         return PreparedCoupling(PreparedTrainStructure(geometry, frame, emptyList(), true), reversals, corrections)
     }

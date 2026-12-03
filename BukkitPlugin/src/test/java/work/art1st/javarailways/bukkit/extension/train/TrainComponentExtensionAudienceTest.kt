@@ -42,6 +42,8 @@ class TrainComponentExtensionAudienceTest {
     private class RecordingExtension(
         private val calls: MutableList<String>
     ) : TrainComponentExtension<Renderable>() {
+        override fun modelLocation(): org.bukkit.Location = error("This fixture exercises audience only")
+
         override fun buildModel() {
             calls += "build"
         }

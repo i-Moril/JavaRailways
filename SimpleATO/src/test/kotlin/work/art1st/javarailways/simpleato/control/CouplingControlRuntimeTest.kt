@@ -184,7 +184,7 @@ class CouplingControlRuntimeTest {
                     repeat(5) { physics.stepSimulation(50.0).await() }
                     assertTrue(moving.physicsSnapshotForTest.head.arcLengthInAbMeters > before.head.arcLengthInAbMeters)
                     assertNotNull(data.trainDynamicsHistory.latest(moving))
-                    assertSame(controller, moving.controller)
+                    assertSame(controller, moving.controllerForOperation())
                 } finally { first.close(); second.close(); runtime.close() }
             }
         }

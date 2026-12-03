@@ -29,6 +29,6 @@ internal val Train.simulationTrainProfileOrNull: TrainDynamicsProfile?
 
 internal val Train.simulationCandidateFacts: work.art1st.javarailways.simpleato.api.depot.TrainCandidateFacts
     get() = work.art1st.javarailways.simpleato.api.depot.TrainCandidateFacts.fromCars(
-        cars.associate { car -> car.id to (car.simulationBehaviorOrNull?.candidateFacts
+        carsForOperation().associate { car -> car.id to (car.simulationBehaviorOrNull?.candidateFacts
             ?: work.art1st.javarailways.simpleato.api.depot.TrainCandidateFacts(null, emptySet(), null, emptySet())) }
     )

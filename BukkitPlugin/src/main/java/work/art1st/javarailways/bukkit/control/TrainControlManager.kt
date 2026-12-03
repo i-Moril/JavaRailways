@@ -117,7 +117,7 @@ class TrainControlManager internal constructor(
         if (driverSeat?.train !== train) return CompletableFuture.completedFuture(AcquireResult.NotDriverSeat)
         val playerId = player.uniqueId
         val controlEnd = driverSeat.controlEnd
-        val expectedController = coreTrain.controller
+        val expectedController = coreTrain.controllerForOperation()
         val previous = sessionsByPlayer[playerId]
         val release = if (previous != null && previous.controller.controlledTrain.world !== coreTrain.world) {
             releaseManualControl(playerId)
@@ -126,11 +126,11 @@ class TrainControlManager internal constructor(
         pendingAcquisitions[playerId] = request
         return release.thenCompose {
             coreTrain.world.physicsCoordinator.submitBetweenFrames {
-                sessionsByTrain[coreTrain]?.takeIf { coreTrain.controller !== it.controller }?.let(::retireSession)
+                sessionsByTrain[coreTrain]?.takeIf { coreTrain.controllerForOperation() !== it.controller }?.let(::retireSession)
                 withPlayer(playerId) {
                     if (!pendingAcquisitions.remove(playerId, request) ||
                         coreTrain.world.getTrain(coreTrain.id) !== coreTrain ||
-                        coreTrain.controller !== expectedController ||
+                        coreTrain.controllerForOperation() !== expectedController ||
                         sessionsByPlayer[playerId] !== previous?.takeIf {
                             it.controller.controlledTrain.world === coreTrain.world
                         }
@@ -153,7 +153,7 @@ class TrainControlManager internal constructor(
         }
 
         releaseManualControlOnOwner(playerId)
-        val existingManualController = coreTrain.controller as? RealisticManualController
+        val existingManualController = coreTrain.controllerForOperation() as? RealisticManualController
         val resolvedControl = if (existingManualController == null) {
             try {
                 resolveControlProfile(coreTrain)
@@ -164,7 +164,7 @@ class TrainControlManager internal constructor(
             null
         }
         val transferOwner = playerId.toString()
-        val transferSpeedMetersPerSecond = coreTrain.controller?.speed ?: 0.0
+        val transferSpeedMetersPerSecond = coreTrain.controllerForOperation()?.speed ?: 0.0
         val timetableMode = when (val transfer =
             coreTrain.world.simpleAtoWorldData.dispatcher.enterManualRoutedControl(
                 coreTrain.world,
@@ -187,7 +187,7 @@ class TrainControlManager internal constructor(
                 plugin.physicsConfig.track.gravityMetersPerSecondSquared,
                 initialSpeedMetersPerSecond = transferSpeedMetersPerSecond,
                 profileResolver = { car -> car.carRendererOrNull?.resolveCarControl() },
-                initialDeviceSource = coreTrain.controller as? work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
+                initialDeviceSource = coreTrain.controllerForOperation() as? work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
             ).also { coreTrain.setController(it) }
         }
         controller.markCurrentPhysicalDirectionAsForward()
@@ -202,7 +202,7 @@ class TrainControlManager internal constructor(
         ) {
             coreTrain.world.simpleAtoWorldData.dispatcher.switchToFullManual(coreTrain.id, transferOwner)
             controller.emergencyBrake()
-            if (coreTrain.controller === controller) coreTrain.setController(null)
+            if (coreTrain.controllerForOperation() === controller) coreTrain.setController(null)
             return AcquireResult.ConfigError("MANUAL_ROUTED controller 身份绑定失败")
         }
         return AcquireResult.Acquired(
@@ -226,7 +226,7 @@ class TrainControlManager internal constructor(
         val coreTrain = train as CoreTrain
         coreTrain.world.physicsCoordinator.ensureBetweenFrames("TrainControlManager.registerManualControl")
         return withPlayer(playerId) {
-            check(coreTrain.world.getTrain(coreTrain.id) === coreTrain && coreTrain.controller === controller)
+            check(coreTrain.world.getTrain(coreTrain.id) === coreTrain && coreTrain.controllerForOperation() === controller)
             check(sessionsByPlayer[playerId]?.controller?.controlledTrain?.world.let { it == null || it === train.world }) {
                 "Cross-world control transfer must release the previous World first"
             }
@@ -258,7 +258,7 @@ class TrainControlManager internal constructor(
         val train = session.controller.controlledTrain as CoreTrain
         return train.world.physicsCoordinator.submitBetweenFrames {
             check(sessionsByPlayer[playerId] === session && train.world.getTrain(train.id) === train &&
-                train.controller === session.controller) {
+                train.controllerForOperation() === session.controller) {
                 "Manual control session changed before transfer"
             }
             switchToFullManualOnOwner(session)
@@ -286,7 +286,7 @@ class TrainControlManager internal constructor(
         return train.world.physicsCoordinator.submitBetweenFrames {
             withPlayer(playerId) {
                 if (sessionsByPlayer[playerId] !== session) return@submitBetweenFrames null
-                if (train.world.getTrain(train.id) !== train || train.controller !== session.controller) {
+                if (train.world.getTrain(train.id) !== train || train.controllerForOperation() !== session.controller) {
                     retireSession(session)
                     return@submitBetweenFrames null
                 }
@@ -303,7 +303,7 @@ class TrainControlManager internal constructor(
             )
             val train = session.controller.controlledTrain as CoreTrain
             retireSession(session)
-            if (train.world.getTrain(train.id) !== train || train.controller !== session.controller) return@withPlayer session
+            if (train.world.getTrain(train.id) !== train || train.controllerForOperation() !== session.controller) return@withPlayer session
             if (notifyControlTransferReleased(session)) {
                 session.controller.emergencyBrake()
             } else {
@@ -317,7 +317,7 @@ class TrainControlManager internal constructor(
         (train as CoreTrain).world.physicsCoordinator.ensureBetweenFrames("TrainControlManager.releaseTrain")
         val session = sessionsByTrain[train] ?: return null
         retireSession(session)
-        if (train.controller != null && train.controller !== session.controller) return session
+        if (train.controllerForOperation() != null && train.controllerForOperation() !== session.controller) return session
         notifyControlTransferReleased(session)
         stopController(session.controller)
         return session
@@ -329,7 +329,7 @@ class TrainControlManager internal constructor(
             releaseTrain(session.controller.controlledTrain)
         }
         world.allTrains.forEach { train ->
-            (train.controller as? RealisticManualController)?.let(::stopController)
+            (train.controllerForOperation() as? RealisticManualController)?.let(::stopController)
         }
     }
 
@@ -367,7 +367,7 @@ class TrainControlManager internal constructor(
     private fun stopController(controller: RealisticManualController) {
         controller.coast()
         (controller.controlledTrain as? CoreTrain)?.let { controlledTrain ->
-            if (controlledTrain.controller === controller) controlledTrain.setController(null)
+            if (controlledTrain.controllerForOperation() === controller) controlledTrain.setController(null)
         }
     }
 
@@ -515,7 +515,7 @@ class TrainControlManager internal constructor(
 
     private fun minDistanceToTrainCenters(player: Player, train: Train): Double? {
         val playerPos = Vector3d(player.location.x, player.location.y, player.location.z)
-        return train.cars.minOfOrNull { car -> car.position.distance(playerPos) }
+        return train.frame?.cars?.minOfOrNull { car -> playerPos.distance(car.state.positionX, car.state.positionY, car.state.positionZ) }
     }
 
     private fun keyItemInUse(player: Player, hand: EquipmentSlot?): ItemStack? {

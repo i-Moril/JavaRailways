@@ -12,7 +12,7 @@ import work.art1st.javarailways.basic.basicWorldDataOrNull
 
 /** A moving snapshot can predate a controller detachment or movement hold. */
 internal fun effectiveControlSpeed(train: Train): Double =
-    if (train is CoreTrain && train.movementHeld) 0.0 else train.controller?.speed ?: 0.0
+    if (train is CoreTrain && train.movementHeld) 0.0 else train.controllerForOperation()?.speed ?: 0.0
 
 /** Owns committed equipment state. Speculative banks never escape the executor. */
 class TrainDynamicsExecutor(
@@ -51,7 +51,7 @@ class TrainDynamicsExecutor(
     val trainProfile: TrainDynamicsProfile get() = current.value.profile
     val carProfiles: List<CarDynamicsProfile>
         get() = current.value.let { binding ->
-            train.cars.map { car ->
+            train.carsForOperation().map { car ->
                 checkNotNull(binding.profiles[car]) {
                     "car '${car.id}' has no dynamics profile for this exact instance"
                 }
@@ -64,7 +64,7 @@ class TrainDynamicsExecutor(
     init {
         require(gravityMetersPerSecondSquared.isFinite() && gravityMetersPerSecondSquared > 0.0)
         require(initialSpeedMetersPerSecond.isFinite() && initialSpeedMetersPerSecond >= 0.0)
-        val cars = train.cars.toList()
+        val cars = train.carsForOperation().toList()
         require(carProfiles.size == cars.size) { "car profile count does not match train car count" }
         val profiles = IdentityHashMap<Car, CarDynamicsProfile>()
         cars.forEachIndexed { index, car -> profiles[car] = carProfiles[index] }
@@ -116,7 +116,7 @@ class TrainDynamicsExecutor(
         carProfiles: List<CarDynamicsProfile>
     ): List<PreparedControllerStateUpdate> {
         val previous = current.value
-        val cars = train.cars.toList()
+        val cars = train.carsForOperation().toList()
         require(carProfiles.size == cars.size) { "car profile count does not match current consist" }
         TrainDynamics.totalEffectiveMass(carProfiles)
         val profiles = IdentityHashMap<Car, CarDynamicsProfile>()
@@ -131,13 +131,13 @@ class TrainDynamicsExecutor(
     )
 
     private fun capture(binding: Binding, speed: Double): Capture {
-        val cars = train.cars.toList()
+        val cars = train.carsForOperation().toList()
         val published = binding.published
         val inputs = cars.map { car ->
             val profile = checkNotNull(binding.profiles[car]) {
                 "car '${car.id}' has no dynamics profile for this exact instance"
             }
-            TrainDynamics.CarInput(profile, car.operatingDirection.y())
+            TrainDynamics.CarInput(profile, car.gradeForControl())
         }
         val same = cars.size == published.cars.size && cars.indices.all { cars[it] === published.cars[it] }
         val state = if (same) published.state.copy(speed = speed) else published.state.copy(
@@ -183,7 +183,7 @@ class TrainDynamicsExecutor(
 
     private fun adaptedHistory(snapshot: WorldTrainDynamicsHistory.Snapshot, speed: Double, cars: List<Car>,
         profiles: List<CarDynamicsProfile>, fallback: TrainDynamics.State): TrainDynamics.State? {
-        val stopped = speed == 0.0 && train.physicsSnapshot?.speedMetersPerSecond == 0.0
+        val stopped = speed == 0.0 && train.frame?.speedMetersPerSecond == 0.0
         if (!stopped && kotlin.math.abs(snapshot.state.speed - speed) > 1e-9) return null
         val indices = IdentityHashMap<Car, Int>()
         snapshot.cars.forEachIndexed { index, ref -> ref.get()?.let { indices[it] = index } }

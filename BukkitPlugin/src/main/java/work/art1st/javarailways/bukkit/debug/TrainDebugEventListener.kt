@@ -12,11 +12,11 @@ class TrainDebugEventListener : EventListener {
         if (event.world.executionMode == WorldExecutionMode.SIMULATION) return
         if (!TrainDebugLog.enabled) return
         val train = event.train
-        val frame = train.physicsSnapshot ?: return
-        val carIdentityHashes = train.cars.associate { it.id to it.hashCode() }
+        val frame = train.frame ?: return
+        val carIdentityHashes = train.carsForOperation().associate { it.id to it.hashCode() }
         TrainDebugLog.logPhysicsSnapshot(
             "derail", train.world, train.world.bukkitWorldDataOrNull?.worldId, frame,
-            train.controller?.javaClass?.simpleName.orEmpty(), event.msg
+            train.controllerForOperation()?.javaClass?.simpleName.orEmpty(), event.msg
         ) { carIdentityHashes[it.carId] }
     }
 }

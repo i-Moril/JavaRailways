@@ -33,7 +33,7 @@ abstract class TrainController(
     private val speedBuffer = CommitBuffer(0.0)
     private var speedDirty: Boolean = false
 
-    /** Controller speed buffer in metres per second. Read [Train.physicsSnapshot] for world-committed speed. */
+    /** Controller speed buffer in metres per second. Read [Train.frame] for world-committed speed. */
     var speed: Double
         get() = speedBuffer.get()
         protected set(value) {
@@ -98,7 +98,7 @@ abstract class TrainController(
                 }
             }
             check(controlledTrain.world.getTrain(controlledTrain.id) === controlledTrain &&
-                controlledTrain.controller === this) {
+                controlledTrain.controllerForOperation() === this) {
                 "Reversal controller no longer owns train '${controlledTrain.id}'"
             }
             if (requestCount % 2 != 0) controlledTrain.reverse()

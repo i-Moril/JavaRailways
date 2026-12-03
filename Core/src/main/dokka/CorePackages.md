@@ -12,14 +12,14 @@
 
 # Package work.art1st.javarailways.core.api.physics.train
 
-列车、车厢、转向架与渲染扩展接口。结构修改必须遵守宿主提供的线程边界。
+列车、车厢、转向架与渲染扩展接口。使用 Train.frame 读取一次完整发布的速度和编组，使用该帧的 cars 读取同次发布的车体及转向架姿态。单独持有车厢时，可用 Car.frame 读取其最近发布的状态。结构修改遵守宿主提供的线程边界。
 
-`Train.physicsSnapshot` 从世界最新已提交快照中读取该列车的物理记录。速度、车端位置与占用可从同一份记录取得。
+`Train.frame` 从世界最新已提交快照中读取该列车的物理记录。速度、车端位置与占用可从同一份记录取得。
 
 在 `World.withPhysicsStalled { ... }` 内，`Train.canTeleport` 判断整车能否摆位，`Train.occupiedIntervalsAt` 返回目标占用，
 `Train.teleport` 执行摆位。调用方负责判断列车间重叠，最外层停帧回调成功退出时统一发布摆位结果。
 
-`Train.controller`读取当前控制器绑定，`Train.setController`在宿主已进入的帧间阶段同步安装、替换或卸下控制器。
+`Train.controllerForOperation()`读取当前控制器绑定，`Train.setController`在宿主已进入的帧间阶段同步安装、替换或卸下控制器。
 该入口不自行排队；控制器替换不改变设备历史或ATP确认状态的归属。
 
 `TrainEndRailObject`提供车端的live owner与运行方向HEAD/TAIL身份。它复用原RailObject引用与生命周期，

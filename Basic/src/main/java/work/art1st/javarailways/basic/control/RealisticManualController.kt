@@ -111,7 +111,7 @@ class RealisticManualController(
     fun applyDirection(direction: TrainDriveDirection) {
         val controlled = controlledTrain as CoreTrain
         controlled.world.physicsCoordinator.ensureBetweenFrames("RealisticManualController.applyDirection")
-        check(controlled.world.getTrain(controlled.id) === controlled && controlled.controller === this) {
+        check(controlled.world.getTrain(controlled.id) === controlled && controlled.controllerForOperation() === this) {
             "Manual controller no longer owns train '${controlled.id}'"
         }
         when (direction) {
@@ -143,7 +143,7 @@ class RealisticManualController(
     fun acknowledgeAtp(): CompletableFuture<Boolean> {
         val controlled = controlledTrain as? CoreTrain ?: return CompletableFuture.completedFuture(false)
         return controlled.world.physicsCoordinator.submitBetweenFrames {
-            check(controlled.world.getTrain(controlled.id) === controlled && controlled.controller === this)
+            check(controlled.world.getTrain(controlled.id) === controlled && controlled.controllerForOperation() === this)
             controlled.world.basicWorldData.commandSupervisor?.acknowledge(controlled) ?: false
         }
     }

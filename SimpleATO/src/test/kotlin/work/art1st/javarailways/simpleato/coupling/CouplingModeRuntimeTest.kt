@@ -60,7 +60,7 @@ class CouplingModeRuntimeTest {
                 assertNotEquals(before, f.moving.physicsSnapshotForTest.head)
             }
             assertEquals(0.0, f.moving.physicsSnapshotForTest.speedMetersPerSecond)
-            assertNull(f.moving.controller)
+            assertNull(f.moving.controllerForOperation())
             assertFalse(f.moving.movementHeld)
             assertEquals(listOf(f.moving, f.target), f.releasedControls)
             assertTrue(f.world.infrastructureCoordination.claimSnapshots().isEmpty())
@@ -86,15 +86,15 @@ class CouplingModeRuntimeTest {
             f.owner { assertInstanceOf(CouplingModeEntryResult.Accepted::class.java,
                 f.mode.enter(f.moving.id, f.target.id)) }
             val phase = f.mode.status(f.moving.id)?.phase
-            val controllers = f.moving.controller to f.target.controller
+            val controllers = f.moving.controllerForOperation() to f.target.controllerForOperation()
             assertSame(f.target, f.world.getTrain(f.target.id))
             f.coordinator.stall(work.art1st.javarailways.simpleato.api.ato.AtoStallReport(
                 WORLD, f.moving.id, 1, "test", "world stalled", "test", null, null, null, null, emptyMap()))
             f.physics.start()
             repeat(10) { f.tick() }
             assertEquals(phase, f.mode.status(f.moving.id)?.phase)
-            assertSame(controllers.first, f.moving.controller)
-            assertSame(controllers.second, f.target.controller)
+            assertSame(controllers.first, f.moving.controllerForOperation())
+            assertSame(controllers.second, f.target.controllerForOperation())
             assertTrue(f.releasedControls.isEmpty())
             assertSame(f.target, f.world.getTrain(f.target.id))
             assertTrue(f.data.controlRuntime.isMovementHeld(f.target))
@@ -163,10 +163,10 @@ class CouplingModeRuntimeTest {
     fun `entry distance and existing assignment rejection do not change controllers or resources`() {
         Fixture(false, 6.0).use { f ->
             val frame = f.moving.physicsSnapshotForTest
-            val controller = f.moving.controller
+            val controller = f.moving.controllerForOperation()
             assertInstanceOf(CouplingModeEntryResult.Rejected::class.java, f.owner { f.mode.enter(f.moving.id, f.target.id) })
-            assertSame(frame, f.moving.physicsSnapshot)
-            assertSame(controller, f.moving.controller)
+            assertSame(frame, f.moving.frame)
+            assertSame(controller, f.moving.controllerForOperation())
             assertTrue(f.world.infrastructureCoordination.claimSnapshots().isEmpty())
             assertFalse(f.data.controlRuntime.isMovementHeld(f.moving))
             val wider = CouplingModeRuntime(f.world, CouplingModeSettings(7.0, CAP), f.provider)
@@ -174,7 +174,7 @@ class CouplingModeRuntimeTest {
             val claims = f.data.depots.allFixedUnitAssignments()
             assertInstanceOf(CouplingModeEntryResult.Rejected::class.java, f.owner { wider.enter(f.moving.id, f.target.id) })
             assertEquals(claims, f.data.depots.allFixedUnitAssignments())
-            assertSame(controller, f.moving.controller)
+            assertSame(controller, f.moving.controllerForOperation())
             assertFalse(f.coordinator.isStalled)
         }
     }
@@ -183,13 +183,13 @@ class CouplingModeRuntimeTest {
     @org.junit.jupiter.params.provider.ValueSource(booleans = [false, true])
     fun `ordinary source or contact admission denial cleans this operation without stalling the world`(contact: Boolean) {
         Fixture(false).use { f ->
-            val controllers = f.moving.controller to f.target.controller
+            val controllers = f.moving.controllerForOperation() to f.target.controllerForOperation()
             if (contact) f.policyAllowed = false else f.rejectSourceId = f.target.id
             val denied = f.owner { f.mode.enter(f.moving.id, f.target.id) }
             assertInstanceOf(CouplingModeEntryResult.Rejected::class.java, denied, denied.toString())
             assertEquals(CouplingModePhase.REJECTED, f.mode.status(f.moving.id)?.phase)
-            assertSame(controllers.first, f.moving.controller)
-            assertSame(controllers.second, f.target.controller)
+            assertSame(controllers.first, f.moving.controllerForOperation())
+            assertSame(controllers.second, f.target.controllerForOperation())
             assertTrue(f.world.infrastructureCoordination.claimSnapshots().isEmpty())
             assertTrue(f.runtime.activeAdmissions().isEmpty())
             assertFalse(f.data.controlRuntime.isMovementHeld(f.moving))

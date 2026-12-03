@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 47
+- **Total Sessions**: 48
 - **Last Active**: 2026-12-03
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1546 | Active |
+| `journal-1.md` | ~1558 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 48 | 2026-12-03 | 列车车辆帧与可选音效插件 | `42243ce3` | `codex/world-frame-publication` |
 | 47 | 2026-12-03 | Merge latest development and deploy wire branch | `10373b54` | `feat/decoration-wires` |
 | 46 | 2026-11-17 | Free-coordinate catenary decorations | `db79a7a8` | `feat/decoration-wires` |
 | 45 | 2026-11-15 | 曲线限速倍率与加载重算 | `9b35c816` | `main` |

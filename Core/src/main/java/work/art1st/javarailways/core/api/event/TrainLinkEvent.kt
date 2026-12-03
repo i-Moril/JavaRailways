@@ -41,15 +41,16 @@ class TrainLinkEvent internal constructor(
     /** Host-solved head placement at the exact recorded contact, before any structure mutation. */
     val firstContactHead: work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot,
     val secondContactHead: work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot,
-    private val defaultMaster: Train
+    private val defaultMaster: Train,
+    val firstReversed: Boolean,
+    val secondReversed: Boolean
 ) : MainThreadRailEvent, WorldEvent {
     override val world: World get() = firstTrain.world
-    val firstCarIds: List<String> = java.util.List.copyOf(firstTrain.cars.map { it.id })
-    val secondCarIds: List<String> = java.util.List.copyOf(secondTrain.cars.map { it.id })
-    val firstReversed: Boolean = firstTrain.isReversed
-    val secondReversed: Boolean = secondTrain.isReversed
+    val firstCarIds: List<String> = java.util.List.copyOf(firstTrain.carsForOperation().map { it.id })
+    val secondCarIds: List<String> = java.util.List.copyOf(secondTrain.carsForOperation().map { it.id })
+
     val masterTrain: Train get() = masterRequest ?: defaultMaster
-    val resultReversed: Boolean get() = directionRequest ?: masterTrain.isReversed
+    val resultReversed: Boolean get() = directionRequest ?: if (masterTrain === firstTrain) firstReversed else secondReversed
     var rejectionReason: String? = null
         private set
     val isRejected: Boolean get() = rejectionReason != null

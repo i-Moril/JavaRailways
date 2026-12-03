@@ -104,11 +104,11 @@ internal class SimulationCarBehaviorExtension(
         else behavior.call(method, args, tail, done, optional = true)
 
     private fun stopTrainForScriptFailure(failure: TrainBehaviorScriptException) {
-        val train = self.train as? CoreTrain
+        val train = self.trainForOperation() as? CoreTrain
         LOGGER.log(System.Logger.Level.ERROR,
             "[simulation ${(self.world as CoreWorld).runtimeId} car ${self.id} train ${train?.id}] Car behavior failed", failure)
         if (train != null) train.world.physicsCoordinator.submitBetweenFrames {
-            if (self.train === train && train.world.getTrain(train.id) === train) {
+            if (self.trainForOperation() === train && train.world.getTrain(train.id) === train) {
                 train.derail("Car behavior failed: car=${self.id}: ${failure.message}")
             }
         }

@@ -15,29 +15,21 @@ import java.util.concurrent.Future
 /**
  * Ordered set of rigid cars moving along connected rails.
  *
- * Read position, speed, and occupancy together from [physicsSnapshot]. A platform renderer may
+ * Read position, speed, and occupancy together from [frame]. A platform renderer may
  * commit the corresponding visible entities later on its main thread.
  */
 interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExtension> {
     /** Stable runtime and persistence identity. */
     val id: String
 
-    /** World-unique, player-assigned name used by timetable selectors. */
-    val name: String
+    /** Current registered name for synchronous naming/selection operations. The frame carries its own sampled name. */
+    fun registeredName(): String
 
-    /** Cars in stable consist and persistence order. Reversing the train does not reorder this list. */
-    val cars: List<Car>
+    /** Captures the current car handles for equipment, structural and control operations in their existing owner scope. */
+    fun carsForOperation(): List<Car>
 
-    /** Physical fixed-unit partition captured with the same immutable published frame. */
-    val composition: TrainComposition
-        get() = requireNotNull(physicsSnapshot) { "Train composition requires a published frame" }.composition
-
-    /** Whether the operating direction is opposite to the stable [cars] order. */
-    val isReversed: Boolean
-
-    /** Cars from the current operating head to tail, derived without introducing mutable state. */
-    val operatingCars: List<Car>
-        get() = if (isReversed) cars.asReversed() else cars
+    /** Fixed units for extension initialization, which runs before the first physical frame. */
+    fun compositionForInitialization(): TrainComposition
 
     /**
      * Current live controller binding, or null when none is installed. This constant-time identity
@@ -46,7 +38,7 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
      * read. Callers making a queued handoff must recheck the expected source identity on the world's
      * simulation owner, inside the same between-frames operation as their other handoff decisions.
      */
-    val controller: TrainController?
+    fun controllerForOperation(): TrainController?
 
     /**
      * Synchronously installs, replaces or removes this train's controller in the world's existing
@@ -71,21 +63,12 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
      */
     fun setController(value: TrainController?)
 
-    /** Whether physics has marked the train as derailed. */
-    val isDerailed: Boolean
-
-    /** First immutable reason that caused derailment, when available. */
-    val derailReason: String?
-
-    /** Number of cars. */
-    val length: Int
-
     /**
      * This exact train's immutable record in its world's latest complete physics publication.
      * Returns null when that publication does not include this train or the implementation
      * does not publish frames. Capture the world frame once for a consistent multi-train query.
      */
-    val physicsSnapshot: TrainFrameSnapshot? get() = null
+    val frame: TrainFrameSnapshot? get() = null
 
     /**
      * Checks whether the complete train fits with its head at [target] along the selected rail path.
@@ -134,7 +117,7 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
     fun reverse()
 
     /**
-     * Schedule a split before [carId] in stable [cars] order, retaining this train's prefix.
+     * Schedule a split before [carId] in stable consist order, retaining this train's prefix.
      *
      * Non-blocking submission to the world's serialized main-thread structural queue. The returned
      * future yields the new suffix train after both results are fully published. Unknown/ambiguous

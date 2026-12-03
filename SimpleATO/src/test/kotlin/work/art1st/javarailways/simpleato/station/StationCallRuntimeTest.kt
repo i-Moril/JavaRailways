@@ -127,14 +127,14 @@ class StationCallRuntimeTest {
             val ticket = physics.stepSimulation(50.0)
             try {
                 assertTrue(readyToPublish.await(5, TimeUnit.SECONDS))
-                assertSame(before.trainFrame, fixture.train.physicsSnapshot)
+                assertSame(before.trainFrame, fixture.train.frame)
                 assertEquals(before, ato.publishedState)
                 assertTrue(ato.drainStationCallNotifications().isEmpty())
 
                 if (commitStep) {
                     continuePublication.countDown()
                     ticket.await()
-                    assertSame(fixture.train.physicsSnapshot, ato.currentTrainFrame)
+                    assertSame(fixture.train.frame, ato.currentTrainFrame)
                     assertEquals(1L, ato.currentMission?.revision)
 
                     physics.stepSimulation(50.0).await()
@@ -149,7 +149,7 @@ class StationCallRuntimeTest {
                 } else {
                     physics.close()
                     assertThrows(ExecutionException::class.java) { ticket.await() }
-                    assertSame(before.trainFrame, fixture.train.physicsSnapshot)
+                    assertSame(before.trainFrame, fixture.train.frame)
                     assertEquals(before, ato.publishedState)
                 }
                 assertTrue(ato.drainStationCallNotifications().isEmpty())

@@ -92,9 +92,9 @@ data class SimpleATORuntimeSnapshotV1(
         }
         runtime.depots.restoreOperationalLedger(
             fixedUnitAssignments.map(SavedFixedEmuUnitAssignment::restore),
-            world.allTrains.associate { train -> train.id to train.cars.map { it.id } },
+            world.allTrains.associate { train -> train.id to requireNotNull(train.frame).cars.map { it.carId } },
             unresolvedFormationChanges.map(SavedFixedFormationChange::restore),
-            world.allTrains.associate { it.id to it.isReversed },
+            world.allTrains.associate { it.id to requireNotNull(it.frame).reversed },
             heldFormationOutputs.map { it.restore() },
             fixedUnitControlCompatibility
         )

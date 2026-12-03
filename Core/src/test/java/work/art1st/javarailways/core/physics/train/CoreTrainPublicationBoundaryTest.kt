@@ -23,7 +23,7 @@ class CoreTrainPublicationBoundaryTest {
             val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(200.0, 1))
             val train = createTrainWithConfig("public-consist-frame", rail, world, listOf(10.0, 10.0), connectorLength = 1.0)
             val publicTrain: work.art1st.javarailways.core.api.physics.train.Train = train
-            val frame = requireNotNull(publicTrain.physicsSnapshot)
+            val frame = requireNotNull(publicTrain.frame)
             org.junit.jupiter.api.Assertions.assertSame(train.physicsSnapshotForTest, frame)
             val bodyLength = frame.bodyTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
             assertTrue(bodyLength > frame.cars.sumOf { it.lengthMeters }, "coupler gaps must not disappear from clearance geometry")
@@ -244,11 +244,11 @@ class CoreTrainPublicationBoundaryTest {
         assertFalse(oldFrame.derailed)
 
         val derailedFrame = train.stageFrame(nextEpoch)
-        assertSame(oldFrame, train.physicsSnapshot)
+        assertSame(oldFrame, train.frame)
         world.rebuildSweptOccupancyIndex(nextEpoch)
         val worldFrame = world.publishWorldFrame(nextEpoch)
 
-        assertSame(derailedFrame, train.physicsSnapshot)
+        assertSame(derailedFrame, train.frame)
         assertSame(derailedFrame, worldFrame.trains.single())
         assertNotSame(oldFrame, derailedFrame)
         assertEquals(oldFrame.revision + 1L, derailedFrame.revision)

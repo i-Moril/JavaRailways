@@ -7,7 +7,7 @@ import work.art1st.javarailways.core.api.util.annotation.AsyncEventApi
 /**
  * Synchronous notification on the same worker as [TrainPreTickEvent] after computing this train's
  * result and before the world commits it. Listeners on different workers can observe results
- * concurrently under the physics-worker access rules. [Train.physicsSnapshot] still reads the
+ * concurrently under the physics-worker access rules. [Train.frame] still reads the
  * last committed world snapshot. Movement remains under the train controller's authority.
  *
  * On normal commit [PostTickEvent] contains a world frame with this same [frame] instance.

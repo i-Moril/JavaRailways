@@ -35,16 +35,16 @@ class ImmutableSnapshotTest {
         var published: work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot? = frame
         val trainType = work.art1st.javarailways.core.api.physics.train.Train::class.java
         val train = java.lang.reflect.Proxy.newProxyInstance(trainType.classLoader, arrayOf(trainType)) { _, method, _ ->
-            check(method.name == "getPhysicsSnapshot") { "Unexpected live read: ${method.name}" }
+            check(method.name == "getFrame") { "Unexpected live read: ${method.name}" }
             published
         } as work.art1st.javarailways.core.api.physics.train.Train
-        val snapshot = requireNotNull(train.physicsSnapshot)
+        val snapshot = requireNotNull(train.frame)
         assertEquals("published", snapshot.trainId)
         assertEquals(3.0, snapshot.speedMetersPerSecond)
         assertEquals("published reason", snapshot.derailReason)
         assertEquals(position, snapshot.head)
         published = null
-        assertThrows(IllegalArgumentException::class.java) { requireNotNull(train.physicsSnapshot) }
+        assertThrows(IllegalArgumentException::class.java) { requireNotNull(train.frame) }
     }
 
     @Test

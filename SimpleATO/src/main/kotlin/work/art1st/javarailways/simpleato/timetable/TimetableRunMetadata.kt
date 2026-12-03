@@ -290,13 +290,14 @@ internal object TimetableMetadataValidator {
             val prefix=service.steps.take(segment.startStepIndex)
             if (candidates.isEmpty() && prefix.none { val a=(it as? TimetableStep.At)?.action; a is TimetableAction.Couple || a is TimetableAction.Split || a is TimetableAction.TakeFromFormationOutput }) {
                 val take=(service.steps.firstOrNull() as? TimetableStep.At)?.action
-                val sourceTrains=world.allTrains.filterIsInstance<CoreTrain>().filter { train ->
-                    when(val selector=service.trainSelector) {
+                val sourceFrames = world.allTrains.filterIsInstance<CoreTrain>().mapNotNull { train ->
+                    val frame = train.frame ?: return@mapNotNull null
+                    val matches = when(val selector=service.trainSelector) {
                         is TrainSelector.TrainId -> selector.trainId==train.id
                         TrainSelector.AnyTrain -> when(take) {
-                            is TimetableAction.TakeFromDepot -> take.selector.matches(world.simpleAtoWorldData.candidateFacts(train),train.cars.size)
+                            is TimetableAction.TakeFromDepot -> take.selector.matches(world.simpleAtoWorldData.candidateFacts(train),frame.cars.size)
                             is TimetableAction.TakeFromWaypoint -> {
-                                val head = train.physicsSnapshot?.head ?: return@filter false
+                                val head = frame.head
                                 take.wayPointIds.any { id ->
                                     val point=world.simpleAtoWorldData.destinations[id]
                                     point != null && point.railId == head.railId &&
@@ -306,10 +307,15 @@ internal object TimetableMetadataValidator {
                             else -> false
                         }
                     }
+                    if (matches) frame else null
                 }
                 val reversed=prefix.filterIsInstance<TimetableStep.At>().count { it.action==TimetableAction.Reverse }%2==1
-                candidates=sourceTrains.mapNotNull { units(it.cars.map { car->car.id },it.isReversed xor reversed) }.distinct()
-                if(assigned && sourceTrains.isNotEmpty() && sourceTrains.any { units(it.cars.map { car->car.id },it.isReversed)==null }) add("[${service.id}/${segment.runId}] source contains unregistered or partial units")
+                candidates = sourceFrames.mapNotNull { frame ->
+                    units(frame.cars.map { it.carId }, frame.reversed xor reversed)
+                }.distinct()
+                if (assigned && sourceFrames.any { frame -> units(frame.cars.map { it.carId }, frame.reversed) == null }) {
+                    add("[${service.id}/${segment.runId}] source contains unregistered or partial units")
+                }
             }
             if(candidates.isEmpty() && assigned) add("[${service.id}/${segment.runId}] operational trip has no registered physical unit evidence")
             else proven[key]=candidates

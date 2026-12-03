@@ -61,7 +61,7 @@ internal class SimulationControlProfileCatalog(private val plugin: BukkitPlugin)
                 add(SimulationProfileDescriptor(
                     SimulationProfileType.WORLD_TRAIN,
                     train.id,
-                    train.name,
+                    train.registeredName(),
                     profile.carControls.size
                 ))
             }
@@ -89,14 +89,14 @@ internal class SimulationControlProfileCatalog(private val plugin: BukkitPlugin)
             ?: throw IllegalArgumentException("world train not found: $id")
         val renderer = train.rendererOrNull
             ?: throw IllegalArgumentException("train $id is not associated with a train template")
-        val carControls = train.cars.mapIndexed { index, car ->
+        val carControls = train.carsForOperation().mapIndexed { index, car ->
             val carRenderer = car.carRendererOrNull
             val modelName = carRenderer?.carModelName
                 ?: throw IllegalArgumentException("train $id car #${index + 1} has no model control profile")
             carRenderer.resolveCarControl()
                 ?: throw IllegalArgumentException("car model has no control profile: $modelName")
         }
-        val cars = train.cars.mapIndexed { index, car ->
+        val cars = train.carsForOperation().mapIndexed { index, car ->
             val core = car as? CoreCar
                 ?: throw IllegalArgumentException("train $id car #${index + 1} is not a CoreCar")
             SimulationCarBlueprint(
@@ -108,7 +108,7 @@ internal class SimulationControlProfileCatalog(private val plugin: BukkitPlugin)
                 core.bogieBOffset,
                 carControls[index],
                 requireNotNull(car.carRendererOrNull).captureSimulationBehavior(),
-                core.isReversed xor train.isReversed
+                core.isReversed xor requireNotNull(train.frame).reversed
             )
         }
         return SimulationControlProfile(

@@ -1534,12 +1534,24 @@ Live checks: /jr help available; ATO and physics RUNNING; physics epoch advanced
 
 Transient warnings: old host ATO stalled during signal-provider unload and recovered after new host load. New host had one 300ms physics overload/clamp during addon startup; later snapshots healthy. Existing TruffleAttach, WebUI HTTP/non-loopback and single Folia tick-worker warnings remain. Evidence: /tmp/jr-wire-merge-20261203; server backup holds before/stopped/after manifests and deployment log.
 
+## Session 48: 列车车辆帧与可选音效插件
+<!-- trellis-session: v=2 fp=56f4828ee64635ad -->
+
+**Date**: 2026-12-03
+**Task**: 列车车辆帧与可选音效插件
+**Package**: javarailways
+**Branch**: `codex/world-frame-publication`
+
+### Summary
+
+宿主发布同帧车辆资源并迁移状态读取；独立音效插件 fb8fa6f。宿主 3909 项通过、1 项跳过；音效 12 项通过；完成隔离 Folia 启停与有效及无效车包重载验证。
 
 ### Git Commits
 
 | Hash | Message |
 |------|---------|
 | `10373b54` | Merge latest development into feat/decoration-wires |
+| `42243ce3` | Separate live train operations from frame state and publish car package resources |
 
 ### Status
 

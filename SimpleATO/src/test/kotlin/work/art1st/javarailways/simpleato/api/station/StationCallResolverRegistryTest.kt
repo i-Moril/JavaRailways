@@ -177,7 +177,7 @@ class StationCallResolverRegistryTest {
         val short = StationBerth(request.call.berthRef, original.location, approachDirection = ViewDirection.AB)
         val long = StationBerth(otherRef, (original.location as work.art1st.javarailways.core.physics.rail.RailLocationWithFacing).forward(5.0)!!, approachDirection = ViewDirection.AB)
         store.register(Station(request.call.stationId, listOf(short.berthRef, long.berthRef)), listOf(short, long))
-        val length = world.allTrains.first().cars.sumOf { it.length }
+        val length = requireNotNull(world.allTrains.first().frame).cars.sumOf { it.lengthMeters }
         world.simpleAtoWorldData.stationCallResolvers.register {
             assertEquals(length, it.trainLengthMeters)
             if (it.request.call.berthRef == otherRef && requireNotNull(it.trainLengthMeters) < 20.0)

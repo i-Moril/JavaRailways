@@ -50,7 +50,7 @@ class FixedFormationOperationTest {
             assertThrows(IllegalArgumentException::class.java) {
                 f.owner { FixedFormationOperation.startSplit(f.world, f.depots, bad, f.service, f.failures::add) }
             }
-            assertSame(original, f.train.physicsSnapshot)
+            assertSame(original, f.train.frame)
             assertEquals(1, f.world.allTrains.size)
             assertTrue(f.depots.unresolvedFormationChanges().isEmpty())
             assertEquals(claims.map { it.owner to it.footprint.resources },
@@ -169,7 +169,7 @@ class FixedFormationOperationTest {
         }
         fun bindOutputs(operation: FixedFormationOperation): List<RouteResourceIntent> {
             val intents = plan.ledgerChange.outputs.map { output ->
-                val frame = world.getTrain(output.owner.trainId)!!.physicsSnapshot!!
+                val frame = world.getTrain(output.owner.trainId)!!.frame!!
                 RouteResourceIntent("test:output/${frame.trainId}", if (frame.trainId == train.id) intent.owner
                     else InfrastructureOwner("test:child", 0), frame.trainId, observation.stamp,
                     RouteSnapshot("test:output-route/${frame.trainId}", 1, world.topologyState.revision,

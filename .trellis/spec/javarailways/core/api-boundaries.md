@@ -46,11 +46,11 @@ data class RailPositionSnapshot(
 `arcLengthInAbMeters` 必须 finite、`>= 0`；它不保留 live `Rail`。完整 render frame contract 归[render publication](./render-publication.md)。
 
 `World.latestWorldFrame(): RailwayWorldFrameSnapshot?` 非阻塞地读取该世界上次成功提交的完整快照。Core 世界从空的第零帧开始，其他不提供世界快照的实现返回 null。多车观察一次捕获该世界帧。
-`Train.physicsSnapshot: TrainFrameSnapshot?` 在同一发布根中按列车实例查找记录。未纳入最新世界帧的列车及不提供帧的实现返回 null，consumer 必须视为缺少证明，
+`Train.frame: TrainFrameSnapshot?` 在同一发布根中按列车实例查找记录。未纳入最新世界帧的列车及不提供帧的实现返回 null，consumer 必须视为缺少证明，
 不得 cast 为 CoreTrain 或从 live car/head/tail 拼接替代帧。需要一致车身几何的 consumer 一次捕获此值，
 校验列车身份与计算周期，再从同一对象读取 head、tail 和有序 bodyTraversal；帧 shape 不因新增读取入口而升级持久化版本。
 
-同步观察方一次取 `Train.physicsSnapshot`，从该帧读取 `speedMetersPerSecond`、`head`、`tail` 和 `occupiedIntervals`。多车观察取一次世界帧。帧间反向或摆位成功后，在原来需要新位置的阶段重新读取。控制器在物理阶段使用自身需要的窄接口，见[控制器契约](./train-controller.md)。
+同步观察方一次取 `Train.frame`，从该帧读取 `speedMetersPerSecond`、`head`、`tail` 和 `occupiedIntervals`。多车观察取一次世界帧。帧间反向或摆位成功后，在原来需要新位置的阶段重新读取。控制器在物理阶段使用自身需要的窄接口，见[控制器契约](./train-controller.md)。
 
 `RailwayWorldFrameSnapshot(physicsEpoch,topologyRevision,trains,occupancy,activeContinuations)`是世界级一致发布，不是若干独立getter的容器。它要求所有train frame与occupancy属于同一physics epoch、train ID唯一、集合不可变并按稳定ID排序。`occupancy`与Core collision共享一次构建的immutable bucket index，consumer只做局部区间查询，不从`trains`重建world index。`activeContinuations`只包含turnout port的live有向选择，使用stable `RailEndpointRef`，并与frame的`topologyRevision`一致；map缺项表示该entry当前没有选中出口。`topologyRevision`仅表示runtime structural topology，`selectionRevision`仅表示process-local live branch变化，两者都不得当作持久化schema version或Basic infrastructure revision。
 
@@ -96,9 +96,9 @@ data class RailPositionSnapshot(
 
 API KDoc 必须写 identity、单位、调用线程、blocking、live/value、failure/result、注册与释放；无法写清这些字段的类型不得新增到候选面。
 
-`Car.train: Train?`是当前所属编组的只读live身份查询，O(1)、非阻塞。构造成功绑定前或退休后为null，结构转移保留car而更换owner；返回后关联仍可能变化。跨线程只允许读取该身份，不授权读取返回train的mutable状态；需要当前cars/方向的consumer仍须在simulation owner捕获。Core唯一owner及exact-instance退休机制由[train physics](./train-physics.md#owner签名单位与-lifecycle)拥有，不另设全世界索引，不持久化此引用。
+`Car.trainForOperation(): Train?`是当前所属编组的只读live身份查询，O(1)、非阻塞。构造成功绑定前或退休后为null，结构转移保留car而更换owner；返回后关联仍可能变化。跨线程只允许读取该身份，不授权读取返回train的mutable状态；需要当前cars/方向的consumer仍须在simulation owner捕获。Core唯一owner及exact-instance退休机制由[train physics](./train-physics.md#owner签名单位与-lifecycle)拥有，不另设全世界索引，不持久化此引用。
 
-`Car.id`公开既有稳定持久化身份，运营换向不会改变；不承诺world范围唯一。`Train.splitBefore(carId,newId): Future<Train>`按稳定car ID排入owner结构队列，调用方可从`Train.cars`取得ID，不需要cast为CoreCar/CoreTrain。入口、extension结构钩子、`CollisionEvent.requestLink`及对应事件使用现成的`org.jetbrains.annotations.ApiStatus.Experimental`明确标为unstable：正式能力，但不保证后续签名/语义或二进制兼容。该注解供文档和IDE检查使用，不要求Kotlin `@OptIn`，不增加运行时检查；Core显式以`compileOnly`声明JetBrains annotations依赖，不依赖根项目声明或传递依赖碰巧可见。Java/Kotlin调用方均遵守KDoc；不因该标记升级存档版本。解编前决策与成功通知是main线程live事件，不加入跨线程value类型清单；完整流程由[train physics](./train-physics.md#解编事务)拥有。
+`Car.id`公开既有稳定持久化身份，运营换向不会改变；不承诺world范围唯一。`Train.splitBefore(carId,newId): Future<Train>`按稳定car ID排入owner结构队列，调用方可从一次发布的 `Train.frame.cars` 读取各节车的 carId，不需要cast为CoreCar/CoreTrain。入口、extension结构钩子、`CollisionEvent.requestLink`及对应事件使用现成的`org.jetbrains.annotations.ApiStatus.Experimental`明确标为unstable：正式能力，但不保证后续签名/语义或二进制兼容。该注解供文档和IDE检查使用，不要求Kotlin `@OptIn`，不增加运行时检查；Core显式以`compileOnly`声明JetBrains annotations依赖，不依赖根项目声明或传递依赖碰巧可见。Java/Kotlin调用方均遵守KDoc；不因该标记升级存档版本。解编前决策与成功通知是main线程live事件，不加入跨线程value类型清单；完整流程由[train physics](./train-physics.md#解编事务)拥有。
 
 ## 项目内正确示例
 

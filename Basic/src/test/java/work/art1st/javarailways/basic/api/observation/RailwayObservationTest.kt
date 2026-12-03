@@ -6,6 +6,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import work.art1st.javarailways.basic.rail.RailInfrastructureMetadata
+import work.art1st.javarailways.basic.rail.RailInfrastructureMetadataStore
+import work.art1st.javarailways.basic.rail.SpeedLimitEntry
+import work.art1st.javarailways.basic.rail.SpeedLimitMetadata
+import work.art1st.javarailways.basic.rail.SpeedLimitType
 import work.art1st.javarailways.core.api.physics.RailwayWorldFrameSnapshot
 import work.art1st.javarailways.core.api.physics.curve.Curve
 import work.art1st.javarailways.core.api.physics.rail.RailInterval
@@ -27,7 +32,7 @@ import java.util.UUID
 
 class RailwayObservationTest {
     @Test
-    fun `projection preserves BA facing and canonical AB arcs without render data`() = withWorld { world ->
+    fun `projection retains car frames and subgrade metadata with BA travel`() = withWorld { world ->
         val rail = createStraightRailFromSegments(
             world,
             PrimeCurveGenerator.buildStraight(100.0, segmentCount = 1)
@@ -44,7 +49,14 @@ class RailwayObservationTest {
             activeContinuations = ActiveRailContinuationsSnapshot.empty(world.topologyRevision)
         )
 
-        val observation = RailwayObservation.fromCore("world-id", coreFrame)
+        val metadata = RailInfrastructureMetadataStore()
+        metadata.put(rail.id, RailInfrastructureMetadata(speedLimits = SpeedLimitMetadata(listOf(
+            SpeedLimitEntry(12.0, SpeedLimitType.CURVE), SpeedLimitEntry(30.0, SpeedLimitType.SUBGRADE)
+        ))))
+        val observation = RailwayObservation.fromCore("world-id", coreFrame, metadata)
+        metadata.remove(rail.id)
+        assertEquals(mapOf(rail.id to 30.0), observation.subgradeSpeedLimits)
+        assertSame(coreFrame.trains.single().cars.single(), observation.trains.single().cars.single())
         val projected = observation.trains.single()
 
         assertEquals(ViewDirection.BA, projected.head.facing)

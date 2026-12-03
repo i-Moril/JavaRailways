@@ -28,7 +28,7 @@ fun CoreTrain.setControllerForTest(controller: TrainController?) =
     world.onOwnerForTest { setController(controller) }
 
 val Train.physicsSnapshotForTest: TrainFrameSnapshot
-    get() = requireNotNull(physicsSnapshot) { "Expected committed frame for train $id" }
+    get() = requireNotNull(frame) { "Expected committed frame for train $id" }
 
 /** Reuses worker-side value preparation in tests which drive one controller directly. */
 fun TrainController.commitControllerForTest() {

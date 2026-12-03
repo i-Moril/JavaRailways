@@ -385,7 +385,7 @@ class IsolatedTimetableSimulationFactoryTest {
                 try {
                     val completed = sim.simulate(IsolatedTimetableSimulationRequest(replay.restore(), 1200, 10_000),
                         afterTick = { tick ->
-                            val publication = (train.controller as work.art1st.javarailways.simpleato.controller.SimpleATO).publishedState
+                            val publication = (train.controllerForOperation() as work.art1st.javarailways.simpleato.controller.SimpleATO).publishedState
                             if (sim.world.simpleAtoWorldData.dispatcher.statuses().single().state == TimetableServiceRunState.BERTHED) {
                                 publication.currentStationCall?.let { call ->
                                     arrivalErrors.putIfAbsent(call.call.stationId.value,
@@ -1224,7 +1224,7 @@ class IsolatedTimetableSimulationFactoryTest {
     private fun simulateCoupleMoveSplit(withDisplays: Boolean) {
         val source = createTestWorld()
         registerWorldData(source) { train ->
-            TrainCandidateFacts.fromCars(train.cars.associate { car ->
+            TrainCandidateFacts.fromCars(train.carsForOperation().associate { car ->
                 car.id to TrainCandidateFacts("model/${train.id}", emptySet(),
                     if (train.id == "one") 8.0 else 9.0, emptySet())
             })
@@ -1868,15 +1868,15 @@ class IsolatedTimetableSimulationFactoryTest {
                 val started = world.simpleAtoWorldData.dispatcher.startService(world, timetable.id, "duty")
                 assertTrue(started is work.art1st.javarailways.simpleato.timetable.TimetableServiceStartResult.Started, started.toString())
             }
-            val originalAto = train.controller as work.art1st.javarailways.simpleato.controller.SimpleATO
+            val originalAto = train.controllerForOperation() as work.art1st.javarailways.simpleato.controller.SimpleATO
             val split = train.splitBefore(originalCars[1].id, "separated")
             world.onOwnerForTest { world.physicsCoordinator.drainBetweenFramesOperations() }
             val separated = split.get(5, java.util.concurrent.TimeUnit.SECONDS) as work.art1st.javarailways.core.physics.train.CoreTrain
-            assertSame(originalAto, train.controller)
+            assertSame(originalAto, train.controllerForOperation())
             assertEquals(listOf(originalCars.first()), train.cars)
             assertSame(controls.first(), originalAto.dynamicsProfileFor(originalCars.first()))
             assertNull(originalAto.dynamicsProfileFor(originalCars[1]))
-            assertNull(separated.controller)
+            assertNull(separated.controllerForOperation())
             assertNotSame(train.getExtensionDataOrNull<work.art1st.javarailways.bukkit.extension.train.SimulationTrainExtension>(BasicPlugin.INSTANCE),
                 separated.getExtensionDataOrNull<work.art1st.javarailways.bukkit.extension.train.SimulationTrainExtension>(BasicPlugin.INSTANCE))
             val newOrigin = "split-origin"
@@ -1890,7 +1890,7 @@ class IsolatedTimetableSimulationFactoryTest {
                 val started = world.simpleAtoWorldData.dispatcher.startService(world, detachedTimetable.id, "split-duty")
                 assertTrue(started is work.art1st.javarailways.simpleato.timetable.TimetableServiceStartResult.Started, started.toString())
             }
-            val newAto = separated.controller as work.art1st.javarailways.simpleato.controller.SimpleATO
+            val newAto = separated.controllerForOperation() as work.art1st.javarailways.simpleato.controller.SimpleATO
             separated.cars.forEachIndexed { index, car ->
                 assertSame(originalCars[index + 1], car)
                 assertSame(originalExtensions[index + 1], car.getExtensionDataOrNull<work.art1st.javarailways.bukkit.operation.SimulationCarBehaviorExtension>(BasicPlugin.INSTANCE))

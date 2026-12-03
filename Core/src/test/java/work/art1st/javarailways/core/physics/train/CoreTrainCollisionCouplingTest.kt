@@ -456,7 +456,7 @@ class CoreTrainCollisionCouplingTest {
                                         assertTrue(work.art1st.javarailways.core.physics.tick.RailwaySimulationHalt.isHalted)
                                         assertFalse(moving.isDerailed)
                                         assertFalse(fixed.isDerailed)
-                                        assertSame(controller, moving.controller)
+                                        assertSame(controller, moving.controllerForOperation())
                                         assertEquals(originalFixedCars, fixed.cars)
                                         originalFixedCars.forEach { assertSame(fixed, it.train) }
                                     } else {
@@ -522,7 +522,7 @@ class CoreTrainCollisionCouplingTest {
                                     }
                                     originalFixedCars.forEach { assertSame(master, it.train) }
                                     if (movingMaster) {
-                                        assertSame(controller, master.controller)
+                                        assertSame(controller, master.controllerForOperation())
                                         assertEquals("P2", controller.handle)
                                         assertEquals(0.0, controller.speed)
                                     }

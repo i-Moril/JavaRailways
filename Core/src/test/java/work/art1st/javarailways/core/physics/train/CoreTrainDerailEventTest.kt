@@ -54,7 +54,7 @@ class CoreTrainDerailEventTest {
             assertEquals(ticket.epoch, listener.publishedEpoch)
             assertTrue(listener.coherentWorld)
             assertTrue(listener.stationary)
-            assertEquals(null, train.controller)
+            assertEquals(null, train.controllerForOperation())
             assertFalse(previous.derailed)
             assertSame(previous, previousWorld.trains.single())
             val repeated = train.derailAsync("already derailed")
@@ -123,7 +123,7 @@ class CoreTrainDerailEventTest {
                 assertEquals(ticket.epoch, train.physicsSnapshotForTest.physicsEpoch)
                 assertEquals(initialHead, train.head.location)
                 assertEquals(initialTail, train.tail.location)
-                assertEquals(null, train.controller)
+                assertEquals(null, train.controllerForOperation())
                 assertEquals(0, listener.count, "physics publication must not dispatch a main event")
 
                 IsolatedSimulationThreadMarker.run { world.publishPendingDerailEvents() }
@@ -132,7 +132,6 @@ class CoreTrainDerailEventTest {
                 assertEquals(train.derailReason, listener.reason)
                 assertEquals(ticket.epoch, listener.publishedEpoch)
                 assertTrue(listener.publishedDerailed)
-                assertTrue(listener.publicDerailed)
 
                 IsolatedSimulationThreadMarker.run { world.publishPendingDerailEvents() }
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
@@ -152,7 +151,6 @@ class CoreTrainDerailEventTest {
         var reason: String? = null
         var publishedEpoch: Long? = null
         var publishedDerailed = false
-        var publicDerailed = false
         var coherentWorld = false
         var stationary = false
 
@@ -163,7 +161,6 @@ class CoreTrainDerailEventTest {
             val frame = event.train.physicsSnapshotForTest
             publishedEpoch = frame?.physicsEpoch
             publishedDerailed = frame?.derailed == true
-            publicDerailed = event.train.isDerailed
             val world = event.train.world as CoreWorld
             val worldFrame = world.latestWorldFrame()
             coherentWorld = frame != null && worldFrame.trains.any { it === frame } &&

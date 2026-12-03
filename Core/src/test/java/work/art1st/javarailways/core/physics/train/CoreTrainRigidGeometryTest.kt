@@ -75,7 +75,7 @@ class CoreTrainRigidGeometryTest {
             assertGeometry(train, "$shape tick $tick")
         }
 
-        val reversed = train.controller!!.reverse()
+        val reversed = train.controllerForOperation()!!.reverse()
         IsolatedSimulationThreadMarker.run {
             world.physicsCoordinator.processBetweenFrames { world.physicsCoordinator.drainBetweenFramesOperations() }
         }

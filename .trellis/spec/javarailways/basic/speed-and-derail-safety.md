@@ -58,7 +58,7 @@ SimpleATO自动/手动路径消费同一入口，把结果接入普通参考与A
 effective CURVE/SUBGRADE最小值，单位m/s；null表示没有有限限制。它只做一次metadata读取，不重新计算几何、
 捕获frame、遍历路径、缓存或改变持久化格式；返回标量不随后续metadata改变。复杂度为O(1)查找加既有限速项最小值计算。
 
-SimpleATO 在前视及限制更新之后从控制器读取一次实际 `headRailView`。视图提供轨道引用和朝向，首次调用、轨道 ID 变化或朝向变化时才查询单轨限速。该引用在原控制阶段使用。面向同步观察的车头位置由 `Train.physicsSnapshot.head` 提供。
+SimpleATO 在前视及限制更新之后从控制器读取一次实际 `headRailView`。视图提供轨道引用和朝向，首次调用、轨道 ID 变化或朝向变化时才查询单轨限速。该引用在原控制阶段使用。面向同步观察的车头位置由 `Train.frame.head` 提供。
 
 `basic.api.rail.OperationalSpeedLimitTransition : RailObject`由既有`OperationalSpeedLimitSignal`直接实现，
 不包装或更换对象身份。`speedLimitMetersPerSecond`仍在getter调用时读取转换结果，null表示解除此前转换上限；

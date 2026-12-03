@@ -28,7 +28,7 @@ Pre/Post沿用普通listener异常隔离，不是可以阻止发布的安全proc
 
 本车计算开始前发 Pre，完成移动或冻结后从本车的计算缓冲生成完整 `TrainFrameSnapshot`，随即在同一线程发 Post。冻结及无控制器的列车也走这个流程。不同列车的回调可并行。监听器若共享状态，需要自行保证线程安全。回调耗时计入当前物理步。
 
-例如 A 车算完时，B 车仍可以在计算。A 车的 Post 已能从 `frame.headTraversal` 和 `frame.tailTraversal` 读出本轮按顺序经过的轨道区间。此时公开 `Train.physicsSnapshot` 及世界帧仍是上一份提交结果。正常提交复用 Post 中的同一份快照，并发出世界 Post。失败的步骤保留此时的公开结果。手动恢复过载时可提交暂存快照，沿用原有行为，本轮的逐车事件和世界 Post 均不补发。逐车 Post 只表示本车计算结束。提交、过载恢复与索引更新顺序见[运行时发布](./runtime-publication.md#epoch-顺序与结果矩阵)。
+例如 A 车算完时，B 车仍可以在计算。A 车的 Post 已能从 `frame.headTraversal` 和 `frame.tailTraversal` 读出本轮按顺序经过的轨道区间。此时公开 `Train.frame` 及世界帧仍是上一份提交结果。正常提交复用 Post 中的同一份快照，并发出世界 Post。失败的步骤保留此时的公开结果。手动恢复过载时可提交暂存快照，沿用原有行为，本轮的逐车事件和世界 Post 均不补发。逐车 Post 只表示本车计算结束。提交、过载恢复与索引更新顺序见[运行时发布](./runtime-publication.md#epoch-顺序与结果矩阵)。
 
 监听器使用事件观察结果，列车动作继续由各自的调用阶段负责。例如 `Train.moveTrainForward` 属于本车控制器的运动计算，逐车 Post 返回后只提交已经组装的结果。停帧摆位由世界所有者建立停帧范围；worker 内的摆位需独立设计。两个逐车事件与世界事件一样复用普通 listener 异常隔离，listener 异常被记录，后续 listener 继续执行。列车计算或组装失败时，该车不会发出这一轮的 Post。
 

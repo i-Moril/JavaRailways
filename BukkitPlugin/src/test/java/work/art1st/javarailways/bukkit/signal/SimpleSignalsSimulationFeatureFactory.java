@@ -44,7 +44,7 @@ public final class SimpleSignalsSimulationFeatureFactory {
             work.art1st.javarailways.core.physics.train.CoreTrain second) {
         work.art1st.javarailways.core.physics.CoreWorld world = first.getWorld();
         return work.art1st.javarailways.core.physics.train.TrainCoupling.INSTANCE.linkFromCollisionOnOwner(
-                first, second, first.getPhysicsSnapshot(), second.getPhysicsSnapshot(), world.getTopologyRevision(),
+                first, second, first.getFrame(), second.getFrame(), world.getTopologyRevision(),
                 world.collisionEnvelope$Core(first.getId()), world.collisionEnvelope$Core(second.getId()));
     }
 

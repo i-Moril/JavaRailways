@@ -428,14 +428,14 @@ class JavaRailwaysCommand {
         val playerId = sender.uniqueId
         val worldId = sender.world.uid
         val trainControlManager = BukkitPlugin.INSTANCE.trainControlManager
-        val expectedController = train.controller
+        val expectedController = train.controllerForOperation()
         val expectedSession = trainControlManager.sessionFor(train)
         submitWorldOperation(sender, world, worldId, "/jr navigate") navigation@{
             check(world.getTrain(train.id) === train && train.world === world) { "导航列车已被移除或替换" }
-            check(train.controller === expectedController && trainControlManager.sessionFor(train) === expectedSession) {
+            check(train.controllerForOperation() === expectedController && trainControlManager.sessionFor(train) === expectedSession) {
                 "导航列车的控制权已改变，请重试"
             }
-            val head = train.physicsSnapshot?.head
+            val head = train.frame?.head
                 ?: return@navigation listOf("导航失败：无法确定列车当前方向")
             val data = world.basicWorldData
             val destinations = world.simpleAtoWorldData.destinations
@@ -500,9 +500,9 @@ class JavaRailwaysCommand {
                     controlPreparation.releasedController
                 )
                 if (managedSession != null &&
-                    (train.controller == null || train.controller === managedSession.controller)
+                    (train.controllerForOperation() == null || train.controllerForOperation() === managedSession.controller)
                 ) {
-                    if (train.controller == null) train.setController(managedSession.controller)
+                    if (train.controllerForOperation() == null) train.setController(managedSession.controller)
                     trainControlManager.registerManualControl(
                         playerId,
                         train,
@@ -851,7 +851,7 @@ class JavaRailwaysCommand {
                             .toMutableSet()
                         world.allTrains.filterIsInstance<CoreTrain>()
                             .filter { train ->
-                                timetable.initialPositions.any { it.trainSelector.matches(train.name) }
+                                timetable.initialPositions.any { it.trainSelector.matches(train.registeredName()) }
                             }
                             .forEach { selectedTrainIds += it.id }
                         val discardedRuns = dispatcher.forceDiscardTimetable(world, timetableId)

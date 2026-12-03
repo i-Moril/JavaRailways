@@ -151,7 +151,7 @@ class TimetableStationCallDispatcherTest {
                 if (context.progress == TimetableDisplayProgress(TimetableDisplayPhase.AT_STATION,1)) {
                     assertEquals(0.0,f.train.physicsSnapshotForTest.speedMetersPerSecond)
                     assertEquals(DoorSide.NONE,context.doorSide)
-                    val target = (f.train.controller as SimpleATO).currentMission?.legs?.lastOrNull()?.point?.target?.id
+                    val target = (f.train.controllerForOperation() as SimpleATO).currentMission?.legs?.lastOrNull()?.point?.target?.id
                     if (target == "end@one") arrivedCentralWithFutureMission = true
                 }
                 if (context.progress == TimetableDisplayProgress(TimetableDisplayPhase.IN_TRANSIT,2)) departedCentral = true
@@ -227,7 +227,7 @@ class TimetableStationCallDispatcherTest {
         assertEquals(TimetableServiceRunState.STOPPED, fixture.dispatcher.status(id)?.state)
         assertEquals(1, world.onOwnerForTest { fixture.dispatcher.forceDiscardTimetables(world, setOf("tt"), true) })
         assertNull(fixture.dispatcher.status(id))
-        assertNull(fixture.train.controller)
+        assertNull(fixture.train.controllerForOperation())
     }
 
     @Test fun `global reset releases a stopped nonterminal run without waiting for logical completion`() {
@@ -257,7 +257,7 @@ class TimetableStationCallDispatcherTest {
             fixture.dispatcher.forceDiscardTimetables(world, setOf("tt"), true)
         })
         assertNull(fixture.dispatcher.status(id))
-        assertNull(fixture.train.controller)
+        assertNull(fixture.train.controllerForOperation())
     }
 
     @AfterEach
@@ -895,7 +895,7 @@ class TimetableStationCallDispatcherTest {
         val result = fixture.world.onOwnerForTest { fixture.dispatcher.startService(fixture.world, "tt", "service") }
         assertTrue(result is TimetableServiceStartResult.Failure, result.toString())
         assertNull(fixture.dispatcher.status(TimetableServiceRunId("tt", "service")))
-        assertFalse(fixture.train.controller is SimpleATO)
+        assertFalse(fixture.train.controllerForOperation() is SimpleATO)
         assertFalse(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
 
@@ -969,7 +969,7 @@ class TimetableStationCallDispatcherTest {
                 }
                 val status = checkNotNull(fixture.dispatcher.status(id))
                 assertEquals(TimetableServiceRunState.COMPLETED, status.state, status.toString())
-                val operatingEnd = (fixture.train.controller as SimpleATO).currentMission!!.legs.last()
+                val operatingEnd = (fixture.train.controllerForOperation() as SimpleATO).currentMission!!.legs.last()
                     .plannedRoute.expandedRoute.segments.last()
                 assertEquals(anchorArc, operatingEnd.endArcLength, 1.0e-9)
                 assertFalse(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
@@ -994,7 +994,7 @@ class TimetableStationCallDispatcherTest {
             assertTrue(started is TimetableServiceStartResult.Started, started.toString())
             var injected = false
             for (tick in 0 until 2_000) {
-                val ato = fixture.train.controller as SimpleATO
+                val ato = fixture.train.controllerForOperation() as SimpleATO
                 AsyncTickTestSupport.run { ato.tick(50.0) }
                 ato.commitControllerForTest()
                 if (fixture.train.physicsSnapshotForTest.speedMetersPerSecond == 0.0 && fixture.train.head.location.arcLength > fixture.targetArc - 1.0) {
@@ -1563,7 +1563,7 @@ class TimetableStationCallDispatcherTest {
             fixture.world.onOwnerForTest { fixture.dispatcher.discardFailedRunsForAtoReset(fixture.world) }
         }
         assertTrue(fixture.dispatcher.status(id) != null)
-        assertTrue(fixture.train.controller != null)
+        assertTrue(fixture.train.controllerForOperation() != null)
     }
 
     @Test
@@ -1693,7 +1693,7 @@ class TimetableStationCallDispatcherTest {
         assertEquals(TrainOperationTicketState.CANCELLED, gateway.tickets.single().snapshot().state)
         assertEquals(TimetableServiceRunState.SUSPENDED, fixture.dispatcher.status(id)?.state)
         assertTrue(fixture.dispatcher.status(id)?.berthHeld == true)
-        assertNull(fixture.train.controller)
+        assertNull(fixture.train.controllerForOperation())
         assertTrue(fixture.world.onOwnerForTest { fixture.dispatcher.releaseControlTransfer(fixture.train.id, "driver-1") })
         assertTrue(
             fixture.world.onOwnerForTest { fixture.dispatcher.replanService(fixture.world, id, "A") } is
@@ -1719,7 +1719,7 @@ class TimetableStationCallDispatcherTest {
                 TimetableServiceRunState.DOORS_OPENING
             ) break
         }
-        val ato = fixture.train.controller
+        val ato = fixture.train.controllerForOperation()
 
         val result = fixture.world.onOwnerForTest { fixture.dispatcher.suspendForControlTransfer(
             fixture.world,
@@ -1729,7 +1729,7 @@ class TimetableStationCallDispatcherTest {
 
         assertTrue(result is TimetableControlTransferResult.Failure)
         assertEquals(TimetableServiceRunState.DOORS_OPENING, fixture.dispatcher.status(id)?.state)
-        assertSame(ato, fixture.train.controller)
+        assertSame(ato, fixture.train.controllerForOperation())
         assertFalse(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
 
@@ -1759,7 +1759,7 @@ class TimetableStationCallDispatcherTest {
         ) }
 
         assertTrue(transfer is TimetableControlTransferResult.Suspended)
-        assertNull(fixture.train.controller)
+        assertNull(fixture.train.controllerForOperation())
         assertEquals(TimetableServiceRunState.SUSPENDED, fixture.dispatcher.status(id)?.state)
         fixture.world.onOwnerForTest { fixture.dispatcher.tick(fixture.world) }
         assertFalse(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
@@ -1781,7 +1781,7 @@ class TimetableStationCallDispatcherTest {
             fixture.tick()
             if (gateway.ticket != null) break
         }
-        val ato = fixture.train.controller
+        val ato = fixture.train.controllerForOperation()
 
         val transfer = fixture.world.onOwnerForTest { fixture.dispatcher.suspendForControlTransfer(
             fixture.world,
@@ -1791,7 +1791,7 @@ class TimetableStationCallDispatcherTest {
 
         assertTrue(transfer is TimetableControlTransferResult.Failure)
         assertTrue((transfer as TimetableControlTransferResult.Failure).reason.contains("identity"))
-        assertSame(ato, fixture.train.controller)
+        assertSame(ato, fixture.train.controllerForOperation())
         assertEquals(TimetableServiceRunState.DOORS_OPENING, fixture.dispatcher.status(id)?.state)
     }
 
@@ -1811,7 +1811,7 @@ class TimetableStationCallDispatcherTest {
                 TimetableServiceRunState.DOORS_OPENING
             ) break
         }
-        val ato = fixture.train.controller
+        val ato = fixture.train.controllerForOperation()
         val status = fixture.dispatcher.status(id)!!
         assertTrue(status.operationTicketError?.contains("snapshot failed") == true)
 
@@ -1824,7 +1824,7 @@ class TimetableStationCallDispatcherTest {
         assertTrue(result is TimetableControlTransferResult.Failure)
         assertTrue((result as TimetableControlTransferResult.Failure).reason.contains("snapshot"))
         assertEquals(TimetableServiceRunState.DOORS_OPENING, fixture.dispatcher.status(id)?.state)
-        assertSame(ato, fixture.train.controller)
+        assertSame(ato, fixture.train.controllerForOperation())
         assertFalse(fixture.world.simpleAtoWorldData.atoCoordinator.isStalled)
     }
 
@@ -1934,7 +1934,7 @@ class TimetableStationCallDispatcherTest {
         val blockerId = TimetableServiceRunId("tt", "blocking")
         val mainId = TimetableServiceRunId("tt", "main")
         world.onOwnerForTest { dispatcher.startService(world, "tt", "blocking") } as TimetableServiceStartResult.Started
-        val blockingAto = blockingTrain.controller as SimpleATO
+        val blockingAto = blockingTrain.controllerForOperation() as SimpleATO
         for (ignored in 0 until 2_000) {
             tick(blockingAto)
             world.onOwnerForTest { dispatcher.tick(world) }
@@ -1946,7 +1946,7 @@ class TimetableStationCallDispatcherTest {
             mainId,
             call("main-call", mainRun.run.missionRevision, stationId, berthRef)
         )
-        val mainAto = mainTrain.controller as SimpleATO
+        val mainAto = mainTrain.controllerForOperation() as SimpleATO
 
         val observed = linkedSetOf<TimetableServiceRunState>()
         var readyWaitTicks = 0
@@ -2045,8 +2045,8 @@ class TimetableStationCallDispatcherTest {
                 call("second-call", secondRun.run.missionRevision, stationId, berthRef)
             ) is TimetableStationCallScheduleResult.Scheduled
         )
-        tick(firstTrain.controller as SimpleATO)
-        tick(secondTrain.controller as SimpleATO)
+        tick(firstTrain.controllerForOperation() as SimpleATO)
+        tick(secondTrain.controllerForOperation() as SimpleATO)
         world.onOwnerForTest { dispatcher.tick(world) }
 
         assertTrue(dispatcher.status(firstId)?.berthHeld == true)
@@ -2055,7 +2055,7 @@ class TimetableStationCallDispatcherTest {
         assertEquals(0.0, secondTrain.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
 
         assertTrue(world.onOwnerForTest { dispatcher.stopService(world, firstId) })
-        tick(firstTrain.controller as SimpleATO)
+        tick(firstTrain.controllerForOperation() as SimpleATO)
         world.onOwnerForTest { dispatcher.tick(world) }
         assertTrue(dispatcher.status(firstId)?.berthHeld == true)
         assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled)
@@ -2386,7 +2386,7 @@ class TimetableStationCallDispatcherTest {
         val targetArc: Double
     ) {
         fun tick() {
-            val ato = train.controller as SimpleATO
+            val ato = train.controllerForOperation() as SimpleATO
             AsyncTickTestSupport.run { ato.tick(50.0) }
             ato.commitControllerForTest()
             world.onOwnerForTest { dispatcher.tick(world) }

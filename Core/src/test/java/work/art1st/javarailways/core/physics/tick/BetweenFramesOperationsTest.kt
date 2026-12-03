@@ -238,9 +238,9 @@ class BetweenFramesOperationsTest {
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 // Same-reference binding remains a no-op even while the old worker is in flight.
                 publicTrain.setController(oldController)
-                assertSame(oldController, publicTrain.controller)
+                assertSame(oldController, publicTrain.controllerForOperation())
                 assertThrows(IllegalStateException::class.java) { publicTrain.setController(replacement) }
-                assertSame(oldController, publicTrain.controller)
+                assertSame(oldController, publicTrain.controllerForOperation())
                 val result = coordinator.submitBetweenFrames {
                     assertTrue(ticket.isDone)
                     assertEquals(ticket.epoch, world.latestWorldFrame().physicsEpoch)
@@ -250,16 +250,16 @@ class BetweenFramesOperationsTest {
                         coordinator.wakeFromMainThread()
                     }.get(5, TimeUnit.SECONDS)
                     assertSame(ticket, otherThreadWake)
-                    assertSame(oldController, publicTrain.controller)
+                    assertSame(oldController, publicTrain.controllerForOperation())
                     val differentTrainInstance = object : Train by publicTrain {}
                     val wrongOwner = object : TrainController(differentTrainInstance) {}
                     assertThrows(IllegalArgumentException::class.java) { publicTrain.setController(wrongOwner) }
-                    assertSame(oldController, publicTrain.controller)
+                    assertSame(oldController, publicTrain.controllerForOperation())
                     publicTrain.setController(replacement)
                     "applied"
                 }
                 assertFalse(result.isDone)
-                assertSame(oldController, publicTrain.controller)
+                assertSame(oldController, publicTrain.controllerForOperation())
                 assertEquals(0, newTicks)
                 helper.submit { release.countDown() }
                 coordinator.processBetweenFrames { completed ->
@@ -276,9 +276,9 @@ class BetweenFramesOperationsTest {
                 assertEquals(ticket.epoch + 1, next.epoch)
                 assertEquals(1, oldTicks)
                 assertEquals(1, newTicks)
-                assertSame(replacement, publicTrain.controller)
+                assertSame(replacement, publicTrain.controllerForOperation())
                 val staleReplacement = coordinator.submitBetweenFrames {
-                    check(publicTrain.controller === oldController) { "captured controller was replaced" }
+                    check(publicTrain.controllerForOperation() === oldController) { "captured controller was replaced" }
                     publicTrain.setController(oldController)
                 }
                 val removal = coordinator.submitBetweenFrames { publicTrain.setController(null) }
@@ -288,7 +288,7 @@ class BetweenFramesOperationsTest {
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 assertEquals(1, oldTicks)
                 assertEquals(1, newTicks)
-                assertEquals(null, publicTrain.controller)
+                assertEquals(null, publicTrain.controllerForOperation())
                 // Null identity is also a no-op outside a between-frames operation.
                 publicTrain.setController(null)
                 val destroyed = publicTrain.destroy().toCompletableFuture()
@@ -302,7 +302,7 @@ class BetweenFramesOperationsTest {
                         publicTrain.setController(replacement)
                     }
                     assertEquals("Cannot control a retired train '${publicTrain.id}'", failure.message)
-                    assertEquals(null, publicTrain.controller)
+                    assertEquals(null, publicTrain.controllerForOperation())
                 }
             } finally {
                 release.countDown()

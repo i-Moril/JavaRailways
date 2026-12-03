@@ -17,13 +17,13 @@ class CoreTrainMultiCarDiagnosticTest {
     fun `command style two-car relocation is visible only after publication`() = withWorld { world ->
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(200.0, segmentCount = 1))
         val train = createCommandStyleTrain(world, rail, carCount = 2, carLength = 2.0)
-        assertNull(train.physicsSnapshot)
+        assertNull(train.frame)
         val initialRevision = train.stagedFrame.revision
         val beforeCarPositions = train.cars.map { it.position.x() }
 
         train.world.onOwnerForTest {
             train.setLocation(RailLocationWithFacing(rail.viewAB, 80.0))
-            assertNull(train.physicsSnapshot)
+            assertNull(train.frame)
             assertEquals(beforeCarPositions, train.cars.map { it.position.x() })
             train.commitMaintenancePlacement()
         }

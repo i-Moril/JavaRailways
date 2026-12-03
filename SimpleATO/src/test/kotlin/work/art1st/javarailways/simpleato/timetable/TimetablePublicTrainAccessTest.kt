@@ -92,7 +92,7 @@ class TimetablePublicTrainAccessTest {
                 assertInstanceOf(TimetableServiceStartResult.Started::class.java, started, started.toString())
                 val runId = TimetableServiceRunId("public", "service")
                 assertEquals(publicTrain.id, dispatcher.status(runId)?.trainId)
-                assertSame(ato, publicTrain.controller)
+                assertSame(ato, publicTrain.controllerForOperation())
                 assertFalse(world.simpleAtoWorldData.atoCoordinator.isStalled)
                 physicalWorld.onOwnerForTest { dispatcher.unitDisplaysForTrain(world, publicTrain.id, "public", 0L) }
             } finally {
@@ -112,7 +112,7 @@ class TimetablePublicTrainAccessTest {
                     PrimeCurveGenerator.buildStraight(100.0, segmentCount = 1, step = 1.0))
                 val physicalTrain = createTrainWithConfig("T", rail, physicalWorld, listOf(10.0), carIdPrefix = "T/car-")
                 val publicTrain = object : Train by physicalTrain {
-                    override val physicsSnapshot get() = null
+                    override val frame get() = null
                 }
                 val world = PublicTrainWorld(physicalWorld, physicalTrain, publicTrain)
                 data.wayPoints.add(WayPoint("origin", rail.id, physicalTrain.physicsSnapshotForTest.head.arcLengthInAbMeters))
@@ -136,7 +136,7 @@ class TimetablePublicTrainAccessTest {
                 val result = physicalWorld.onOwnerForTest { dispatcher.startService(world, "no-frame", "service") }
                 val failure = assertInstanceOf(TimetableServiceStartResult.Failure::class.java, result)
                 assertEquals("train T has no physics snapshot", failure.reason)
-                assertEquals(null, physicalTrain.controller)
+                assertEquals(null, physicalTrain.controllerForOperation())
                 assertTrue(dispatcher.statuses().isEmpty())
             } finally {
                 TestSimpleATOWorldDataRegistry.unregister(physicalWorld)

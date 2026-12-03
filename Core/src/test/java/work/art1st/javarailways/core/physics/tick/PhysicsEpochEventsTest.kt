@@ -157,7 +157,7 @@ class PhysicsEpochEventsTest {
                 },
                 afterTrain = { event ->
                     order.add("${event.train.id} post")
-                    computed.add(ObservedTrainResult(event, Thread.currentThread(), event.train.physicsSnapshot,
+                    computed.add(ObservedTrainResult(event, Thread.currentThread(), event.train.frame,
                         world.latestWorldFrame()))
                 })
             PhysicsRailEventBus.register(observer).use {
@@ -176,7 +176,7 @@ class PhysicsEpochEventsTest {
                     assertNotSame(coordinatorThread.get(), result.thread)
                     assertSame(previousMoving, result.previousTrain)
                     assertSame(previousWorld, result.previousWorld)
-                    assertSame(previousIdle, idle.physicsSnapshot)
+                    assertSame(previousIdle, idle.frame)
                     assertSame(previousWorld, world.latestWorldFrame())
                     assertFalse(ticket.isDone)
 
@@ -223,8 +223,8 @@ class PhysicsEpochEventsTest {
                     assertTrue(idleFrame.headTraversal.isEmpty() && idleFrame.tailTraversal.isEmpty())
                     assertTrue(observer.trainPre.all { it.epoch == ticket.epoch && it.deltaMillis == 50.0 })
                     val worldFrame = observer.post.single().frame
-                    assertSame(frame, moving.physicsSnapshot)
-                    assertSame(idleFrame, idle.physicsSnapshot)
+                    assertSame(frame, moving.frame)
+                    assertSame(idleFrame, idle.frame)
                     assertSame(frame, worldFrame.trains.single { it.trainId == moving.id })
                     assertSame(idleFrame, worldFrame.trains.single { it.trainId == idle.id })
                     assertSame(world.latestWorldFrame(), worldFrame)
@@ -410,7 +410,7 @@ class PhysicsEpochEventsTest {
                 assertEquals(listOf(ticket.epoch), observer.pre.map { it.epoch })
                 assertTrue(observer.post.isEmpty())
                 assertSame(previous, world.latestWorldFrame())
-                assertSame(previousTrain, train.physicsSnapshot)
+                assertSame(previousTrain, train.frame)
                 assertEquals(listOf(ticket.epoch), observer.trainPre.map { it.epoch })
                 if (phase == "controller") {
                     assertTrue(observer.trainPost.isEmpty())
@@ -459,7 +459,7 @@ class PhysicsEpochEventsTest {
                     assertEquals(1, observer.pre.size)
                     assertEquals(1, observer.post.size)
                     assertSame(train, observer.trainPre.single().train)
-                    assertSame(train.physicsSnapshot, observer.trainPost.single().frame)
+                    assertSame(train.frame, observer.trainPost.single().frame)
                     assertEquals(10.0, observer.trainPost.single().frame.speedMetersPerSecond)
                     assertEquals(PhysicsCoordinatorStatus.RUNNING, coordinator.status)
                     assertSame(ticket, coordinator.captureCurrentTicket())

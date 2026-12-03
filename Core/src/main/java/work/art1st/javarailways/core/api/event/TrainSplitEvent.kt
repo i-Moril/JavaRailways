@@ -20,11 +20,11 @@ import work.art1st.javarailways.core.api.threading.ThreadGuard
 class TrainSplitEvent internal constructor(
     override val train: Train,
     val carId: String,
-    val newTrainId: String
+    val newTrainId: String,
+    val originalReversed: Boolean
 ) : MainThreadTrainEvent {
     /** Immutable original stable storage order, not the operating head-to-tail view. */
-    val originalCarIds: List<String> = java.util.List.copyOf(train.cars.map { it.id })
-    val originalReversed: Boolean = train.isReversed
+    val originalCarIds: List<String> = java.util.List.copyOf(train.carsForOperation().map { it.id })
 
     var rejectionReason: String? = null
         private set

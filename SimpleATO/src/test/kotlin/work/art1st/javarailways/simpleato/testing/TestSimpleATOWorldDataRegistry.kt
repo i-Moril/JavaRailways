@@ -94,7 +94,7 @@ internal object TestSimpleATOWorldDataRegistry {
                 basicData.safetyInterlock,
                 candidateFacts = { train -> candidateFactQueries[world]?.invoke(train) },
                 depots = work.art1st.javarailways.simpleato.api.depot.DepotStore {
-                    world.allTrains.flatMap { train -> train.composition.units.map { unit ->
+                    world.allTrains.flatMap { train -> requireNotNull(train.frame).composition.units.map { unit ->
                         work.art1st.javarailways.simpleato.api.depot.FixedEmuUnit(unit.unitId, unit.carIds)
                     } }
                 }

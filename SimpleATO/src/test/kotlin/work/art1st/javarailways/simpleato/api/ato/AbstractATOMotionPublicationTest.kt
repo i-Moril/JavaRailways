@@ -125,7 +125,7 @@ class AbstractATOMotionPublicationTest {
 
             assertEquals(startX + 0.00125, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 1.0e-9)
             assertEquals(0.05, train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-12)
-            assertSame(train.physicsSnapshot, ato.currentTrainFrame)
+            assertSame(train.frame, ato.currentTrainFrame)
             assertEquals(train.physicsSnapshotForTest.head, ato.currentTrainFrame.head)
             assertEquals(train.physicsSnapshotForTest.tail, ato.currentTrainFrame.tail)
             assertTrue(ato.currentTrainFrame.bodyTraversal.isNotEmpty())
@@ -137,7 +137,7 @@ class AbstractATOMotionPublicationTest {
 
             assertTrue(atoCoordinator.isStalled)
             assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond, 0.0)
-            assertSame(train.physicsSnapshot, ato.currentTrainFrame)
+            assertSame(train.frame, ato.currentTrainFrame)
             assertSame(initial, atoCoordinator.lastStall!!.initialTrain)
             assertSame(moving, atoCoordinator.lastStall!!.currentTrain)
             assertEquals(0.05, moving.speedMetersPerSecond)

@@ -10,6 +10,7 @@ import org.bukkit.Location
 import org.bukkit.entity.Player
 import org.joml.Vector3d
 import work.art1st.javarailways.bukkit.BukkitPlugin
+import work.art1st.javarailways.bukkit.api.model.extension.CapturedCarPackage
 import work.art1st.javarailways.bukkit.config.TrainModelUpdatePolicy
 import work.art1st.javarailways.bukkit.debug.TrainDebugLog
 import work.art1st.javarailways.bukkit.persistence.CarModelSnapshotStore
@@ -65,6 +66,7 @@ class CarExtension : TrainComponentExtension<Car>() {
     private var savedModelSnapshotHash: String? = null
     private var savedPackageSnapshotHash: String? = null
     private var savedPackageSnapshot: SavedTrainPackageSnapshot? = null
+    private var frameHost: CoreCar? = null
     private var savedModelSnapshot: SavedCarModelTree? = null
     var resourceType: String? = null
         private set
@@ -111,6 +113,7 @@ class CarExtension : TrainComponentExtension<Car>() {
 
     override fun initialize(host: Car, savedExtensionData: Map<String, SerializableExtensionData>) {
         super.initialize(host, savedExtensionData)
+        frameHost = host as? CoreCar
         behaviorClock.start()
         val savedState = savedExtensionData[BukkitPlugin.EXTENSION_ID] as? SavedCarRenderState
         if (savedState != null) {
@@ -142,6 +145,7 @@ class CarExtension : TrainComponentExtension<Car>() {
         val source = version.carPackages.getValue(modelName)
         savedPackageSnapshot = source
         savedPackageSnapshotHash = source.hash
+        frameHost?.frameResources = source.captureFramePackage(modelName)
     }
 
     /** Read declarations from this exact car's existing source package, without initializing behavior. */
@@ -160,6 +164,13 @@ class CarExtension : TrainComponentExtension<Car>() {
     private fun candidateFactsFromSource(source: SavedTrainPackageSnapshot) =
         work.art1st.javarailways.simpleato.api.depot.TrainCandidateFacts(
             source.packageName, emptySet(), source.control.maxSpeed, emptySet())
+
+    /** Called on restore or configuration revalidation, while physics is excluded. */
+    @Synchronized
+    internal fun refreshFramePackage() {
+        val modelName = carModelName ?: return
+        frameHost?.frameResources = operationalSnapshot()?.captureFramePackage(modelName)
+    }
 
     /** Read-only profile lookup; structure preparation must not pin or save source packages. */
     @Synchronized
@@ -248,7 +259,7 @@ class CarExtension : TrainComponentExtension<Car>() {
     }
 
     internal fun behaviorLocation(): Location {
-        val position = latestFrame?.state?.positionVector() ?: self.initialRenderState.position
+        val position = latestFrame?.state?.positionVector() ?: requireNotNull(frameHost).initialRenderState.position
         return Location(self.world.bukkitWorldData.bukkitWorld, position.x(), position.y(), position.z())
     }
 
@@ -301,11 +312,11 @@ class CarExtension : TrainComponentExtension<Car>() {
     }
 
     private fun stopTrainForScriptFailure(failure: work.art1st.javarailways.bukkit.behavior.TrainBehaviorScriptException) {
-        val train = self.train as? work.art1st.javarailways.core.physics.train.CoreTrain
+        val train = self.trainForOperation() as? work.art1st.javarailways.core.physics.train.CoreTrain
         BukkitPlugin.INSTANCE.logger.log(java.util.logging.Level.SEVERE,
             "Car behavior failed: car=${self.id}, train=${train?.id}", failure)
         if (train != null) train.world.physicsCoordinator.submitBetweenFrames {
-            if (self.train === train && train.world.getTrain(train.id) === train) {
+            if (self.trainForOperation() === train && train.world.getTrain(train.id) === train) {
                 train.derail("Car behavior failed: car=${self.id}: ${failure.message}")
             }
         }
@@ -327,7 +338,7 @@ class CarExtension : TrainComponentExtension<Car>() {
     /** Synchronous commit entry point used by explicit Core command paths. */
     @Synchronized
     override fun commit() {
-        applyFrameState(captureLiveFrame())
+        self.frame?.let(::applyFrameState)
     }
 
     /** Applies one value-only frame; revisions are ordered only within their exact runtime train. */
@@ -378,13 +389,13 @@ class CarExtension : TrainComponentExtension<Car>() {
         invalidateExtensionContext: Boolean = false
     ) {
         if (!locationOwnershipChecked) ensureFrameLocationOwned(frame)
-        val oldPosition = latestFrame?.state?.positionVector() ?: self.initialRenderState.position
+        val oldPosition = latestFrame?.state?.positionVector() ?: requireNotNull(frameHost).initialRenderState.position
         latestFrame = frame
         if (invalidateExtensionContext) {
             bodyModel?.invalidateExtensionContext()
             bogieModels.forEach { it.invalidateExtensionContext() }
         }
-        self.world.renderChunkManager.update(self, oldPosition, frame.state.positionVector())
+        self.world.renderChunkManager.update(requireNotNull(frameHost), oldPosition, frame.state.positionVector())
         if (rebuildForStreamChange) rebuildModelIfBuilt()
         super.commit()
     }
@@ -408,7 +419,7 @@ class CarExtension : TrainComponentExtension<Car>() {
         val steps = DestructionSteps()
         steps.action(::closeBehavior)
         steps.await { super.destroy() }
-        steps.await { self.world.renderChunkManager.remove(self, latestFrame?.state?.positionVector() ?: self.position) }
+        steps.await { self.world.renderChunkManager.remove(requireNotNull(frameHost), latestFrame?.state?.positionVector() ?: requireNotNull(frameHost).initialRenderState.position) }
         steps.finish()
     }
 
@@ -730,17 +741,12 @@ class CarExtension : TrainComponentExtension<Car>() {
         latestFrame?.let { return it }
         // Pin the complete initial scene before exposing a lazily built model. Later physics
         // publication cannot advance the passenger before this carriage accepts that frame.
-        val trainFrame = checkNotNull(self.train?.physicsSnapshot)
+        val trainFrame = checkNotNull(self.trainForOperation()?.frame)
         latestTrainFrame = trainFrame
-        return trainFrame.cars.first { it.carId == self.id }.also { latestFrame = it }
+        return trainFrame.cars.first { it.properties === requireNotNull(frameHost).properties }.also { latestFrame = it }
     }
 
-    private fun captureLiveFrame(): CarFrameSnapshot = CarFrameSnapshot.create(
-        carId = (self as? CoreCar)?.id ?: self.hashCode().toString(),
-        lengthMeters = self.length,
-        state = RenderableFrameSnapshot.capture(self),
-        bogies = self.bogies.map(RenderableFrameSnapshot::capture)
-    )
+    override fun modelLocation(): Location = behaviorLocation()
 
     private fun bogieRootPosition(state: RenderableFrameSnapshot): Vector3d =
         state.positionVector().add(state.normalVector().mul(self.floorHeight))
@@ -793,3 +799,6 @@ internal fun captureCarBehavior(source: SavedTrainPackageSnapshot, model: SavedC
         ) },
         model.captureAnimationParts()
     )
+
+internal fun SavedTrainPackageSnapshot.captureFramePackage(modelName: String): CapturedCarPackage? =
+    if (extensions.isEmpty()) null else CapturedCarPackage(modelName.substringAfterLast('/'), extensions)

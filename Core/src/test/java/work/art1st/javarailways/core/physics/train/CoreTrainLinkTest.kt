@@ -97,7 +97,7 @@ class CoreTrainLinkTest {
                         successCalls++
                         successFrame = event.train.physicsSnapshotForTest
                         trainsAtSuccess = world.allTrains.map { it.id }
-                        ownersAtSuccess = event.train.cars.map { it.train?.id }
+                        ownersAtSuccess = event.train.carsForOperation().map { it.trainForOperation()?.id }
                     }
                 }).use { world.onOwnerForTest { world.physicsCoordinator.drainBetweenFramesOperations() } }
             }
@@ -112,7 +112,7 @@ class CoreTrainLinkTest {
                 assertSame(originalFollowerFrame, follower.physicsSnapshotForTest)
                 assertEquals(originalEnds, rail.trains.toList())
                 assertEquals(setOf("lead", "follower"), world.allTrains.map { it.id }.toSet())
-                assertSame(controller, lead.controller)
+                assertSame(controller, lead.controllerForOperation())
                 assertEquals(listOf(lead.cars.single()), controller.consist.value)
                 assertSame(follower, movedCar.train)
                 assertTrue(movedCar.isOwnedByPublicationStream(oldStream))
@@ -128,7 +128,7 @@ class CoreTrainLinkTest {
             assertEquals(originalLeadFrame.head, successFrame!!.head)
             assertEquals(originalFollowerFrame.tail, successFrame!!.tail)
             assertEquals(originalLeadFrame.physicsEpoch, successFrame!!.physicsEpoch)
-            assertSame(controller, lead.controller)
+            assertSame(controller, lead.controllerForOperation())
             assertEquals("P2", controller.handle)
             assertEquals(lead.cars, controller.consist.value)
 
@@ -181,9 +181,9 @@ class CoreTrainLinkTest {
             world.onOwnerForTest { world.unregisterTrain(old) }
 
             assertSame(replacement, world.getTrain("reused"))
-            assertNull(old.physicsSnapshot)
-            assertNotSame(oldFrame, replacement.physicsSnapshot)
-            assertSame(world.latestWorldFrame().trains.single(), replacement.physicsSnapshot)
+            assertNull(old.frame)
+            assertNotSame(oldFrame, replacement.frame)
+            assertSame(world.latestWorldFrame().trains.single(), replacement.frame)
             assertSame(replacement.physicsSnapshotForTest, world.drainPublishedTrainFrames().single())
             assertTrue(replacement.cars.single().isOwnedByPublicationStream(replacement.publicationStreamId))
             assertSame(replacement, replacement.cars.single().train)

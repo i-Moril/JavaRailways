@@ -4,6 +4,10 @@
 
 CURRENT（源码机制，实机待复验）：玩家 entity owner 计算相对移动，行驶时随正常车厢帧呈现，停车输入仅更新变动乘客。模块负责脚底接触后挂载、固定步速局部行走、同列车连续交接及越界释放。已删除原会话持锁和乘客专用 audience 延迟；不新增列车帧缓存、整列停车任务或组合全部发包批次的等待。第一人称平滑度、真实下车和性能仍需客户端复验。
 
+## 公开乘车查询
+
+插件在玩家的 entity owner 上通过 Bukkit ServicesManager 取得 `RailwayPassengerService` 并调用 `aboard(player)`。玩家实际挂载已注册的司机座、普通座位或行走 carrier 时，该服务返回所属车厢的已发布 `CarFrameSnapshot`。未乘车、所属车厢尚未发布或已退出会话时返回 null。一次调用可同时读取车厢与列车标识。
+
 ## 配置开关与接触判定边界
 
 主 `config.yml` 的 `passenger-movement-enabled` 为 boolean，缺省 `true`；设为 `false` 并重启插件后，composition root 不创建/启动 `PassengerMovementManager`。已有可空接入因此不登记平台、不创建玩家跟车 watch/会话或 carrier。原有平台碰撞与固定座椅继续运行。新增有默认值的配置字段，不升级 schema，不增加旧形状解析或迁移。

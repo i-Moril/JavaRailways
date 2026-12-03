@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import work.art1st.javarailways.bukkit.api.infrastructure.InfrastructureResourceService
+import work.art1st.javarailways.bukkit.api.passenger.RailwayPassengerService
 import work.art1st.javarailways.bukkit.api.observation.RailwayObservationService
 import work.art1st.javarailways.bukkit.api.operation.PlayerOperationService
 import work.art1st.javarailways.bukkit.api.rail.RailTargetService
@@ -28,13 +29,14 @@ import java.util.logging.Logger
 
 class JavaRailwaysServiceRegistrationTest {
     @Test
-    fun `production registrar exposes all eleven public services through Bukkit discovery`() = BukkitServiceTestSupport.withServer {
+    fun `production registrar exposes all twelve public services through Bukkit discovery`() = BukkitServiceTestSupport.withServer {
         val manager = SimpleServicesManager()
         val owner = plugin("JavaRailways")
         val worldManager = WorldManager()
         val railTargets = BukkitRailTargetService({ worldManager }, { error("No player query in this test") })
         val playerOperations = DefaultPlayerOperationService(Logger.getLogger("service-registration-test"))
         val observations = DefaultRailwayObservationService(Logger.getLogger("service-registration-test"))
+        val passengers = RailwayPassengerService { null }
         val simulationFeatures = DefaultSimulationFeatureService()
         val stationCallResolvers = DefaultStationCallResolverService()
         val signalSources = DefaultSignalEpochSourceService()
@@ -52,6 +54,7 @@ class JavaRailwaysServiceRegistrationTest {
                 railTargets,
                 playerOperations,
                 observations,
+                passengers,
                 infrastructure,
                 signalSources,
                 signalSources,
@@ -76,9 +79,11 @@ class JavaRailwaysServiceRegistrationTest {
                 manager.load(RoutePlanningRestrictionSourceService::class.java)
             )
             assertSame(stationCallResolvers, manager.load(work.art1st.javarailways.bukkit.api.station.StationCallResolverService::class.java))
-            assertEquals(11, manager.getRegistrations(owner).size)
+            assertSame(passengers, manager.load(RailwayPassengerService::class.java))
+            assertEquals(12, manager.getRegistrations(owner).size)
 
             manager.unregisterAll(owner)
+            assertNull(manager.load(RailwayPassengerService::class.java))
             assertNull(manager.load(work.art1st.javarailways.bukkit.api.station.StationCallResolverService::class.java))
             assertNull(manager.load(work.art1st.javarailways.bukkit.api.simulation.SimulationFeatureService::class.java))
             assertNull(manager.load(RailTargetService::class.java))

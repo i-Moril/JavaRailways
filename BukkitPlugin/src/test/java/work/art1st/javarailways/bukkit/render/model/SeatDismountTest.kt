@@ -65,6 +65,45 @@ class SeatDismountTest {
         }
     }
 
+    @Test
+    fun `occupied seat includes passenger and driver seats and ends on dismount`() {
+        val playerId = UUID.randomUUID()
+        val carrierId = UUID.randomUUID()
+        lateinit var carrier: Entity
+        var mounted = true
+        val player = proxy<Player> {
+            when (it) {
+                "getUniqueId" -> playerId
+                "getVehicle" -> if (mounted) carrier else null
+                else -> null
+            }
+        }
+        carrier = proxy<Entity> {
+            when (it) {
+                "getUniqueId" -> carrierId
+                "getPassengers" -> if (mounted) listOf(player) else emptyList<Player>()
+                else -> null
+            }
+        }
+        val train = proxy<Train> { null }
+        val car = proxy<Car> { if (it == "trainForOperation") train else null }
+        val seats = SeatModel.SeatInteractionListener
+        for (driver in listOf(false, true)) {
+            val binding = SeatModel.SeatBinding(proxy<Interaction> { null }, carrier, car, driver, null,
+                { carrier }, {}, {})
+            mounted = true
+            seats.bindCarrier(binding, carrier)
+            try {
+                assertSame(car, seats.occupiedSeat(player)?.ownerCar)
+                assertSame(if (driver) train else null, seats.drivingTrainFor(player))
+                mounted = false
+                assertNull(seats.occupiedSeat(player))
+            } finally {
+                seats.unbindCarrier(carrier)
+            }
+        }
+    }
+
     private inline fun <reified T> proxy(crossinline call: (String) -> Any?): T =
         Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, _ -> call(method.name) } as T
 }

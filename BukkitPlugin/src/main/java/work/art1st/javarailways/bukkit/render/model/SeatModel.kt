@@ -366,12 +366,16 @@ class SeatModel internal constructor(
 
         fun drivingTrainFor(player: Player): Train? = driverSeatFor(player)?.train
 
-        fun driverSeatFor(player: Player): DriverSeatContext? {
+        internal fun occupiedSeat(player: Player): SeatBinding? {
             val vehicle = player.vehicle ?: return null
             val binding = seatsByCarrier[vehicle.uniqueId] ?: return null
+            if (binding.carrier !== vehicle || vehicle.passengers.none { it.uniqueId == player.uniqueId }) return null
+            return binding
+        }
+
+        fun driverSeatFor(player: Player): DriverSeatContext? {
+            val binding = occupiedSeat(player) ?: return null
             if (!binding.driverSeat) return null
-            val carrier = binding.carrier ?: return null
-            if (!carrier.passengers.any { it.uniqueId == player.uniqueId }) return null
             val ownerCar = binding.ownerCar ?: return null
             val train = ownerCar.trainForOperation() ?: return null
             return DriverSeatContext(train, ownerCar, binding.controlEnd)

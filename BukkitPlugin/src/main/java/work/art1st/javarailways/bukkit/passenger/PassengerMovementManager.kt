@@ -51,6 +51,16 @@ internal class PassengerMovementManager(
         if (!closed) platforms.present(registration, frame)
     }
 
+    /** Sample on the rider owner, excluding pending mounts and retired or detached carriers. */
+    fun walkingCar(player: Player): work.art1st.javarailways.core.physics.train.CoreCar? {
+        val session = sessions[player.uniqueId] ?: return null
+        val state = session.state
+        val carrier = session.carrier ?: return null
+        if (closed || !session.ready || session.ending.get() || player.vehicle !== carrier ||
+            state.surface.retired || !state.registration.isCurrent()) return null
+        return state.registration.car
+    }
+
     /** Capture each membership and local point together, before splitting a train into regions. */
     fun capture(world: org.bukkit.World): Map<UUID, List<Presentation>> = sessions.values.mapNotNull { session ->
         val state = session.state

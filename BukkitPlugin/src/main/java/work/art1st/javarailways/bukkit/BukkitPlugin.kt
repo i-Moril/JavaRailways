@@ -359,6 +359,11 @@ class BukkitPlugin : Plugin, JavaPlugin() {
             railTargets = railTargetService,
             playerOperations = playerOperationService,
             observations = railwayObservationService,
+            passengers = { player ->
+                val car = SeatModel.SeatInteractionListener.occupiedSeat(player)?.ownerCar
+                    ?: passengerMovement?.walkingCar(player)
+                car?.frame
+            },
             infrastructure = infrastructureResourceService,
             signalSources = signalEpochSourceService,
             inspectionSources = inspectionSourceService,

@@ -133,6 +133,7 @@ class PassengerMovementTest {
         fixture(listOf(2.0, 2.0)) { h ->
             h.moving()
             val rider = h.mount(-0.9)
+            assertSame(h.registration.car, h.manager.walkingCar(rider.player))
             val carrier = rider.vehicle
             h.deferFrames = true
             val renders = h.access.renders
@@ -142,6 +143,7 @@ class PassengerMovementTest {
             h.dispatcher.tick()
             val current = h.manager.capture(h.bukkitWorld).values.single().single()
             assertSame(h.otherRegistration, current.state.registration)
+            assertSame(current.state.registration.car, h.manager.walkingCar(rider.player))
             h.flushFrames()
             assertEquals(renders + 1, h.access.renders, "A's captured membership is rendered once")
             assertEquals(moves + 1, h.access.moves, "New WalkingState does not invalidate the displayed native target")
@@ -179,6 +181,7 @@ class PassengerMovementTest {
         h.access.pendingBoarding = false
         h.dispatcher.tick()
         assertNull(rider.vehicle)
+        assertNull(h.manager.walkingCar(rider.player))
         assertEquals(outside.x, rider.location.x, 1e-8); assertEquals(outside.z, rider.location.z, 1e-8)
         assertEquals(1, h.access.exits)
         assertEquals(0, rider.teleports)

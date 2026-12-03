@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 46
-- **Last Active**: 2026-11-17
+- **Total Sessions**: 47
+- **Last Active**: 2026-12-03
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1510 | Active |
+| `journal-1.md` | ~1546 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 47 | 2026-12-03 | Merge latest development and deploy wire branch | `10373b54` | `feat/decoration-wires` |
 | 46 | 2026-11-17 | Free-coordinate catenary decorations | `db79a7a8` | `feat/decoration-wires` |
 | 45 | 2026-11-15 | 曲线限速倍率与加载重算 | `9b35c816` | `main` |
 | 44 | 2026-11-13 | Passenger movement stationary carrier path | `1d13ec5f` | `feat/passenger-movement` |

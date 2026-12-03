@@ -1508,3 +1508,39 @@ Implemented static JS contact wire, messenger and droppers, independent poles, s
 ### Status
 
 [OK] **Completed**
+
+
+## Session 47: Merge latest development and deploy wire branch
+<!-- trellis-session: v=2 fp=85ba68ffa173e044 -->
+
+**Date**: 2026-12-03
+**Task**: Merge latest development and deploy wire branch
+**Package**: bukkit-plugin
+**Branch**: `feat/decoration-wires`
+
+### Summary
+
+Merged latest API development into feat/decoration-wires; all checks passed; backed up and hot deployed original test server.
+
+### Main Changes
+
+Merged codex/railway-api-boundaries@26715280 (includes main@95d94973) into feat/decoration-wires with merge commit 10373b54. No text conflicts; Decorations and wire/model changes preserved. Fixed only the SeatDismountTest Player UUID fixture exposed by full-suite callback registration order.
+
+Validation: 3,996 JVM tests, zero failures, one skip; 537 frontend tests passed. Public signal API consumer compiled; module boundaries and plugin package verification passed. Built all four matching plugins. Only JavaRailways.jar differed from live server, installed SHA256 754f4f099b451c667684da7aa1511804a2ce8b895c5c68ae70f73b57003494bb; the other 13 live JARs retained their hashes.
+
+Deployed to original MCS test instance 836082a48c4f48fcb1fea4e83c57dc96 on 192.168.1.230. Ordered add-on unload, two-request GentleUnload, verified plugin-state archive, atomic host JAR replacement, then ordered load. JVM PID 1107713 and process start unchanged. Backup: /opt/mcsmanager/backups/javarailways/wire-development-merge-20261203-10373b54/plugin-state-before.tar.gz (SHA256 c2c6bbf1afa00defa68fe16b9f15cd325396ca6c02449bf2f12a8c450c25789a; plugin state only).
+
+Live checks: /jr help available; ATO and physics RUNNING; physics epoch advanced 866 to 2129; five restored trains currently stationary; issues=0; bridge and WebUI HTTP 200. Wire save retains three spans, zero poles and SHA256 e37c26d27fc15ea0d696de73f6604274446a559de02654ef097370508b770fdb. Configs, model resources, wire JS unchanged. No train dispatch/reset or client visual/motion acceptance performed.
+
+Transient warnings: old host ATO stalled during signal-provider unload and recovered after new host load. New host had one 300ms physics overload/clamp during addon startup; later snapshots healthy. Existing TruffleAttach, WebUI HTTP/non-loopback and single Folia tick-worker warnings remain. Evidence: /tmp/jr-wire-merge-20261203; server backup holds before/stopped/after manifests and deployment log.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `10373b54` | Merge latest development into feat/decoration-wires |
+
+### Status
+
+[OK] **Completed**

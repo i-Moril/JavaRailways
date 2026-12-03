@@ -4,9 +4,16 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import work.art1st.javarailways.core.api.control.TrainController
+import work.art1st.javarailways.core.api.event.TrainPostTickEvent
+import work.art1st.javarailways.core.api.event.TrainPreTickEvent
+import work.art1st.javarailways.core.api.event.processor.EventListener
+import work.art1st.javarailways.core.api.event.processor.HandlesEvent
+import work.art1st.javarailways.core.api.event.processor.PhysicsRailEventBus
+import work.art1st.javarailways.core.api.util.annotation.AsyncEventApi
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 
+@OptIn(AsyncEventApi::class)
 class FormationHeldControllerPreparationTest {
     enum class Hold { FORMATION, CONFIGURATION, BOTH, DERAILED, COLLISION }
 
@@ -36,16 +43,28 @@ class FormationHeldControllerPreparationTest {
                     }
                 }
                 train.setControllerForTest(controller)
-                val before = train.publishedFrame
-                physics.start()
-                physics.stepSimulation(50.0).await()
+                val before = train.physicsSnapshotForTest
+                val pre = mutableListOf<TrainPreTickEvent>()
+                val post = mutableListOf<TrainPostTickEvent>()
+                val observer = object : EventListener {
+                    @HandlesEvent fun pre(event: TrainPreTickEvent) { if (event.train === train) pre.add(event) }
+                    @HandlesEvent fun post(event: TrainPostTickEvent) { if (event.train === train) post.add(event) }
+                }
+                val ticket = PhysicsRailEventBus.register(observer).use {
+                    physics.start()
+                    physics.stepSimulation(50.0).also { it.await() }
+                }
                 assertEquals(0, ticks)
                 assertEquals(if (hold == Hold.FORMATION) 1 else 0, preparations)
                 assertEquals(0.0, controller.speed)
-                val after = train.publishedFrame
+                val after = train.physicsSnapshotForTest
+                assertEquals(ticket.epoch, pre.single().epoch)
+                assertEquals(ticket.epoch, post.single().epoch)
+                assertSame(after, post.single().frame)
                 assertEquals(before.head, after.head)
                 assertEquals(before.tail, after.tail)
                 assertEquals(0.0, after.speedMetersPerSecond)
+                assertTrue(after.headTraversal.isEmpty() && after.tailTraversal.isEmpty())
                 assertTrue(after.cars.all { car -> (car.bogies + car.state).all {
                     it.velocityX == 0.0 && it.velocityY == 0.0 && it.velocityZ == 0.0
                 } })

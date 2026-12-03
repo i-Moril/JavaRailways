@@ -1,16 +1,10 @@
 package work.art1st.javarailways.simpleato.control
 
+import work.art1st.javarailways.simpleato.api.ato.MotionReferenceConstraint
+import work.art1st.javarailways.simpleato.api.ato.TrainControlFrame
 import work.art1st.javarailways.simpleato.api.atp.AtpTarget
 import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
 import work.art1st.javarailways.simpleato.api.constraint.*
-
-/** Both lists use signed distance from the current head, but have distinct purposes. */
-data class TrainControlFrame(
-    val referenceTargets: List<MotionReferenceConstraint>,
-    val protectionTargets: List<AtpTarget>,
-    val mostAdverseGrade: Double,
-    val unavailableReason: String? = null
-)
 
 internal fun controlFrame(constraints: Map<ConstraintOwner, List<AtoConstraint>>,
     profile: AtoSafetyProfile, mostAdverseGrade: Double): TrainControlFrame {

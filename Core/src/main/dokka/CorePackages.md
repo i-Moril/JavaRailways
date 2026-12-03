@@ -14,6 +14,11 @@
 
 列车、车厢、转向架与渲染扩展接口。结构修改必须遵守宿主提供的线程边界。
 
+`Train.physicsSnapshot` 从世界最新已提交快照中读取该列车的物理记录。速度、车端位置与占用可从同一份记录取得。
+
+在 `World.withPhysicsStalled { ... }` 内，`Train.canTeleport` 判断整车能否摆位，`Train.occupiedIntervalsAt` 返回目标占用，
+`Train.teleport` 执行摆位。调用方负责判断列车间重叠，最外层停帧回调成功退出时统一发布摆位结果。
+
 `Train.controller`读取当前控制器绑定，`Train.setController`在宿主已进入的帧间阶段同步安装、替换或卸下控制器。
 该入口不自行排队；控制器替换不改变设备历史或ATP确认状态的归属。
 

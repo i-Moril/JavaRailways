@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.*
 import work.art1st.javarailways.basic.api.ato.*
 import work.art1st.javarailways.basic.control.TrainDynamics
+import work.art1st.javarailways.simpleato.api.ato.MotionReferenceConstraint
 import work.art1st.javarailways.simpleato.api.atp.*
 
 class VehicleControlExecutorTest {

@@ -1,6 +1,8 @@
 package work.art1st.javarailways.core.physics.train
 
 import work.art1st.javarailways.core.api.physics.WorldExecutionMode
+import work.art1st.javarailways.core.api.physics.train.Train
+import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import work.art1st.javarailways.core.api.physics.rail.ViewDirection
 import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.api.physics.curve.PrimeCurve
@@ -12,6 +14,7 @@ import work.art1st.javarailways.core.physics.rail.RailLocationWithFacing
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.util.TickManagerImpl
 import work.art1st.javarailways.core.util.IsolatedSimulationThreadMarker
+import work.art1st.javarailways.core.util.AsyncTickTestSupport
 import java.util.concurrent.Executors
 
 /** Runs one test operation on the world's owner, excluding physics epochs for its lexical scope. */
@@ -23,6 +26,18 @@ fun <T> CoreWorld.onOwnerForTest(action: () -> T): T =
 /** Installs a test controller through the same frame boundary as the runtime owner. */
 fun CoreTrain.setControllerForTest(controller: TrainController?) =
     world.onOwnerForTest { setController(controller) }
+
+val Train.physicsSnapshotForTest: TrainFrameSnapshot
+    get() = requireNotNull(physicsSnapshot) { "Expected committed frame for train $id" }
+
+/** Reuses worker-side value preparation in tests which drive one controller directly. */
+fun TrainController.commitControllerForTest() {
+    val world = (train as CoreTrain).world
+    world.onOwnerForTest {
+        commit()
+        AsyncTickTestSupport.run { preparePhysicsStepResult(train.physicsSnapshotForTest) }
+    }
+}
 
 /**
  * 创建用于测试的 World：空轨道/列车，单线程 TickManager。

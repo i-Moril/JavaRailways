@@ -4,10 +4,15 @@ import org.joml.Quaterniondc
 import org.joml.Vector3d
 import org.joml.Vector3dc
 import work.art1st.javarailways.bukkit.BukkitPlugin
+import work.art1st.javarailways.bukkit.util.locationIn
+import work.art1st.javarailways.core.api.physics.World
+import work.art1st.javarailways.core.api.physics.train.CarFrameSnapshot
+import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileWriter
 import java.util.Locale
+import java.util.UUID
 
 /**
  * 临时诊断日志：记录每 tick 的物理状态和渲染更新状态。
@@ -77,6 +82,39 @@ object TrainDebugLog {
                 w.flush()
                 rowsSinceFlush = 0
             }
+        }
+    }
+
+    internal fun logPhysicsSnapshot(
+        event: String,
+        world: World,
+        worldId: UUID?,
+        frame: TrainFrameSnapshot,
+        controllerName: String,
+        note: String,
+        carIdentity: (CarFrameSnapshot) -> Any? = CarFrameSnapshot::carId
+    ) {
+        val head = frame.head.locationIn(world)
+        val headArc = head?.arcLengthIn(frame.head.facing)
+        val headPosition = head?.position
+        frame.cars.forEachIndexed { index, car ->
+            val state = car.state
+            val bogieA = car.bogies.getOrNull(0)
+            val bogieB = car.bogies.getOrNull(1)
+            logRow(listOf(
+                System.currentTimeMillis(), event, worldId, frame.trainId, index, carIdentity(car),
+                frame.speedMetersPerSecond, frame.derailed, controllerName,
+                frame.head.railId, headArc, headPosition?.x(), headPosition?.y(), headPosition?.z(),
+                state.positionX, state.positionY, state.positionZ,
+                state.directionX, state.directionY, state.directionZ,
+                state.normalX, state.normalY, state.normalZ,
+                bogieA?.positionX, bogieA?.positionY, bogieA?.positionZ,
+                bogieB?.positionX, bogieB?.positionY, bogieB?.positionZ,
+                bogieA?.directionX, bogieA?.directionY, bogieA?.directionZ,
+                bogieB?.directionX, bogieB?.directionY, bogieB?.directionZ,
+                null, null, null, null, null, null, null,
+                note
+            ))
         }
     }
 

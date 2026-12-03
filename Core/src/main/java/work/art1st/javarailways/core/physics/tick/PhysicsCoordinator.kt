@@ -4,6 +4,8 @@ import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.api.event.CollisionEvent
 import work.art1st.javarailways.core.api.event.PreTickEvent
 import work.art1st.javarailways.core.api.event.PostTickEvent
+import work.art1st.javarailways.core.api.event.TrainPreTickEvent
+import work.art1st.javarailways.core.api.event.TrainPostTickEvent
 import work.art1st.javarailways.core.api.event.CollisionResolution
 import work.art1st.javarailways.core.api.event.processor.PhysicsRailEventBus
 import work.art1st.javarailways.core.api.physics.RailwayWorldFrameSnapshot
@@ -64,6 +66,16 @@ private data class PendingCollisionDecision(
     val firstEnvelope: CollisionEnvelope?,
     val secondEnvelope: CollisionEnvelope?
 )
+
+private class PreparedEpochPublication(
+    val frame: RailwayWorldFrameSnapshot,
+    val renderFrames: List<TrainFrameSnapshot>,
+    val newlyDerailedTrains: List<CoreTrain>
+)
+
+private class TrainPhysicsStep(val train: CoreTrain, val controller: TrainController?) {
+    lateinit var frame: TrainFrameSnapshot
+}
 
 private class BetweenFramesOperation<T>(val action: () -> T) {
     val result = CompletableFuture<T>()
@@ -187,10 +199,20 @@ class PhysicsCoordinator(
 
     @Volatile
     private var localStatus: PhysicsCoordinatorStatus = PhysicsCoordinatorStatus.RUNNING
+    @Volatile
+    private var manualStallDepth = 0
+
     var status: PhysicsCoordinatorStatus
-        get() = if (localStatus != PhysicsCoordinatorStatus.CLOSED && RailwaySimulationHalt.isHalted)
-            PhysicsCoordinatorStatus.STALLED else localStatus
+        get() = when {
+            localStatus == PhysicsCoordinatorStatus.CLOSED -> PhysicsCoordinatorStatus.CLOSED
+            RailwaySimulationHalt.isHalted || manualStallDepth > 0 -> PhysicsCoordinatorStatus.STALLED
+            else -> localStatus
+        }
         private set(value) { localStatus = value }
+
+    /** Maintenance is usable owner time; a real failure or close must preserve failed state. */
+    internal val isUsableForOwnerOperations: Boolean
+        get() = localStatus == PhysicsCoordinatorStatus.RUNNING && !RailwaySimulationHalt.isHalted
 
     @Volatile
     private var lastMetrics: PhysicsEpochMetrics? = null
@@ -206,7 +228,7 @@ class PhysicsCoordinator(
     private var lastMainWakeNanos = nanoTime()
     private var inFlight: PhysicsTicket? = null
     private var latestCompleted: PhysicsTicket = completedBootstrapTicket()
-    private var overloadRecoveryFrame: RailwayWorldFrameSnapshot? = null
+    private var overloadRecoveryFrame: PreparedEpochPublication? = null
     private val pendingResets = linkedSetOf<CompletableFuture<Boolean>>()
 
     init { RailwaySimulationHalt.register(this) }
@@ -219,20 +241,27 @@ class PhysicsCoordinator(
     }
 
     fun start() {
-        synchronized(stateLock) {
+        val attachedWorld = synchronized(stateLock) {
             ensureUsableLocked()
             check(acceptingWakes) { "PhysicsCoordinator shutdown has begun" }
             if (started) return
-            check(world != null) { "PhysicsCoordinator must be attached to a world before start" }
-            world!!.rebuildSweptOccupancyIndex(0L)
-            started = true
-            if (automaticFallback) {
-                fallbackTimer.scheduleAtFixedRate(
-                    ::timerWake,
-                    fallbackPeriodMillis,
-                    fallbackPeriodMillis,
-                    TimeUnit.MILLISECONDS
-                )
+            checkNotNull(world) { "PhysicsCoordinator must be attached to a world before start" }
+        }
+        attachedWorld.withRailTopologyReadLock {
+            synchronized(stateLock) {
+                ensureUsableLocked()
+                check(acceptingWakes) { "PhysicsCoordinator shutdown has begun" }
+                if (started) return@withRailTopologyReadLock
+                attachedWorld.refreshBootstrapPublication()
+                started = true
+                if (automaticFallback) {
+                    fallbackTimer.scheduleAtFixedRate(
+                        ::timerWake,
+                        fallbackPeriodMillis,
+                        fallbackPeriodMillis,
+                        TimeUnit.MILLISECONDS
+                    )
+                }
             }
         }
     }
@@ -278,16 +307,16 @@ class PhysicsCoordinator(
                 RailwaySimulationHalt.ensureRunning()
                 check(localStatus != PhysicsCoordinatorStatus.CLOSED) { "PhysicsCoordinator is closed" }
                 check(acceptingWakes) { "PhysicsCoordinator shutdown has begun" }
-                val frame = checkNotNull(overloadRecoveryFrame) { "Physics stall is not recoverable" }
-                attachedWorld.publishCapturedWorldFrame(frame)
-                latestCompleted = PhysicsTicket(frame.physicsEpoch,
+                val publication = checkNotNull(overloadRecoveryFrame) { "Physics stall is not recoverable" }
+                publishEpoch(attachedWorld, publication)
+                latestCompleted = PhysicsTicket(publication.frame.physicsEpoch,
                     CompletableFuture.completedFuture(checkNotNull(lastMetrics)))
                 overloadRecoveryFrame = null
                 overloadTimesNanos.clear()
                 previousPhysicsStartNanos = 0L
                 lastMainWakeNanos = nanoTime()
                 status = PhysicsCoordinatorStatus.RUNNING
-                applyPendingCollisionDecisions(frame.physicsEpoch)
+                applyPendingCollisionDecisions(publication.frame.physicsEpoch)
             }
         }
         return true
@@ -315,7 +344,7 @@ class PhysicsCoordinator(
     /** Registers serialized value-only work in deterministic registration order. */
     fun registerRailwayEpochProcessor(processor: RailwayEpochProcessor) {
         synchronized(stateLock) {
-            check(status == PhysicsCoordinatorStatus.RUNNING) {
+            check(!RailwaySimulationHalt.isHalted && localStatus == PhysicsCoordinatorStatus.RUNNING) {
                 "railway epoch processors cannot be registered after coordinator stall or close"
             }
             check(!started) { "railway epoch processors must be registered before coordinator start" }
@@ -325,7 +354,7 @@ class PhysicsCoordinator(
 
     fun unregisterRailwayEpochProcessor(processor: RailwayEpochProcessor) {
         synchronized(stateLock) {
-            check(!started || status != PhysicsCoordinatorStatus.RUNNING) {
+            check(!started || RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING) {
                 "railway epoch processors remain static while the coordinator is running"
             }
             railwayEpochProcessors.remove(processor)
@@ -368,7 +397,7 @@ class PhysicsCoordinator(
         val operation = BetweenFramesOperation(action)
         val rejection = synchronized(stateLock) {
             when {
-                RailwaySimulationHalt.isHalted || status != PhysicsCoordinatorStatus.RUNNING ->
+                RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING ->
                     PhysicsStalledException("PhysicsCoordinator is ${status.name.lowercase()}")
                 !acceptingWakes -> IllegalStateException("PhysicsCoordinator shutdown has begun")
                 else -> {
@@ -462,6 +491,47 @@ class PhysicsCoordinator(
         return executionOwner.run { withFrameBoundary { action() } }
     }
 
+    /**
+     * Stops epoch admission for synchronous maintenance on this World's simulation owner.
+     * The exact in-flight ticket must finish successfully before [action] runs; no ordinary
+     * queued work is drained. [status] reports STALLED only for the lexical maintenance scope,
+     * while owner reads/publication and nested maintenance remain legal. A thrown action releases
+     * only its own scope, and never clears an overload, invariant halt, shutdown or close.
+     * Waiting and [action] execute outside [stateLock]; the outermost exit resets wall-clock delta.
+     */
+    fun <T> withPhysicsStalled(action: () -> T): T {
+        ThreadGuard.ensureMainThread("PhysicsCoordinator.withPhysicsStalled")
+        return executionOwner.run {
+            withFrameBoundary {
+                synchronized(stateLock) {
+                    ensureUsableLocked()
+                    manualStallDepth++
+                }
+                try {
+                    action()
+                } finally {
+                    synchronized(stateLock) {
+                        manualStallDepth--
+                        if (manualStallDepth == 0) {
+                            previousPhysicsStartNanos = 0L
+                            lastMainWakeNanos = nanoTime()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Asserts this owner's active maintenance scope, without scheduling or entering a scope. */
+    fun ensurePhysicsStalled(operation: String) {
+        ensureBetweenFrames(operation)
+        synchronized(stateLock) {
+            ensureUsableLocked()
+            check(acceptingWakes) { "PhysicsCoordinator shutdown has begun" }
+            check(manualStallDepth > 0) { "$operation requires physics to be stalled for maintenance" }
+        }
+    }
+
     private fun <T> withFrameBoundary(action: (PhysicsTicket) -> T): T {
         val ticket = synchronized(stateLock) {
             ensureUsableLocked()
@@ -521,13 +591,13 @@ class PhysicsCoordinator(
             coordinatorExecutor.execute { settleHalt(failure) }
         } catch (closed: java.util.concurrent.RejectedExecutionException) {
             // Close may retire a coordinator after the global registry captured it.
-            if (status != PhysicsCoordinatorStatus.CLOSED) throw closed
+            if (localStatus != PhysicsCoordinatorStatus.CLOSED) throw closed
         }
     }
 
     private fun settleHalt(failure: PhysicsStalledException) {
         val (ticket, pending) = synchronized(stateLock) {
-            if (status == PhysicsCoordinatorStatus.CLOSED) return
+            if (localStatus == PhysicsCoordinatorStatus.CLOSED) return
             status = PhysicsCoordinatorStatus.STALLED
             acceptingWakes = false
             val ticket = inFlight
@@ -549,14 +619,14 @@ class PhysicsCoordinator(
         val otherId = result.collidingTrainId ?: return false
         val other = attachedWorld.getTrain(otherId) ?: return false
         val pair = CollisionPair.of(train.id, other.id)
+        val first = if (train.id == pair.firstTrainId) train else other
+        val second = if (first === train) other else train
+        val firstFrame = first.physicsSnapshot ?: return false
+        val secondFrame = second.physicsSnapshot ?: return false
         trainsPendingCollision.add(pair.firstTrainId)
         trainsPendingCollision.add(pair.secondTrainId)
 
         if (collisionClaims.add(pair)) {
-            val first = if (train.id == pair.firstTrainId) train else other
-            val second = if (first === train) other else train
-            val firstFrame = first.publishedFrame
-            val secondFrame = second.publishedFrame
             val worldFrame = attachedWorld.latestWorldFrame()
             val firstEnvelope = attachedWorld.collisionEnvelope(first.id)
             val secondEnvelope = attachedWorld.collisionEnvelope(second.id)
@@ -580,40 +650,79 @@ class PhysicsCoordinator(
         return true
     }
 
-    private fun runPublishedFrameProcessors(trains: List<CoreTrain>, physicsEpoch: Long) {
+    private fun prepareEpochResults(steps: List<TrainPhysicsStep>, physicsEpoch: Long) {
         val processors = publishedFrameProcessors.toList()
-        if (processors.isEmpty()) return
-        val futures = partition(trains, workerCount).map { batch ->
+        if (processors.isEmpty() && steps.none { it.controller != null }) return
+        val futures = partition(steps, workerCount).map { batch ->
             workerPool.submit {
                 AsyncTickThreadMarker.runInAsyncTickContext {
-                    batch.forEach { train ->
-                        processors.forEach { it.process(train, physicsEpoch) }
+                    batch.forEach { step ->
+                        step.controller?.preparePhysicsStepResult(step.frame)
+                        processors.forEach { it.process(step.frame) }
                     }
                 }
             }
         }
         awaitWorkers(futures)
-        val liveTrainIds = trains.mapTo(linkedSetOf(), CoreTrain::id)
-        processors.forEach { it.completeEpoch(liveTrainIds, physicsEpoch) }
+        if (processors.isNotEmpty()) {
+            val liveTrainIds = steps.mapTo(linkedSetOf()) { it.train.id }
+            processors.forEach { it.completeEpoch(liveTrainIds, physicsEpoch) }
+        }
     }
 
-    private fun shouldPublishMotionFrame(
-        train: CoreTrain,
-        previousFrame: work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
-    ): Boolean {
-        if (train.speed > 0.0) {
-            trainsPublishingMotionFrames.add(train.id)
+    private fun publishEpoch(world: CoreWorld, publication: PreparedEpochPublication) {
+        world.publishCapturedWorldFrame(publication.frame)
+        publication.newlyDerailedTrains.forEach(CoreTrain::queuePublishedDerailNotification)
+        publication.renderFrames.forEach(world::publishTrainFrame)
+    }
+
+    private fun shouldPublishMotionFrame(frame: TrainFrameSnapshot, previousFrame: TrainFrameSnapshot): Boolean {
+        if (frame.speedMetersPerSecond > 0.0) {
+            trainsPublishingMotionFrames.add(frame.trainId)
             return true
         }
-        return trainsPublishingMotionFrames.remove(train.id) ||
-            previousFrame.trainName != train.name ||
-            previousFrame.derailed != train.isDerailed ||
-            previousFrame.reversed != train.isReversed
+        return trainsPublishingMotionFrames.remove(frame.trainId) ||
+            previousFrame.trainName != frame.trainName ||
+            previousFrame.derailed != frame.derailed ||
+            previousFrame.reversed != frame.reversed
+    }
+
+    @OptIn(AsyncEventApi::class)
+    private fun runTrainPhysicsStep(
+        step: TrainPhysicsStep,
+        epoch: Long,
+        deltaMillis: Double,
+        controllerDurations: MutableMap<String, Long>
+    ) {
+        val train = step.train
+        val controller = step.controller
+        PhysicsRailEventBus.publish(TrainPreTickEvent(train, epoch, deltaMillis))
+        if (controller == null) {
+            train.clearActiveMotionFromPhysics()
+        } else {
+            val collisionPending = controller.profileId in trainsPendingCollision
+            if (!collisionPending && !train.movementHeld) {
+                val controllerStart = nanoTime()
+                controller.tick(deltaMillis)
+                controllerDurations[controller.profileId] = nanoTime() - controllerStart
+            } else {
+                try {
+                    if (!collisionPending && train.canPrepareWhileFormationHeld) {
+                        controller.prepareWhileFormationHeld(deltaMillis)
+                    }
+                } finally {
+                    controller.freezeMotionForPhysicsEpoch()
+                }
+            }
+        }
+        val frame = train.preparePhysicsStepFrame(epoch)
+        step.frame = frame
+        PhysicsRailEventBus.publish(TrainPostTickEvent(train, epoch, deltaMillis, frame))
     }
 
     private fun relativeSpeed(first: CoreTrain, second: CoreTrain): Double {
-        val firstVelocity = org.joml.Vector3d(first.headLocation.tangent).mul(first.speed)
-        val secondVelocity = org.joml.Vector3d(second.headLocation.tangent).mul(second.speed)
+        val firstVelocity = org.joml.Vector3d(first.head.location.tangent).mul(first.speed)
+        val secondVelocity = org.joml.Vector3d(second.head.location.tangent).mul(second.speed)
         return firstVelocity.sub(secondVelocity).length()
     }
 
@@ -621,7 +730,7 @@ class PhysicsCoordinator(
     internal fun timerWake() {
         synchronized(stateLock) {
             if (!started || !acceptingWakes || structuralMutationDepth > 0 ||
-                RailwaySimulationHalt.isHalted || status != PhysicsCoordinatorStatus.RUNNING) return
+                RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING) return
             if (nanoTime() - lastMainWakeNanos >= TimeUnit.MILLISECONDS.toNanos(mainHeartbeatTimeoutMillis)) {
                 // Keep eligibility and request allocation under the same state lock: shutdown
                 // either captures this timer epoch or makes this wake a quiet no-op.
@@ -677,7 +786,7 @@ class PhysicsCoordinator(
     ) {
         try {
             val attachedWorld = synchronized(stateLock) {
-                if (RailwaySimulationHalt.isHalted || status != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) return
+                if (RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) return
                 checkNotNull(world)
             }
             AsyncTickThreadMarker.runInAsyncTickContext {
@@ -686,15 +795,18 @@ class PhysicsCoordinator(
             runningEpoch = ticket.epoch
             collisionClaims.clear()
             epochCandidateChecks.set(0L)
-            val snapshot = controllers.values.sortedBy { it.profileId }
+            val controlledSteps = controllers.values.sortedBy { it.profileId }.map { controller ->
+                TrainPhysicsStep(controller.train as CoreTrain, controller)
+            }
             // Freeze both participants before a controller can move away from the observed frame.
             // This is the old published-index query, not a prediction of this epoch's movement.
             AsyncTickThreadMarker.runInAsyncTickContext {
-                snapshot.forEach { controller ->
-                    (controller.train as? CoreTrain)?.let(::detectSweptCollision)
-                }
+                controlledSteps.forEach { detectSweptCollision(it.train) }
             }
-            val batches = partition(snapshot, workerCount)
+            val steps = controlledSteps + attachedWorld.allTrains.filter { it.controller == null }.map {
+                TrainPhysicsStep(it, null)
+            }
+            val batches = partition(steps, workerCount)
             val workerDurations = LongArray(batches.size)
             val controllerDurations = ConcurrentHashMap<String, Long>()
             val futures = ArrayList<Future<*>>(batches.size)
@@ -703,23 +815,9 @@ class PhysicsCoordinator(
                 futures += workerPool.submit {
                     AsyncTickThreadMarker.runInAsyncTickContext {
                         val workerStart = nanoTime()
-                        batch.forEach { controller ->
+                        batch.forEach { step ->
                             RailwaySimulationHalt.ensureRunning()
-                            if (controller.profileId !in trainsPendingCollision &&
-                                (controller.train as? CoreTrain)?.movementHeld != true) {
-                                val controllerStart = nanoTime()
-                                controller.tick(deltaMillis)
-                                controllerDurations[controller.profileId] = nanoTime() - controllerStart
-                            } else {
-                                try {
-                                    if (controller.profileId !in trainsPendingCollision &&
-                                        (controller.train as? CoreTrain)?.canPrepareWhileFormationHeld == true) {
-                                        controller.prepareWhileFormationHeld(deltaMillis)
-                                    }
-                                } finally {
-                                    controller.freezeMotionForPhysicsEpoch()
-                                }
-                            }
+                            runTrainPhysicsStep(step, ticket.epoch, deltaMillis, controllerDurations)
                         }
                         workerDurations[index] = nanoTime() - workerStart
                     }
@@ -728,60 +826,38 @@ class PhysicsCoordinator(
             awaitWorkers(futures)
 
             val coordinatorStart = nanoTime()
-            // Publish only after every worker has finished reading the previous epoch.
-            val publishedTrains = LinkedHashSet<CoreTrain>()
-            snapshot.forEach { controller ->
-                val published = attachedWorld.withRailTopologyReadLock {
-                    synchronized(stateLock) {
-                        if (RailwaySimulationHalt.isHalted || status != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) {
-                            false
-                        } else {
-                            controller.publishPhysicsBuffers()
-                            (controller.train as? CoreTrain)?.let(publishedTrains::add)
-                            true
-                        }
-                    }
-                }
-                if (!published) return
-            }
-            // Collision decisions can mutate a stationary train without a controller. Its pending
-            // state belongs to this epoch and must cross the same publication boundary.
-            val framesPublished = attachedWorld.withRailTopologyReadLock {
+            // Every worker has finished reading the prior epoch. Install the new physical buffers
+            // and endpoint indices alongside the exact frame objects already captured by workers.
+            val renderFrames = ArrayList<TrainFrameSnapshot>()
+            val newlyDerailedTrains = ArrayList<CoreTrain>()
+            val framesStaged = attachedWorld.withRailTopologyReadLock {
                 synchronized(stateLock) {
-                    if (RailwaySimulationHalt.isHalted || status != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) {
+                    if (RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) {
                         false
                     } else {
-                        attachedWorld.allTrains.filterIsInstance<CoreTrain>().forEach { train ->
-                            // Detached trains publish stopped state rather than old controller velocity.
-                            if (train.controller == null) train.clearActiveMotionFromPhysics()
-                            if (publishedTrains.add(train)) train.publishPhysicsState()
-                        }
-                        publishedTrains.forEach { train ->
-                            val previousFrame = train.publishedFrame
-                            val frame = train.publishFrame(ticket.epoch)
+                        steps.forEach { step ->
+                            val train = step.train
+                            val previousFrame = train.stagedFrame
+                            step.controller?.publishPhysicsSpeed()
+                            val frame = step.frame
+                            train.installPhysicsStepFrame(frame)
                             if (!previousFrame.derailed && frame.derailed) {
-                                train.queuePublishedDerailNotification()
+                                newlyDerailedTrains += train
                             }
-                            if (shouldPublishMotionFrame(train, previousFrame)) {
-                                attachedWorld.publishTrainFrame(frame)
+                            if (shouldPublishMotionFrame(frame, previousFrame)) {
+                                renderFrames += frame
                             }
                         }
                         true
                     }
                 }
             }
-            if (!framesPublished) return
-            // Controllers observe this epoch's complete frame, never the previous epoch's head
-            // combined with freshly flipped speed. Extension hooks remain outside Core locks.
-            snapshot.forEach { controller ->
-                if (RailwaySimulationHalt.isHalted || status != PhysicsCoordinatorStatus.RUNNING) return
-                controller.notifyPhysicsStatePublished()
-            }
-            if (RailwaySimulationHalt.isHalted || status != PhysicsCoordinatorStatus.RUNNING) return
-            runPublishedFrameProcessors(publishedTrains.toList(), ticket.epoch)
+            if (!framesStaged) return
+            if (RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING) return
+            prepareEpochResults(steps, ticket.epoch)
             val capturedWorldFrame = attachedWorld.withRailTopologyReadLock {
                 synchronized(stateLock) {
-                    if (RailwaySimulationHalt.isHalted || status != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) {
+                    if (RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) {
                         null
                     } else {
                         attachedWorld.rebuildSweptOccupancyIndex(ticket.epoch)
@@ -789,6 +865,7 @@ class PhysicsCoordinator(
                     }
                 }
             } ?: return
+            val publication = PreparedEpochPublication(capturedWorldFrame, renderFrames, newlyDerailedTrains)
             val occupancyStats = attachedWorld.sweptOccupancyStats()
             railwayEpochProcessors.toList().forEach { processor ->
                 processor.process(capturedWorldFrame)
@@ -814,7 +891,7 @@ class PhysicsCoordinator(
                 workerMaxNanos = workerDurations.maxOrNull() ?: 0L,
                 workerTotalNanos = workerDurations.sum(),
                 coordinatorNanos = coordinatorNanos,
-                activeTrainCount = snapshot.size,
+                activeTrainCount = controlledSteps.size,
                 totalTrainCount = world?.allTrains?.size ?: 0,
                 spanCount = occupancyStats.first,
                 bucketReferenceCount = occupancyStats.second,
@@ -828,10 +905,10 @@ class PhysicsCoordinator(
                         "${epochOverloadThresholdMillis}ms within ${overloadWindowMillis}ms"
                 )
                 val pending = synchronized(stateLock) {
-                    if (RailwaySimulationHalt.isHalted || status != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) return
+                    if (RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) return
                     lastMetrics = metrics
                     lastControllerNanos = controllerDurations.toMap()
-                    overloadRecoveryFrame = capturedWorldFrame
+                    overloadRecoveryFrame = publication
                     status = PhysicsCoordinatorStatus.STALLED
                     inFlight = null
                     ticket.completion.completeExceptionally(failure)
@@ -850,10 +927,10 @@ class PhysicsCoordinator(
             // topology before stateLock. Close and exact-ticket publication then serialize here.
             val committed = attachedWorld.withRailTopologyReadLock {
                 synchronized(stateLock) {
-                    if (RailwaySimulationHalt.isHalted || status != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) {
+                    if (RailwaySimulationHalt.isHalted || localStatus != PhysicsCoordinatorStatus.RUNNING || inFlight !== ticket) {
                         return@withRailTopologyReadLock false
                     }
-                    attachedWorld.publishCapturedWorldFrame(capturedWorldFrame)
+                    publishEpoch(attachedWorld, publication)
                     lastMetrics = metrics
                     lastControllerNanos = controllerDurations.toMap()
                     latestCompleted = ticket
@@ -871,7 +948,7 @@ class PhysicsCoordinator(
             val failure = if (t is PhysicsStalledException) t else {
                 PhysicsStalledException("Physics epoch ${ticket.epoch} failed", t)
             }
-            if (status == PhysicsCoordinatorStatus.CLOSED) return
+            if (localStatus == PhysicsCoordinatorStatus.CLOSED) return
             val globalFailure = RailwaySimulationHalt.halt("Physics epoch ${ticket.epoch} failed", failure)
             settleHalt(globalFailure)
         }
@@ -948,7 +1025,7 @@ class PhysicsCoordinator(
 
     private fun ensureUsableLocked() {
         RailwaySimulationHalt.ensureRunning()
-        when (status) {
+        when (localStatus) {
             PhysicsCoordinatorStatus.RUNNING -> Unit
             PhysicsCoordinatorStatus.STALLED -> {
                 if (overloadRecoveryFrame != null) throw PhysicsOverloadException("PhysicsCoordinator is stalled by overload")
@@ -997,7 +1074,7 @@ class PhysicsCoordinator(
             } catch (failure: Throwable) {
                 val pending = synchronized(stateLock) {
                     acceptingWakes = false
-                    if (status != PhysicsCoordinatorStatus.CLOSED) status = PhysicsCoordinatorStatus.STALLED
+                    if (localStatus != PhysicsCoordinatorStatus.CLOSED) status = PhysicsCoordinatorStatus.STALLED
                     inFlight?.completion?.completeExceptionally(failure)
                     inFlight = null
                     removePendingBetweenFramesLocked()
@@ -1028,7 +1105,7 @@ class PhysicsCoordinator(
     override fun close() {
         RailwaySimulationHalt.unregister(this)
         val pending = synchronized(stateLock) {
-            if (status == PhysicsCoordinatorStatus.CLOSED) return
+            if (localStatus == PhysicsCoordinatorStatus.CLOSED) return
             status = PhysicsCoordinatorStatus.CLOSED
             acceptingWakes = false
             inFlight?.completion?.completeExceptionally(
@@ -1091,7 +1168,7 @@ class PhysicsCoordinator(
         futures.forEach { future ->
             try { future.get() } catch (error: java.util.concurrent.ExecutionException) {
                 val cause = error.cause ?: error
-                if (status != PhysicsCoordinatorStatus.CLOSED) RailwaySimulationHalt.halt("Physics worker failed", cause)
+                if (localStatus != PhysicsCoordinatorStatus.CLOSED) RailwaySimulationHalt.halt("Physics worker failed", cause)
                 if (failure == null) failure = cause else if (failure !== cause) failure!!.addSuppressed(cause)
             }
         }

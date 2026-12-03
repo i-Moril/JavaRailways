@@ -14,13 +14,17 @@
 
 - `tick(deltaT: Double)`由owning world `PhysicsCoordinator` worker调用。基类读取`activeSpeed`（子类本tick写入active buffer后即为新值，否则为published值），计算`deltaS = activeSpeed * deltaT * 0.001`；CoreTrain同时接收该epoch当前speed，其他Train仍调用公开distance API。
 - 基类不再承载command解释器：测试用的定速/分步命令属于fixture，由子类覆写`tick`并经`moveControlledTrain`提交同一step的distance/speed。
-- speed经`CommitBuffer<Double>`；正常physics路径在所有workers结束后调用`publishPhysicsBuffers()`翻转。
+- 控制器速度使用 `CommitBuffer<Double>`。本车 worker 从计算槽位读取本轮速度，协调线程等全部 worker 结束后调用 `publishPhysicsSpeed()` 切换底层缓冲。公开物理速度随完整世界快照提交。
 - profiling identity固定 `profileCategory="train-controller"`、`profileId=train.id`；同train只允许一个registered controller。
 - train使用强引用；销毁入口负责撤销外部注册，循环引用交由JVM回收。构造参数不再包含未使用的`world`。
 - `CoreTrain.setController(value)`负责在帧间owner阶段同步安装、替换或移除控制器；协调器内部按确切旧实例校验并更新唯一注册表。
 - protected `moveControlledTrain(deltaS,speedMetersPerSecond)`是所有override `tick`的controller子类合同：两个值必须来自同一个physics tick。CoreTrain走内部速度传播，非Core Train才回退公开distance-only调用。
 
-`protected open onPhysicsStatePublished()`在本轮完整`TrainFrameSnapshot`发布以后调用，用于发布controller自身值状态。仅翻转speed/train buffers尚不足以通知；hook读取的`train.publishedFrame`必须已包含本次运动。Core内部保留纯buffer翻转`publishPhysicsBuffers()`与hook通知`notifyPhysicsStatePublished()`的职责区分：coordinator的Core发布受close与exact-ticket门禁保护，hook在锁外执行。显式`commit()`同样先flip buffers、完成train.commit，再通知一次，不重复提交物理帧。hook不在关闭锁中，不得假设close会等待其完成或撤销其外部效果；完整门禁及失败边界见[runtime publication](./runtime-publication.md)。
+`protected open fun preparePhysicsStepPublication(frame: TrainFrameSnapshot)`在单车候选齐备后由物理 worker 调用。普通运动、编组保持、碰撞冻结和本轮因脱轨解绑的控制器都使用本轮开始时捕获的绑定。参数是该车本轮不可变候选，公开 `train.physicsSnapshot` 此时仍由当前已提交的世界帧提供。覆盖方法只准备本控制器的结果，结果可见性随世界提交。显式 `commit()` 由帧间仿真 owner 提交物理状态。运行顺序及关闭门禁见[发布规范](./runtime-publication.md)。
+
+控制器的 `headRailView: RailView` 供物理工作在原采样点取得车头轨道与行驶朝向。Core 从本车车头位置直接取视图引用，查询为 O(1)。Basic 单轨限速沿用原采样顺序，调用方在轨道或朝向变化时取限速。控制器外部的同步观察使用 `Train.physicsSnapshot`。
+
+换绑本身可发生在两次世界发布之间。上一份物理快照可以仍记录移动速度。控制初始化和 Basic 前视从当前绑定和保持所需的控制状态取值，例如已解绑的前车在跟车计算中按零速处理。速度显示继续读取已提交物理快照。回归同时确认解绑前后的世界快照为同一对象，并检查控制初值和跟车速度。
 
 ## 输入/结果矩阵
 

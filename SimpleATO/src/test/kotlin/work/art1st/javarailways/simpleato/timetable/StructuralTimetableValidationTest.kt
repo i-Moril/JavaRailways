@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import org.junit.jupiter.api.Assertions.*
 import kotlinx.serialization.json.JsonObject
 import work.art1st.javarailways.simpleato.api.timetable.*
@@ -39,7 +40,7 @@ class StructuralTimetableValidationTest {
     fun `initial checked split retains both output routes and resolves actual Core halves in opposite directions`(reversed: Boolean) {
         fixture { world, rail, train ->
             if (reversed) world.onOwnerForTest { train.reverse() }
-            val initial = train.publishedFrame
+            val initial = train.physicsSnapshotForTest
             val origin = if (reversed) "reverse-origin" else "origin"
             if (reversed) world.basicWorldData.wayPoints.add(WayPoint(origin, rail.id, initial.head.arcLengthInAbMeters))
             val sourceSteps = listOf(TimetableStep.Check(origin), at(TimetableAction.Split("divide")),
@@ -56,7 +57,7 @@ class StructuralTimetableValidationTest {
             val rest = if (reversed) train else child
             world.onOwnerForTest { rest.reverse() }
             for ((key, evidence) in result.structural.routes) {
-                val frame = if (key.outputId == "first") first.publishedFrame else rest.publishedFrame
+                val frame = if (key.outputId == "first") first.physicsSnapshotForTest else rest.physicsSnapshotForTest
                 val resolved = evidence.proof.resolve(frame, world.topologyState, evidence.outputCarIds, evidence.expectedReversed)
                 assertTrue(resolved.admission.totalLengthMeters > resolved.movement.totalLengthMeters)
                 assertEquals(0.3, evidence.stoppingOffsetFromRetainedEndMeters, 1e-12)
@@ -111,14 +112,14 @@ class StructuralTimetableValidationTest {
             val secondSource = result.structural.sources.entries.single { it.key.eventId == "two" }.value
             val b = split(world, train, "car-2", "b-physical")
             world.onOwnerForTest { b.setLocation(rail.viewAB.getRailLocationAt(180.0)); b.commit() }
-            assertTrue(secondSource.window.acceptsSource(b.publishedFrame, world.topologyState))
-            secondSource.envelope.requireContains(b.publishedFrame, world.topologyState,
+            assertTrue(secondSource.window.acceptsSource(b.physicsSnapshotForTest, world.topologyState))
+            secondSource.envelope.requireContains(b.physicsSnapshotForTest, world.topologyState,
                 secondSource.sourceCarIds, secondSource.expectedReversed)
             val c = split(world, b, "car-4", "c-physical")
             world.onOwnerForTest { c.reverse() }
             val departure = result.structural.routes.entries.single { it.key.eventId == "two" }.value
             assertEquals(listOf("car-4","car-5","car-6","car-7"), departure.outputCarIds)
-            assertDoesNotThrow { departure.proof.resolve(c.publishedFrame, world.topologyState,
+            assertDoesNotThrow { departure.proof.resolve(c.physicsSnapshotForTest, world.topologyState,
                 departure.outputCarIds, departure.expectedReversed) }
         }
     }
@@ -132,13 +133,13 @@ class StructuralTimetableValidationTest {
             val ingress = result.structural.sources.values.single()
             assertTrue(ingress.envelope.retainedPath.segments.first().startArcLengthMeters > 100.0)
             world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(180.0)); train.commit() }
-            ingress.envelope.requireContains(train.publishedFrame, world.topologyState,
+            ingress.envelope.requireContains(train.physicsSnapshotForTest, world.topologyState,
                 ingress.sourceCarIds, ingress.expectedReversed)
             val branch = split(world, train, "car-2", "returning")
             world.onOwnerForTest { branch.reverse() }
             val proof = result.structural.routes.entries.single { it.key.outputId == "rest" }.value
             assertEquals("origin", result.structural.routes.entries.single { it.key.outputId == "rest" }.key.targetId)
-            assertDoesNotThrow { proof.proof.resolve(branch.publishedFrame, world.topologyState,
+            assertDoesNotThrow { proof.proof.resolve(branch.physicsSnapshotForTest, world.topologyState,
                 proof.outputCarIds, proof.expectedReversed) }
         }
     }
@@ -173,13 +174,13 @@ class StructuralTimetableValidationTest {
 
     @Test fun `operating direction and structural marker window remain binding`() {
         fixture { world, _, train ->
-            world.basicWorldData.operatingDirections.put(train.publishedFrame.head.railId, ViewDirection.AB)
+            world.basicWorldData.operatingDirections.put(train.physicsSnapshotForTest.head.railId, ViewDirection.AB)
             val forbidden = TimetableValidator(world).validate(timetable())
             assertFalse(forbidden.isSuccess)
-            val marker = StructuralEventWindow.at(train.publishedFrame.head, world.topologyState, 0.1)
-            assertTrue(marker.acceptsSource(train.publishedFrame, world.topologyState))
-            assertFalse(marker.contains(train.publishedFrame.head.copy(arcLengthInAbMeters = 80.2), world.topologyState))
-            assertFalse(marker.contains(train.publishedFrame.head.copy(facing = ViewDirection.BA), world.topologyState))
+            val marker = StructuralEventWindow.at(train.physicsSnapshotForTest.head, world.topologyState, 0.1)
+            assertTrue(marker.acceptsSource(train.physicsSnapshotForTest, world.topologyState))
+            assertFalse(marker.contains(train.physicsSnapshotForTest.head.copy(arcLengthInAbMeters = 80.2), world.topologyState))
+            assertFalse(marker.contains(train.physicsSnapshotForTest.head.copy(facing = ViewDirection.BA), world.topologyState))
         }
     }
 
@@ -237,7 +238,7 @@ class StructuralTimetableValidationTest {
                 assertEquals(20.0, storage.metadata.lengthMeters)
                 assertEquals(setOf("doors"), storage.metadata.capabilities)
                 assertEquals("metro/model", storage.metadata.modelPackageId)
-                assertDoesNotThrow { storage.movement.proof.resolve(train.publishedFrame, world.topologyState,
+                assertDoesNotThrow { storage.movement.proof.resolve(train.physicsSnapshotForTest, world.topologyState,
                     storage.movement.outputCarIds, storage.movement.expectedReversed) }
             }
             assertEquals(before, world.simpleAtoWorldData.depots.stablingPoints(DepotId("storage")))
@@ -298,99 +299,79 @@ class StructuralTimetableValidationTest {
             assertEquals(point, key.stablingPointRef)
             val child = split(world, train, "car-2", "rest")
             world.onOwnerForTest { child.reverse() }
-            assertDoesNotThrow { storage.movement.proof.resolve(child.publishedFrame, world.topologyState,
+            assertDoesNotThrow { storage.movement.proof.resolve(child.physicsSnapshotForTest, world.topologyState,
                 storage.movement.outputCarIds, storage.movement.expectedReversed) }
         }
     }
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
-    fun `initial coupling certifies both bodies and rejects changed contact geometry`(stationaryReversed: Boolean) {
+    fun `coupling validation retains unit identity without predicting contact or onward geometry`(reversed: Boolean) {
         TestWorldFixture.create().use { fixture ->
             val world = fixture.world
             TestSimpleATOWorldDataRegistry.getOrCreate(world)
             try {
-                val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(220.0, segmentCount = 1, step = 1.0))
+                val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(220.0, 1))
                 fun train(id: String, head: Double) = world.onOwnerForTest {
                     val anchor = work.art1st.javarailways.core.physics.rail.RailLocationWithFacing(rail.viewAB, head)
                     val car = CoreCar.create("$id-car", CoreBogie.create(anchor), CoreBogie.create(anchor),
                         length = 10.0, bogieAOffset = 3.0, bogieBOffset = -3.0,
                         connectorLengthAtA = 0.3, connectorLengthAtB = 0.3, world = world)
-                    CoreTrain.create(id, listOf(car), world, composition = work.art1st.javarailways.simpleato.testing.testTrainComposition("unit-$id" to listOf(car.id))).also { it.setLocation(anchor); it.commitMaintenancePlacement() }
+                    CoreTrain.create(id, listOf(car), world, composition =
+                        work.art1st.javarailways.simpleato.testing.testTrainComposition("unit-$id" to listOf(car.id))).also {
+                        it.setLocation(anchor); it.commitMaintenancePlacement()
+                        if (reversed) it.reverse()
+                    }
                 }
-                val moving = train("moving", 99.0)
-                val stationary = train("stationary", if (stationaryReversed) 120.5 else 110.5)
-                if (stationaryReversed) world.onOwnerForTest { stationary.reverse() }
-                val home = DepotId("home")
+                // Deliberately outside the entry gap. Static validation checks real members;
+                // only the live mode-entry inspection is allowed to decide physical eligibility.
+                val moving = train("moving", if (reversed) 160.0 else 80.0)
+                val stationary = train("stationary", 120.0)
                 val store = world.simpleAtoWorldData.depots
-                store.addStablingPoint(home, "Home", DepotStablingPoint(StablingPointRef(home,"p"), "approach"))
-                listOf(moving to "approach", stationary to "meeting").forEach { (train, point) ->
-                    world.basicWorldData.wayPoints.add(WayPoint(point, rail.id, train.publishedFrame.head.arcLengthInAbMeters))
-                    val ids = train.cars.map { it.id }
-                    store.registerUnitControlCompatibility("unit-${train.id}", "emu")
+                val home = DepotId("home")
+                store.addStablingPoint(home, "Home", DepotStablingPoint(StablingPointRef(home, "p"), "approach"))
+                for ((source, marker) in listOf(moving to "approach", stationary to "meeting")) {
+                    world.basicWorldData.wayPoints.add(WayPoint(marker, rail.id, source.physicsSnapshotForTest.head.arcLengthInAbMeters))
+                    store.registerUnitControlCompatibility("unit-${source.id}", "emu")
                 }
-                val event = TimetableFormationEvent.Couple("join", "a", "a", "b",
-                    if (stationaryReversed) FormationStationaryEnd.HEAD else FormationStationaryEnd.TAIL,
-                    FormationRendezvous("approach", "meeting"), 0.4, output("joined"))
+                world.basicWorldData.wayPoints.add(WayPoint("end", rail.id, if (reversed) 20.0 else 200.0))
+                val event = TimetableFormationEvent.Couple("join", "a", "a", "b", FormationStationaryEnd.TAIL,
+                    FormationRendezvous("approach", "meeting"), 0.4, output("joined", "a"))
+                val divide = TimetableFormationEvent.Split("divide", "a", 1, output("first"), output("rest"))
                 val plan = Timetable("coupling", services = listOf(
-                    TimetableService("a", TrainSelector.TrainId(moving.id), listOf(TimetableStep.Check("approach"), at(TimetableAction.Couple("join")))),
+                    TimetableService("a", TrainSelector.TrainId(moving.id), listOf(TimetableStep.Check("approach"),
+                        at(TimetableAction.Couple("join")), at(TimetableAction.GoTo("end")), at(TimetableAction.Split("divide")))),
                     TimetableService("b", TrainSelector.TrainId(stationary.id), listOf(TimetableStep.Check("meeting"), at(TimetableAction.Couple("join"))))
-                ), formationEvents = TimetableFormationCatalog(listOf(event)))
-                val result = world.onOwnerForTest { TimetableValidator(world).validate(plan) }
+                ), formationEvents = TimetableFormationCatalog(listOf(event, divide)))
+                val result = TimetableValidator(world).validate(plan)
                 assertTrue(result.isSuccess, result.errors.toString())
                 val pair = result.structural.couplings.values.single()
-                assertEquals(2, result.structural.sources.size)
-                assertEquals(listOf("stationary-car", "moving-car"), pair.outputCarIds)
+                assertEquals(if (reversed) listOf("moving-car", "stationary-car") else listOf("stationary-car", "moving-car"), pair.outputCarIds)
+                assertEquals(reversed, pair.outputReversed)
                 assertNotNull(pair.outputCandidateKey.parents)
+                assertTrue(result.structural.sources.isEmpty(), "coupling descendants must not retain a future body envelope")
+                assertTrue(result.structural.routes.isEmpty(), "onward routing waits for actual physical publication")
+                assertEquals(2, result.structural.initialCandidates.size)
+                assertEquals(pair.outputCarIds, result.structural.memberships.entries.single { it.key.eventId == "divide" }.value.carIds)
+                assertTrue(result.structural.outputMemberships.values.any { it.carIds == pair.outputCarIds })
+                val onward = plan.copy(services = plan.services.map { service -> if (service.id != "a") service else service.copy(
+                    runSegments = listOf(TimetableRunSegment("joined-run", work.art1st.javarailways.simpleato.api.line.LineId("line"), 2, 3, true))) },
+                    operationalTrips = listOf(TimetableOperationalTrip("joined-trip", segments = listOf(
+                        TimetableOperationalTripSegment("a", "joined-run", listOf(1, 2))))))
+                assertTrue(TimetableMetadataValidator.validatePhysical(world, onward, result.structural).isEmpty(),
+                    "operational trip membership must not depend on a future retained route")
+                val absentSlot = onward.copy(operationalTrips = listOf(TimetableOperationalTrip("joined-trip", segments = listOf(
+                    TimetableOperationalTripSegment("a", "joined-run", listOf(3))))))
+                assertTrue(TimetableMetadataValidator.validatePhysical(world, absentSlot, result.structural).any {
+                    "absent complete-unit slot" in it })
                 world.onOwnerForTest {
-                    fun proof() = (world.inspectCouplingApproach(work.art1st.javarailways.core.api.physics.train.CouplingApproachRequest(
-                        moving.id, work.art1st.javarailways.core.api.physics.train.TrainEndSide.A,
-                        stationary.id, work.art1st.javarailways.core.api.physics.train.TrainEndSide.B)) as
-                        work.art1st.javarailways.core.api.physics.train.CouplingApproachInspection.Accepted).proof
-                    assertDoesNotThrow { pair.contactFeasibility.requireContact(proof(), world.topologyState) }
-                    stationary.setLocation(rail.viewAB.getRailLocationAt(if (stationaryReversed) 120.4 else 110.6))
-                    stationary.commitMaintenancePlacement()
-                    if (stationaryReversed) stationary.reverse()
-                    assertThrows(IllegalArgumentException::class.java) {
-                        pair.contactFeasibility.requireContact(proof(), world.topologyState)
-                    }
-                    run {
-                        val futureA = if (stationaryReversed) 102.0 else 140.0
-                        val futureB = if (stationaryReversed) 107.0 else 160.5
-                        listOf("future-a" to futureA, "future-b" to futureB).forEach { (id, arc) ->
-                            world.basicWorldData.wayPoints.add(WayPoint(id, rail.id, arc)) }
-                        fun explicitMovement(origin: String, target: String): TimetableAction {
-                            val start = world.basicWorldData.wayPoints[origin]!!.arcLength
-                            val end = world.basicWorldData.wayPoints[target]!!.arcLength
-                            val via = world.basicWorldData.wayPoints.all().filter { point ->
-                                point.railId == rail.id && point.arcLength > minOf(start,end) + 1e-7 && point.arcLength < maxOf(start,end) - 1e-7
-                            }.sortedBy { if (end >= start) it.arcLength else -it.arcLength }.map { it.id }
-                            return if (via.isEmpty()) TimetableAction.GoTo(target) else TimetableAction.GoVia(via + target)
-                        }
-                        val future = plan.copy(services = plan.services.map { service -> service.copy(steps =
-                            listOf(service.steps.first(), at(explicitMovement((service.steps.first() as TimetableStep.Check).wayPointId, if (service.id == "a") "future-a" else "future-b")),
-                                service.steps.last())) }, formationEvents = TimetableFormationCatalog(listOf(event.copy(
-                                    rendezvous = FormationRendezvous("future-a", "future-b")))))
-                        val futureResult = TimetableValidator(world).validate(future)
-                        assertTrue(futureResult.isSuccess, futureResult.errors.toString())
-                        val futurePair = futureResult.structural.couplings.values.single()
-                        val unsafeArc = if (stationaryReversed) 106.4 else 149.9
-                        world.basicWorldData.wayPoints.add(WayPoint("unsafe-a", rail.id, unsafeArc))
-                        val unsafe = future.copy(services = future.services.map { service -> service.copy(steps = listOf(service.steps.first(),
-                            at(explicitMovement((service.steps.first() as TimetableStep.Check).wayPointId, if(service.id == "a") "unsafe-a" else "future-b")), service.steps.last())) },
-                            formationEvents = TimetableFormationCatalog(listOf(event.copy(rendezvous = FormationRendezvous("unsafe-a", "future-b")))))
-                        val unsafeResult = TimetableValidator(world).validate(unsafe)
-                        assertFalse(unsafeResult.isSuccess)
-                        assertTrue(unsafeResult.errors.any { it.contains("not every future stopped-window pair") }, unsafeResult.errors.toString())
-                        for (aHead in listOf(futureA - .3, futureA + .3)) for (bHead in listOf(futureB - .3, futureB + .3)) {
-                            moving.setLocation(rail.viewAB.getRailLocationAt(aHead)); moving.commitMaintenancePlacement()
-                            stationary.setLocation(rail.viewAB.getRailLocationAt(bHead + if (stationaryReversed) 10.0 else 0.0))
-                            stationary.commitMaintenancePlacement()
-                            if (stationaryReversed) stationary.reverse()
-                            assertDoesNotThrow { futurePair.contactFeasibility.requireContact(proof(), world.topologyState) }
-                        }
-                    }
+                    assertInstanceOf(work.art1st.javarailways.core.api.physics.train.CouplingApproachInspection.Rejected::class.java,
+                        world.inspectCouplingModeEntry(moving.id, stationary.id, 5.0))
                 }
+                val sameAsset = plan.copy(services = listOf(plan.services.first(), plan.services.last().copy(
+                    trainSelector = TrainSelector.TrainId(moving.id), steps = listOf(TimetableStep.Check("approach"), at(TimetableAction.Couple("join"))))),
+                    formationEvents = TimetableFormationCatalog(listOf(event.copy(rendezvous = FormationRendezvous("approach", "approach")), divide)))
+                assertTrue(TimetableValidator(world).validate(sameAsset).errors.any { "share a physical asset" in it })
             } finally { TestSimpleATOWorldDataRegistry.unregister(world) }
         }
     }
@@ -417,7 +398,7 @@ class StructuralTimetableValidationTest {
             val evidence = result.structural.routes.entries.single { it.key.outputId == "first" }.value
             assertEquals(listOf("stop", "later"), evidence.intermediateMarkers.map { it.targetId })
             split(world, train, "car-2", "via-child")
-            val resolved = evidence.proof.resolve(train.publishedFrame, world.topologyState, evidence.outputCarIds, evidence.expectedReversed)
+            val resolved = evidence.proof.resolve(train.physicsSnapshotForTest, world.topologyState, evidence.outputCarIds, evidence.expectedReversed)
             val cuts = evidence.intermediateMarkers.map { resolved.movement.totalLengthMeters - it.distanceBeforeRetainedEndMeters }
             assertEquals(listOf(20.0, 100.0), cuts)
             assertTrue(cuts.zipWithNext().all { (a, b) -> a < b })
@@ -447,16 +428,16 @@ class StructuralTimetableValidationTest {
                 assertEquals(2, result.structural.sources.size)
                 world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(100.0)); train.commit() }
                 val source = result.structural.sources.entries.single { it.key.branchTrace == trace }.value
-                source.envelope.requireContains(train.publishedFrame, world.topologyState, source.sourceCarIds, source.expectedReversed)
+                source.envelope.requireContains(train.physicsSnapshotForTest, world.topologyState, source.sourceCarIds, source.expectedReversed)
             }
             split(world, train, "car-2", "selected-child")
             if (!beforeSplit) {
                 val incoming = result.structural.routes.entries.single { it.key.branchTrace == trace && it.key.targetId == "choice@near" }.value
-                assertDoesNotThrow { incoming.proof.resolve(train.publishedFrame, world.topologyState, incoming.outputCarIds, incoming.expectedReversed) }
+                assertDoesNotThrow { incoming.proof.resolve(train.physicsSnapshotForTest, world.topologyState, incoming.outputCarIds, incoming.expectedReversed) }
                 world.onOwnerForTest { train.setLocation(rail.viewAB.getRailLocationAt(100.0)); train.commit() }
             }
             val onward = result.structural.routes.entries.single { it.key.branchTrace == trace && it.key.targetId == "end" }.value
-            assertDoesNotThrow { onward.proof.resolve(train.publishedFrame, world.topologyState, onward.outputCarIds, onward.expectedReversed) }
+            assertDoesNotThrow { onward.proof.resolve(train.physicsSnapshotForTest, world.topologyState, onward.outputCarIds, onward.expectedReversed) }
         }
     }
 
@@ -480,7 +461,7 @@ class StructuralTimetableValidationTest {
             assertFalse(invalid.isSuccess)
             assertTrue(invalid.errors.any { it.contains("station stopping window is not beyond") }, invalid.errors.toString())
             split(world, train, "car-2", "interior-child")
-            assertDoesNotThrow { evidence.proof.resolve(train.publishedFrame, world.topologyState, evidence.outputCarIds, evidence.expectedReversed) }
+            assertDoesNotThrow { evidence.proof.resolve(train.physicsSnapshotForTest, world.topologyState, evidence.outputCarIds, evidence.expectedReversed) }
         }
     }
 

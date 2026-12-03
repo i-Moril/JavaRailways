@@ -81,7 +81,8 @@ data class RailTraversalSegmentSnapshot(
 }
 
 /**
- * Complete value-only frame atomically published by one train after a physics epoch.
+ * Complete value-only state of one train for a physics epoch. The train's worker observes the
+ * candidate through the post-tick event. Public snapshot queries read it when the world commits.
  *
  * Consumers must use only this frame for a render update and must not fill missing data from the
  * mutable live train. [occupiedIntervals] is the conservative placement at epoch end, while

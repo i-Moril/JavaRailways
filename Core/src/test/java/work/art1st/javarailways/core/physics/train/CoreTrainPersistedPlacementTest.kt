@@ -187,7 +187,7 @@ class CoreTrainPersistedPlacementTest {
         original: CoreTrain,
         expectedReason: String
     ) {
-        val originalFrame = original.publishedFrame
+        val originalFrame = original.physicsSnapshotForTest
         val ends = world.allRails.associate { rail ->
             rail.id to (rail.viewAB.dynamicRailObjects + rail.viewBA.dynamicRailObjects).toSet()
         }
@@ -198,7 +198,7 @@ class CoreTrainPersistedPlacementTest {
         assertEquals(listOf(original), world.allTrains.toList())
         assertNull(world.getTrain(saved.id))
         assertNull(world.getTrain(saved.name))
-        assertSame(originalFrame, original.publishedFrame)
+        assertSame(originalFrame, original.physicsSnapshotForTest)
         assertEquals(ends, world.allRails.associate { rail ->
             rail.id to (rail.viewAB.dynamicRailObjects + rail.viewBA.dynamicRailObjects).toSet()
         })
@@ -215,8 +215,8 @@ class CoreTrainPersistedPlacementTest {
         }
         assertEquals(expected, loaded.save(), "loading must preserve exact serialized bogie and end positions")
         assertEquals(expected.reversed, loaded.isReversed)
-        assertTrue(loaded.publishedFrame.bodyTraversal.isNotEmpty())
-        assertEquals(listOf(loaded.publishedFrame), world.drainPublishedTrainFrames())
+        assertTrue(loaded.physicsSnapshotForTest.bodyTraversal.isNotEmpty())
+        assertEquals(listOf(loaded.physicsSnapshotForTest), world.drainPublishedTrainFrames())
     }
 
     private fun configuredTrain(world: CoreWorld, rail: CoreRail, id: String): CoreTrain {

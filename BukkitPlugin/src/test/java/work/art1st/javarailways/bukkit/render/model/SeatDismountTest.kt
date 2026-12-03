@@ -36,7 +36,8 @@ class SeatDismountTest {
         listener.addDriverSeatVacatedHandler(vacatedHandler)
         val carrierId = UUID.randomUUID()
         val carrier = proxy<Entity> { if (it == "getUniqueId") carrierId else null }
-        val player = proxy<Player> { null }
+        val playerId = UUID.randomUUID()
+        val player = proxy<Player> { if (it == "getUniqueId") playerId else null }
         val binding = SeatModel.SeatBinding(proxy<Interaction> { null }, carrier, ownerCar, true, null,
             { carrier }, {}, { alignments++ })
         val dispatcher = proxy<PlatformDispatcher> {

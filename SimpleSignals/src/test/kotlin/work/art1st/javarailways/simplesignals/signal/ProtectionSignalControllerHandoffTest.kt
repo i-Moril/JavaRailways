@@ -34,6 +34,7 @@ import work.art1st.javarailways.core.physics.train.createStraightRailFromSegment
 import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.simpleato.SimpleATOPlugin
 import work.art1st.javarailways.simpleato.SimpleATOWorldData
 import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
@@ -168,7 +169,7 @@ class ProtectionSignalControllerHandoffTest {
         val atoPlugin = SimpleATOPlugin.instanceOrNull() ?: SimpleATOPlugin(101).also { SimpleATOPlugin.INSTANCE = it }
         world.registerExtensionData(atoPlugin, atoData)
 
-        val headMeters = train.headLocation.arcLengthIn(ViewDirection.AB)
+        val headMeters = train.physicsSnapshotForTest.head.arcLengthInAbMeters
         // Keep the signal ahead of the stopped train, so its own conservative envelope does not
         // already occupy the protected route. The host braking curve owns the 2 m approach.
         val entryMeters = headMeters + 2.0
@@ -295,7 +296,7 @@ class ProtectionSignalControllerHandoffTest {
             if (extraStop == ExtraStop.FOLLOW) {
                 assertTrue(signals.protectionRouteSelectionSnapshot()!!.selections.getValue("test:handoff-entry").routeReady)
                 val ato = train.controller as SimpleATO
-                val bodyLength = train.publishedFrame.bodyTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
+                val bodyLength = train.physicsSnapshotForTest.bodyTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
                 val leader = createTrainWithConfig("clearance-leader", rail, world, listOf(10.0))
                 world.onOwnerForTest {
                     leader.setLocation(rail.viewAB.getRailLocationAt(exitMeters + bodyLength + 11.0))
@@ -320,10 +321,10 @@ class ProtectionSignalControllerHandoffTest {
                 tickController()
                 assertEquals(2.0, ato.runtimeDiagnostics.permittedSpeedMetersPerSecond, 1e-9)
                 if (extraStop == ExtraStop.SHORT_MISSION) return
-                val bodyLength = train.publishedFrame.bodyTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
+                val bodyLength = train.physicsSnapshotForTest.bodyTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
                 assertTrue(bodyLength > 20.0)
                 assertTrue(committed.committedAuthority!!.distanceFromRouteStartMeters >=
-                    exitMeters - train.publishedFrame.tail.arcLengthInAbMeters + bodyLength + profile.safetyDistanceMeters,
+                    exitMeters - train.physicsSnapshotForTest.tail.arcLengthInAbMeters + bodyLength + profile.safetyDistanceMeters,
                     "resource grant alone must not open a blocked clearance")
                 if (extraStop == ExtraStop.DOWNSTREAM) {
                     assertTrue(ato.publishedState.perceptionHorizonMeters > 70.0,
@@ -381,8 +382,10 @@ class ProtectionSignalControllerHandoffTest {
                 assertTrue(coordinator.lastStall!!.message.orEmpty().contains("inspection projection failed"))
                 return
             }
-            train.moveTrainForward(3.0)
-            ato.commit()
+            world.onOwnerForTest {
+                train.moveTrainForward(3.0)
+                ato.commit()
+            }
             advanceEpoch()
             tickController()
             assertTrue(restrictions.snapshotsFor(train.id)

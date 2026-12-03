@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.admission
 
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.basic.api.ato.CarDynamicsProfile
 import work.art1st.javarailways.basic.api.ato.TrainDynamicsProfile
 import org.junit.jupiter.api.Assertions.*
@@ -77,13 +78,13 @@ class AdmittedSpeedPhysicalIntegrationTest {
                             world.onOwnerForTest { dispatcher.tick(world) }
                             assertFalse(coordinator.isStalled, coordinator.lastStall.toString())
                         }
-                        val initialHead = train.publishedFrame.head
+                        val initialHead = train.physicsSnapshotForTest.head
                         repeat(12) { tick() }
                         assertNotNull(service.pendingIntent, "the real Dispatcher must have requested admission")
                         assertTrue(service.progressCalls > 0)
                         assertEquals(1, service.requestCalls, "a pending handle is progressed, not resubmitted")
-                        assertEquals(initialHead, train.publishedFrame.head)
-                        assertEquals(0.0, train.publishedFrame.speedMetersPerSecond, 0.0)
+                        assertEquals(initialHead, train.physicsSnapshotForTest.head)
+                        assertEquals(0.0, train.physicsSnapshotForTest.speedMetersPerSecond, 0.0)
 
                         if (signalCap != null) {
                             val intent = checkNotNull(service.pendingIntent)
@@ -109,15 +110,15 @@ class AdmittedSpeedPhysicalIntegrationTest {
                             if (grant != null) {
                                 assertTrue(ato.runtimeDiagnostics.permittedSpeedMetersPerSecond <= expectedCap + 1e-9,
                                     ato.runtimeDiagnostics.toString())
-                                peakSpeed = maxOf(peakSpeed, train.publishedFrame.speedMetersPerSecond)
-                                assertTrue(train.publishedFrame.speedMetersPerSecond <= expectedCap + 0.01,
-                                    "physical speed=${train.publishedFrame.speedMetersPerSecond}, cap=$expectedCap")
+                                peakSpeed = maxOf(peakSpeed, train.physicsSnapshotForTest.speedMetersPerSecond)
+                                assertTrue(train.physicsSnapshotForTest.speedMetersPerSecond <= expectedCap + 0.01,
+                                    "physical speed=${train.physicsSnapshotForTest.speedMetersPerSecond}, cap=$expectedCap")
                             }
                         }
                         assertTrue(committedPendingTicks > 0, "a pending extension must preserve the committed speed ceiling")
                         assertTrue(completeRouteGranted, "full physical authority must not remove the speed ceiling")
                         assertTrue(peakSpeed > expectedCap * 0.75, "the train must actually accelerate under the selected cap")
-                        assertTrue(train.publishedFrame.head.arcLengthInAbMeters > origin + 2.0,
+                        assertTrue(train.physicsSnapshotForTest.head.arcLengthInAbMeters > origin + 2.0,
                             "assert actual Core displacement, not only diagnostic constraints")
                     } finally {
                         TestSimpleATOWorldDataRegistry.unregister(world)

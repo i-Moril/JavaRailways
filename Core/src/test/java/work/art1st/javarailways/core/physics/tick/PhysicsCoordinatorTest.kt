@@ -1,5 +1,6 @@
 package work.art1st.javarailways.core.physics.tick
 
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.core.testing.IsolateGlobalHalt
 
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
@@ -49,7 +50,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 class PhysicsCoordinatorTest {
     @Test
-    fun `publication hook sees complete frame and does not hold close lock`() {
+    fun `worker preparation sees candidate while close leaves both public frames untouched`() {
         val coordinator = PhysicsCoordinator(1, automaticFallback = false)
         val world = CoreWorld.createEmpty(DummyTickManager, coordinator)
         val entered = CountDownLatch(1)
@@ -59,13 +60,14 @@ class PhysicsCoordinatorTest {
         try {
             val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(200.0, 1))
             val train = createTrainWithConfig("frame-hook", rail, world, listOf(10.0))
-            val old = train.publishedFrame
+            val old = train.physicsSnapshotForTest
             val oldWorld = world.latestWorldFrame()
+            world.drainPublishedTrainFrames()
             train.setControllerForTest(object : TrainController(train) {
                 override fun tick(deltaT: Double) { speed = 10.0; super.tick(deltaT) }
-                override fun onPhysicsStatePublished() {
+                override fun preparePhysicsStepPublication(frame: TrainFrameSnapshot) {
                     hookThread.set(Thread.currentThread())
-                    seen.set(train.publishedFrame)
+                    seen.set(frame)
                     entered.countDown()
                     var interrupted = false
                     while (true) {
@@ -83,7 +85,11 @@ class PhysicsCoordinatorTest {
             assertEquals(old.head.arcLengthInAbMeters + 0.5, frame.head.arcLengthInAbMeters, 1e-9)
             assertEquals(10.0, frame.speedMetersPerSecond)
             assertTrue(frame.bodyTraversal.isNotEmpty())
-            // A blocked extension cannot hold stateLock: close must finish before releasing it.
+            assertTrue(hookThread.get().name.startsWith("JavaRailways-PhysicsWorker-"))
+            assertSame(old, train.physicsSnapshot)
+            assertSame(oldWorld, world.latestWorldFrame())
+            assertTrue(world.drainPublishedTrainFrames().isEmpty())
+            // Worker preparation runs outside stateLock, so close can finish first.
             val closer = Executors.newSingleThreadExecutor()
             try { closer.submit { coordinator.close() }.get(5, TimeUnit.SECONDS) }
             finally { closer.shutdownNow() }
@@ -91,8 +97,9 @@ class PhysicsCoordinatorTest {
             release.countDown()
             hookThread.get().join(5000)
             assertTrue(!hookThread.get().isAlive)
-            assertSame(frame, train.publishedFrame)
+            assertSame(old, train.physicsSnapshot)
             assertSame(oldWorld, world.latestWorldFrame())
+            assertTrue(world.drainPublishedTrainFrames().isEmpty())
             assertEquals(PhysicsCoordinatorStatus.CLOSED, coordinator.status)
         } finally { release.countDown(); coordinator.close() }
     }
@@ -136,27 +143,27 @@ class PhysicsCoordinatorTest {
                     }
                 })
                 moving.setControllerForTest(MockTrainController(moving, 10.0))
-                val position = held.headLocation.position.x()
-                val otherPosition = moving.headLocation.position.x()
-                val occupancy = held.publishedFrame.occupiedIntervals
+                val position = held.head.location.position.x()
+                val otherPosition = moving.head.location.position.x()
+                val occupancy = held.physicsSnapshotForTest.occupiedIntervals
                 world.onOwnerForTest { held.setMovementHeld(true) }
                 held.moveTrainForward(1.0)
-                assertEquals(position, held.headLocation.position.x())
+                assertEquals(position, held.head.location.position.x())
                 coordinator.start()
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
-                assertEquals(position, held.headLocation.position.x())
-                assertEquals(0.0, held.publishedFrame.speedMetersPerSecond)
+                assertEquals(position, held.head.location.position.x())
+                assertEquals(0.0, held.physicsSnapshotForTest.speedMetersPerSecond)
                 assertEquals(0, heldTicks.get(), "configuration hold must not invoke the ordinary control tick")
-                assertEquals(occupancy, held.publishedFrame.occupiedIntervals)
-                assertTrue(held.publishedFrame.cars.flatMap { listOf(it.state) + it.bogies }.all {
+                assertEquals(occupancy, held.physicsSnapshotForTest.occupiedIntervals)
+                assertTrue(held.physicsSnapshotForTest.cars.flatMap { listOf(it.state) + it.bogies }.all {
                     it.velocityX == 0.0 && it.velocityY == 0.0 && it.velocityZ == 0.0
                 })
-                assertEquals(otherPosition + 0.5, moving.headLocation.position.x(), 1.0e-9)
+                assertEquals(otherPosition + 0.5, moving.head.location.position.x(), 1.0e-9)
                 assertSame(held, world.getTrain(held.id))
                 world.onOwnerForTest { held.setMovementHeld(false) }
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
-                assertEquals(position + 0.5, held.headLocation.position.x(), 1.0e-9)
-                assertEquals(10.0, held.publishedFrame.speedMetersPerSecond)
+                assertEquals(position + 0.5, held.head.location.position.x(), 1.0e-9)
+                assertEquals(10.0, held.physicsSnapshotForTest.speedMetersPerSecond)
                 assertEquals(1, heldTicks.get(), "release resumes the same controller's retained command")
             } finally {
                 coordinator.close()
@@ -184,13 +191,13 @@ class PhysicsCoordinatorTest {
                         }
                     })
                 }
-                val before = listOf(first.publishedFrame, second.publishedFrame)
+                val before = listOf(first.physicsSnapshotForTest, second.physicsSnapshotForTest)
                 coordinator.start()
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 assertEquals(0, calls.get(), "neither controller may mutate beyond the collision observation")
                 listOf(first, second).forEachIndexed { index, train ->
-                    assertEquals(before[index].head, train.publishedFrame.head)
-                    assertEquals(before[index].tail, train.publishedFrame.tail)
+                    assertEquals(before[index].head, train.physicsSnapshotForTest.head)
+                    assertEquals(before[index].tail, train.physicsSnapshotForTest.tail)
                 }
             }
         }
@@ -215,15 +222,15 @@ class PhysicsCoordinatorTest {
                         moveControlledTrain(0.5, 10.0)
                     }
                 })
-                val before = moving.publishedFrame
+                val before = moving.physicsSnapshotForTest
                 val listener = CollisionCounter()
                 PhysicsRailEventBus.register(listener).use {
                     coordinator.start()
                     coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                     assertEquals(1, listener.count.get())
                     assertEquals(0, calls.get(), "a derailed obstacle must still freeze the approaching controller")
-                    assertEquals(before.head, moving.publishedFrame.head)
-                    assertEquals(before.tail, moving.publishedFrame.tail)
+                    assertEquals(before.head, moving.physicsSnapshotForTest.head)
+                    assertEquals(before.tail, moving.physicsSnapshotForTest.tail)
                     world.onOwnerForTest { coordinator.drainBetweenFramesOperations() }
                     assertTrue(moving.isDerailed)
                     assertEquals(1, listener.count.get())
@@ -319,7 +326,7 @@ class PhysicsCoordinatorTest {
     }
 
     @Test
-    fun `published frame processors run on physics workers before epoch completion`() {
+    fun `controllers and frame processors prepare concurrently before the world publishes`() {
         PhysicsCoordinator(
             workerThreads = 2,
             epochOverloadThresholdMillis = 1_000_000L,
@@ -327,18 +334,43 @@ class PhysicsCoordinatorTest {
         ).use { coordinator ->
             val world = CoreWorld.createEmpty(DummyTickManager, coordinator)
             val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(500.0))
-            val train = createTrainWithConfig("processor", rail, world, listOf(10.0))
-            train.setControllerForTest(ConstantSpeedController(train))
-            val processedThreads = mutableListOf<String>()
+            val first = createTrainWithConfig("processor-first", rail, world, listOf(10.0))
+            val second = createTrainWithConfig("processor-second", rail, world, listOf(10.0))
+            world.onOwnerForTest {
+                second.setLocation(RailLocationWithFacing(rail.viewAB, 75.0))
+                second.commit()
+            }
+            val trains = listOf(first, second)
+            val previous = world.latestWorldFrame()
+            val prepared = CountDownLatch(trains.size)
+            val preparedFrames = ConcurrentHashMap<String, TrainFrameSnapshot>()
+            val processedThreads = ConcurrentHashMap<String, String>()
+            trains.forEach { train ->
+                train.setControllerForTest(object : TrainController(train) {
+                    override fun tick(deltaT: Double) {
+                        speed = 10.0
+                        super.tick(deltaT)
+                    }
+
+                    override fun preparePhysicsStepPublication(frame: TrainFrameSnapshot) {
+                        preparedFrames[train.id] = frame
+                        prepared.countDown()
+                        check(prepared.await(5, TimeUnit.SECONDS)) { "other train never prepared concurrently" }
+                        assertSame(previous, world.latestWorldFrame())
+                    }
+                })
+            }
             var completedEpoch = -1L
             coordinator.registerPublishedFrameProcessor(object : PublishedTrainFrameProcessor {
-                override fun process(train: CoreTrain, physicsEpoch: Long) {
-                    synchronized(processedThreads) { processedThreads += Thread.currentThread().name }
-                    assertEquals(physicsEpoch, train.publishedFrame.physicsEpoch)
+                override fun process(frame: TrainFrameSnapshot) {
+                    processedThreads[frame.trainId] = Thread.currentThread().name
+                    assertSame(preparedFrames[frame.trainId], frame)
+                    assertEquals(previous.physicsEpoch + 1, frame.physicsEpoch)
+                    assertSame(previous, world.latestWorldFrame())
                 }
 
                 override fun completeEpoch(liveTrainIds: Set<String>, physicsEpoch: Long) {
-                    assertEquals(setOf(train.id), liveTrainIds)
+                    assertEquals(trains.map { it.id }.toSet(), liveTrainIds)
                     completedEpoch = physicsEpoch
                 }
             })
@@ -348,8 +380,12 @@ class PhysicsCoordinatorTest {
                 ticket.await()
 
                 assertEquals(ticket.epoch, completedEpoch)
-                assertEquals(1, processedThreads.size)
-                assertTrue(processedThreads.single().startsWith("JavaRailways-PhysicsWorker-"))
+                assertEquals(trains.size, processedThreads.values.toSet().size)
+                assertTrue(processedThreads.values.all { it.startsWith("JavaRailways-PhysicsWorker-") })
+                world.latestWorldFrame().trains.forEach { frame ->
+                    assertSame(preparedFrames[frame.trainId], frame)
+                    assertSame(frame, world.getTrain(frame.trainId)?.physicsSnapshot)
+                }
             } finally {
                 coordinator.close()
             }
@@ -367,7 +403,7 @@ class PhysicsCoordinatorTest {
             val world = CoreWorld.createEmpty(DummyTickManager, coordinator)
             val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(500.0))
             val train = createTrainWithConfig("render-dirty", rail, world, listOf(10.0))
-            val initialFrame = train.publishedFrame
+            val initialFrame = train.physicsSnapshotForTest
             train.setControllerForTest(ConstantSpeedController(train))
             coordinator.start()
             try {
@@ -379,7 +415,7 @@ class PhysicsCoordinatorTest {
                 assertTrue(firstFrame.revision > initialFrame.revision)
                 assertEquals(train.id, firstFrame.trainId)
                 assertNotEquals(initialFrame.cars.single().state.positionValue(), firstFrame.cars.single().state.positionValue())
-                assertEquals(firstFrame, train.publishedFrame)
+                assertEquals(firstFrame, train.physicsSnapshotForTest)
 
                 val secondTicket = coordinator.wakeFromMainThread()
                 secondTicket.await()
@@ -572,7 +608,7 @@ class PhysicsCoordinatorTest {
             try {
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 val previousWorldFrame = world.latestWorldFrame()
-                val previousTrainFrame = train.publishedFrame
+                val previousTrainFrame = train.physicsSnapshotForTest
                 val ticket = coordinator.stepSimulation(50.0)
                 assertTrue(entered.await(5, TimeUnit.SECONDS), "worker should be running before close")
 
@@ -590,7 +626,7 @@ class PhysicsCoordinatorTest {
                 assertTrue(!workerThread.get().isAlive, "late worker should exit after release")
                 assertEquals(PhysicsCoordinatorStatus.CLOSED, coordinator.status)
                 assertSame(previousWorldFrame, world.latestWorldFrame())
-                assertSame(previousTrainFrame, train.publishedFrame)
+                assertSame(previousTrainFrame, train.physicsSnapshotForTest)
                 assertThrows(IllegalStateException::class.java) { coordinator.captureCurrentTicket() }
                 assertThrows(IllegalStateException::class.java) { coordinator.stepSimulation(50.0) }
                 coordinator.close()
@@ -639,9 +675,9 @@ class PhysicsCoordinatorTest {
             try {
                 coordinator.stepSimulation(50.0).completion.get(5, TimeUnit.SECONDS)
                 val previousWorldFrame = world.latestWorldFrame()
-                val previousTrainFrame = train.publishedFrame
+                val previousTrainFrame = train.physicsSnapshotForTest
                 val previousMetrics = coordinator.latestMetrics()
-                val previousHead = train.headLocation
+                val previousHead = train.head.location
                 assertEquals(20.5, previousHead.position.x())
                 assertEquals(10.0, train.speed)
                 assertSame(previousTrainFrame, world.drainPublishedTrainFrames().single())
@@ -661,8 +697,8 @@ class PhysicsCoordinatorTest {
                 assertTrue(!coordinatorThread.get().isAlive)
                 assertEquals(PhysicsCoordinatorStatus.CLOSED, coordinator.status)
                 assertSame(previousWorldFrame, world.latestWorldFrame())
-                assertSame(previousTrainFrame, train.publishedFrame)
-                assertSame(previousHead, train.headLocation)
+                assertSame(previousTrainFrame, train.physicsSnapshotForTest)
+                assertSame(previousHead, train.head.location)
                 assertEquals(10.0, train.speed)
                 assertTrue(world.drainPublishedTrainFrames().isEmpty(), "closed epoch must not enqueue a visual frame")
                 assertSame(previousMetrics, coordinator.latestMetrics())
@@ -1218,7 +1254,7 @@ class PhysicsCoordinatorTest {
                 coordinator.wakeFromMainThread().await()
                 assertEquals(1, listener.count.get())
                 assertTrue(
-                    moving.publishedFrame.cars.flatMap { listOf(it.state) + it.bogies }.all { frame ->
+                    moving.physicsSnapshotForTest.cars.flatMap { listOf(it.state) + it.bogies }.all { frame ->
                         frame.velocityX == 0.0 && frame.velocityY == 0.0 && frame.velocityZ == 0.0
                     },
                     "collision suppression must not publish the previous requested speed"
@@ -1408,8 +1444,10 @@ class PhysicsCoordinatorTest {
             assertTrue(failedEpoch.cause is PhysicsOverloadException)
             val stalledWake: PhysicsStalledException =
                 assertThrows(PhysicsOverloadException::class.java) { coordinator.wakeFromMainThread() }
-            val stalledFrame = train.publishedFrame
+            val stalledFrame = train.stagedFrame
+            assertEquals(failed.epoch, stalledFrame.physicsEpoch)
             assertSame(previousWorldFrame, world.latestWorldFrame())
+            assertSame(previousWorldFrame.trains.single(), train.physicsSnapshot)
             clock.addAndGet(TimeUnit.SECONDS.toNanos(30))
 
             assertTrue(coordinator.resetStall().get(5, TimeUnit.SECONDS))
@@ -1419,9 +1457,9 @@ class PhysicsCoordinatorTest {
             assertEquals(failed.epoch, boundary.completion.get(5, TimeUnit.SECONDS).epoch)
             assertEquals(failed.epoch, world.latestWorldFrame().physicsEpoch)
             assertSame(stalledFrame, world.latestWorldFrame().trains.single())
+            assertSame(stalledFrame, train.physicsSnapshot)
             assertEquals(failed.epoch, world.latestWorldFrame().occupancy.physicsEpoch)
             assertSame(controller, train.controller)
-            assertEquals(stalledFrame.head, train.publishedFrame.head)
             val afterResetFailure = assertThrows(ExecutionException::class.java) {
                 failed.completion.get(5, TimeUnit.SECONDS)
             }
@@ -1433,8 +1471,8 @@ class PhysicsCoordinatorTest {
             assertEquals(50.0, resumed.rawDeltaMillis)
             assertFalse(resumed.deltaClamped)
             assertEquals(1, resumed.overloadCountInWindow)
-            assertEquals(stalledFrame.head.arcLengthInAbMeters + 0.5, train.publishedFrame.head.arcLengthInAbMeters, 1.0e-9)
-            assertEquals(resumed.epoch, train.publishedFrame.physicsEpoch)
+            assertEquals(stalledFrame.head.arcLengthInAbMeters + 0.5, train.physicsSnapshotForTest.head.arcLengthInAbMeters, 1.0e-9)
+            assertEquals(resumed.epoch, train.physicsSnapshotForTest.physicsEpoch)
             slow.set(false)
             clock.addAndGet(50_000_000L)
             coordinator.wakeFromMainThread().completion.get(5, TimeUnit.SECONDS)
@@ -1581,7 +1619,7 @@ class PhysicsCoordinatorTest {
             stopped.get(5, TimeUnit.SECONDS)
 
             assertEquals(ticket.epoch, coordinator.captureCurrentTicket().await().epoch)
-            assertEquals(ticket.epoch, train.publishedFrame.physicsEpoch)
+            assertEquals(ticket.epoch, train.physicsSnapshotForTest.physicsEpoch)
             assertEquals(PhysicsCoordinatorStatus.RUNNING, coordinator.status)
             coordinator.stopAndAwait()
             assertThrows(IllegalStateException::class.java) { coordinator.start() }
@@ -1618,7 +1656,7 @@ class PhysicsCoordinatorTest {
             assertThrows(PhysicsStalledException::class.java) { coordinator.stopAndAwait() }
             assertThrows(PhysicsStalledException::class.java) { coordinator.captureCurrentTicket() }
             assertEquals(PhysicsCoordinatorStatus.STALLED, coordinator.status)
-            assertEquals(1L, train.publishedFrame.physicsEpoch)
+            assertEquals(1L, train.physicsSnapshotForTest.physicsEpoch)
         } finally {
             coordinator.close()
         }
@@ -1673,8 +1711,8 @@ class PhysicsCoordinatorTest {
             assertThrows(PhysicsStalledException::class.java) { coordinator.stopAndAwait() }
             assertThrows(ExecutionException::class.java) { ticket.await() }
             assertEquals(0L, siblingExited.count)
-            assertEquals(0L, failing.publishedFrame.physicsEpoch)
-            assertEquals(0L, sibling.publishedFrame.physicsEpoch)
+            assertEquals(0L, failing.physicsSnapshotForTest.physicsEpoch)
+            assertEquals(0L, sibling.physicsSnapshotForTest.physicsEpoch)
         } finally {
             coordinator.close()
         }
@@ -1705,7 +1743,7 @@ class PhysicsCoordinatorTest {
         })
         coordinator.start()
         try {
-            val initialFrame = train.publishedFrame
+            val initialFrame = train.physicsSnapshotForTest
             val ticket = coordinator.stepSimulation(50.0)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertThrows(java.util.concurrent.TimeoutException::class.java) {
@@ -1714,7 +1752,7 @@ class PhysicsCoordinatorTest {
             assertTrue(interrupted.await(5, TimeUnit.SECONDS))
             assertThrows(ExecutionException::class.java) { ticket.await() }
             coordinator.close()
-            assertEquals(initialFrame, train.publishedFrame)
+            assertEquals(initialFrame, train.physicsSnapshotForTest)
             assertEquals(PhysicsCoordinatorStatus.CLOSED, coordinator.status)
         } finally {
             coordinator.close()

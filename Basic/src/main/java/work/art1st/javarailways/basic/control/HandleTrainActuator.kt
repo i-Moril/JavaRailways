@@ -23,7 +23,7 @@ class HandleTrainActuator(
     trainProfile: TrainDynamicsProfile,
     carProfiles: List<CarDynamicsProfile>,
     gravityMetersPerSecondSquared: Double,
-    initialSpeedMetersPerSecond: Double = train.speed,
+    initialSpeedMetersPerSecond: Double = effectiveControlSpeed(train),
     profileResolver: ((Car) -> CarDynamicsProfile?)? = null,
     initialDeviceSource: DynamicsProfileSource? = null
 ) : TrainActuator, ConsistDynamicsActuator, ConfigurationDynamicsActuator {

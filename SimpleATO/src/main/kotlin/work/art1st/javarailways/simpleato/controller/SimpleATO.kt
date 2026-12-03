@@ -3,23 +3,20 @@ package work.art1st.javarailways.simpleato.controller
 import work.art1st.javarailways.basic.api.ato.RailGradeBounds
 import work.art1st.javarailways.basic.api.ato.CarDynamicsProfile
 import work.art1st.javarailways.basic.api.ato.VehicleDeviceState
+import work.art1st.javarailways.simpleato.api.ato.MotionReferenceConstraint
+import work.art1st.javarailways.simpleato.api.ato.TrainControlFrame
 import work.art1st.javarailways.simpleato.simpleAtoWorldData
 import work.art1st.javarailways.simpleato.api.ato.AbstractATO
-import work.art1st.javarailways.simpleato.api.ato.AtoPlanningContext
 import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
 import work.art1st.javarailways.basic.api.ato.BrakingGradeSegment
 import work.art1st.javarailways.basic.api.ato.ControlDemand
 import work.art1st.javarailways.simpleato.control.*
 import work.art1st.javarailways.basic.api.ato.GradeAwareBrakingEnvelope
-import work.art1st.javarailways.simpleato.api.ato.MinimumConstraintPlanner
 import work.art1st.javarailways.basic.api.ato.TrainActuator
 import work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
 import work.art1st.javarailways.core.api.physics.train.Car
-import work.art1st.javarailways.basic.api.ato.command.CommandOfferResult
-import work.art1st.javarailways.basic.api.ato.command.RevisionedCommandQueue
 import work.art1st.javarailways.simpleato.api.constraint.AtoConstraint
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintKey
-import work.art1st.javarailways.simpleato.api.constraint.ConstraintManager
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwner
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwnerType
 import work.art1st.javarailways.simpleato.api.constraint.CurrentSpeedLimitConstraint
@@ -48,7 +45,6 @@ import work.art1st.javarailways.simpleato.api.station.StationCallResolutionFailu
 import work.art1st.javarailways.simpleato.api.station.StationCallSubmissionResult
 import work.art1st.javarailways.simpleato.timetable.LineMaximumSpeedResolver
 import work.art1st.javarailways.simpleato.timetable.TimetableService
-import work.art1st.javarailways.basic.api.ato.nativeHeadSpeedLimitContext
 import work.art1st.javarailways.basic.api.ato.nativeRailSpeedLimit
 import work.art1st.javarailways.basic.api.rail.OperationalSpeedLimitTransition
 import work.art1st.javarailways.basic.api.rail.railObjects
@@ -170,7 +166,8 @@ class SimpleATO(
     private class RestrictionProgress(
         var distanceMeters: Double,
         var frameRevision: Long,
-        val reversed: Boolean
+        val reversed: Boolean,
+        var accountedLifetimeTravelDistanceMeters: Double
     )
 
     private data class ScanResult(
@@ -187,7 +184,9 @@ class SimpleATO(
     private val missionCommands = RevisionedCommandQueue<AtoMission>()
     private val stationCallCommands = RevisionedCommandQueue<ResolvedStationCall>()
     private val missionResolver = AtoMissionResolver(world)
-    private val publishedStationNotifications = ConcurrentLinkedQueue<StationCallNotification>()
+    private class StationNotificationBatch(val physicsEpoch: Long, val notifications: List<StationCallNotification>)
+
+    private val stationNotificationBatches = ConcurrentLinkedQueue<StationNotificationBatch>()
     private val pendingStationNotifications = ArrayList<StationCallNotification>()
     private val constraintManager = ConstraintManager()
     private val trainRestrictionAdapter = TrainRestrictionConstraintAdapter(train.id, constraintManager)
@@ -207,6 +206,8 @@ class SimpleATO(
     private var activePerceptionHorizonMeters = 0.0
     private var activeBrakingEnvelope: GradeAwareBrakingEnvelope? = null
     private var missionProgressMeters = 0.0
+    private var missionStartLifetimeTravelDistanceMeters = 0.0
+    private var accountedLifetimeTravelDistanceMeters = 0.0
     private var missionRouteLayout: MissionRouteLayout? = null
     private var missionProjectedProgressMeters: Double? = null
 
@@ -263,7 +264,7 @@ class SimpleATO(
         signalSnapshots: TrainRestrictionSnapshotProvider,
         inspectionBinding: InspectionRuntime.TrainBinding = world.simpleAtoWorldData.inspectionRuntime.bindingFor(train.id)
     ) {
-        val frame = requireNotNull(train.publishedFrame)
+        val frame = requireNotNull(train.physicsSnapshot)
         val previous = restrictionRoute
         val oldSegments = previous?.frozenRoute?.selection?.route?.segments
         val newSegments = route.selection.route.segments
@@ -273,7 +274,8 @@ class SimpleATO(
                 (previous.frozenRoute.selection.route === route.selection.route ||
                     (oldSegments != null && oldSegments.size <= newSegments.size &&
                         oldSegments.indices.all { index -> oldSegments[index] == newSegments[index] }))
-        } ?: RestrictionProgress(route.headDistanceFromRouteStartMeters, frame.revision, frame.reversed)
+        } ?: RestrictionProgress(route.headDistanceFromRouteStartMeters, frame.revision, frame.reversed,
+            lifetimeTravelDistanceMeters)
         restrictionRoute = RestrictionRoute(
             observationStamp = observationStamp,
             binding = FrozenRouteBinding.from(route.selection.route),
@@ -301,6 +303,10 @@ class SimpleATO(
         }
         return submitMission(mission)
     }
+
+    /** Read on the serialized owner immediately before submission; includes accepted, unpublished missions. */
+    @MainThread
+    internal fun nextMissionRevision(): Long = maxOf(1L, missionCommands.latestAcceptedRevision + 1L)
 
     /** Queue the exact Mission already resolved and verified by the Dispatcher. */
     @MainThread
@@ -350,10 +356,14 @@ class SimpleATO(
     }
 
     @MainThread
-    fun drainStationCallNotifications(): List<StationCallNotification> = buildList {
-        while (true) {
-            val notification = publishedStationNotifications.poll() ?: break
-            add(notification)
+    fun drainStationCallNotifications(): List<StationCallNotification> {
+        val committedEpoch = world.latestWorldFrame()?.physicsEpoch ?: return emptyList()
+        return buildList {
+            while (true) {
+                val batch = stationNotificationBatches.peek() ?: break
+                if (batch.physicsEpoch > committedEpoch) break
+                if (stationNotificationBatches.remove(batch)) addAll(batch.notifications)
+            }
         }
     }
 
@@ -493,7 +503,7 @@ class SimpleATO(
         physical.world.physicsCoordinator.ensureBetweenFrames("SimpleATO.retireMissionForFormation")
         check(physical.world.getTrain(train.id) === physical && physical.controller === this &&
             physical.hasFormationMovementHold) { "formation retirement requires the current structurally held controller" }
-        val frame = physical.publishedFrame
+        val frame = checkNotNull(physical.physicsSnapshot) { "formation retirement requires a published train" }
         check(!frame.derailed && frame.speedMetersPerSecond == 0.0 &&
             (frame.headTraversal + frame.tailTraversal).none { it.startArcLengthInAbMeters != it.endArcLengthInAbMeters } &&
             frame.cars.all { car -> (car.bogies + car.state).all {
@@ -545,10 +555,11 @@ class SimpleATO(
     override fun processPendingCommands() {
         missionCommands.drain().lastOrNull()?.command?.let { mission ->
             (mission.origin as? work.art1st.javarailways.simpleato.api.mission.AtoMissionOrigin.Physical)?.let { origin ->
-                check(train.publishedFrame?.head == origin.position) { "formation Mission origin changed before activation" }
+                check(train.physicsSnapshot?.head == origin.position) { "formation Mission origin changed before activation" }
             }
             constraintManager.remove(MISSION_OWNER)
             missionProgressMeters = 0.0
+            missionStartLifetimeTravelDistanceMeters = activeLifetimeTravelDistance
             missionRouteLayout = MissionRouteLayout(world, mission)
             missionProjectedProgressMeters = null
             movementAuthorityRevision = mission.revision
@@ -570,7 +581,7 @@ class SimpleATO(
                 resolved = resolved,
                 missionLayout = stationMissionLayout,
                 projectedProgressMeters = stationMissionLayout.project(
-                    requireNotNull(train.publishedFrame).head
+                    requireNotNull(train.physicsSnapshot).head
                 )
             )
             activeCurrentStationCall = resolved
@@ -639,6 +650,7 @@ class SimpleATO(
                         missionRouteLayout = null
                         missionProjectedProgressMeters = null
                         missionProgressMeters = 0.0
+                        missionStartLifetimeTravelDistanceMeters = activeLifetimeTravelDistance
                         movementAuthorityRevision = -1L
                         movementAuthorityLimitMeters = 0.0
                         constraintManager.remove(MISSION_OWNER)
@@ -670,6 +682,7 @@ class SimpleATO(
                     missionRouteLayout = null
                     missionProjectedProgressMeters = null
                     missionProgressMeters = 0.0
+                    missionStartLifetimeTravelDistanceMeters = activeLifetimeTravelDistance
                     movementAuthorityRevision = -1L
                     movementAuthorityLimitMeters = 0.0
                     constraintManager.remove(MISSION_OWNER)
@@ -682,16 +695,19 @@ class SimpleATO(
     override fun plan(deltaTimeSeconds: Double): ControlDemand {
         activeContactAuthority = null
         perceptionEpoch++
-        missionProgressMeters += lastTravelDistanceMeters
+        // World Stall skips planning while emergency braking still advances physical motion.
+        val travelDistanceMeters = activeLifetimeTravelDistance - accountedLifetimeTravelDistanceMeters
+        accountedLifetimeTravelDistanceMeters = activeLifetimeTravelDistance
+        missionProgressMeters = activeLifetimeTravelDistance - missionStartLifetimeTravelDistanceMeters
         val restriction = restrictionRoute
         val hasClearanceRequirements = restriction?.inspectionBinding?.entryClearances?.sourceIds?.isNotEmpty() == true
-        val frame = requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" }
+        val frame = requireNotNull(train.physicsSnapshot) { "ATO requires a published frame for ${train.id}" }
         val progress = restriction?.let { restrictionRouteProgress(it, frame) }
         missionRouteLayout?.let { layout ->
             missionProjectedProgressMeters = if (restriction?.missionRevision == layout.mission.revision) {
                 checkNotNull(progress) - restriction.headDistanceFromRouteStartMeters +
                     restriction.missionHeadProgressAtSelectionMeters
-            } else projectMissionProgress(layout, frame.head)
+            } else projectMissionProgress(layout, frame.head, travelDistanceMeters)
         }
         val nominalHorizon = routePerceptionHorizonMeters(
             restriction?.inspectionBinding?.maximumDeclaredLeadTimeSeconds
@@ -709,7 +725,7 @@ class SimpleATO(
                 safetyProfile.stopToleranceMeters + ROUTE_PERCEPTION_MARGIN_METERS
             if (end.isFinite()) maxOf(nominalHorizon, end - checkNotNull(progress)) else nominalHorizon
         } ?: nominalHorizon
-        val scan = scanRouteAndObjects(horizon, frame)
+        val scan = scanRouteAndObjects(horizon, frame, travelDistanceMeters)
         latestRouteSnapshot = scan.route
         latestPerceptionSnapshot = scan.perception
         activePerceptionHorizonMeters = scan.perceptionHorizonMeters
@@ -722,7 +738,7 @@ class SimpleATO(
         processSpeedLimitTransitions(scan)
         updateBuiltInConstraints(scan)
         updateMissionConstraints()
-        updateStationCallConstraints(scan)
+        updateStationCallConstraints(scan, travelDistanceMeters)
         constraintManager.remove(ENTRY_CLEARANCE_OWNER)
         if (restriction != null && hasClearanceRequirements) {
             val routeProgress = checkNotNull(progress)
@@ -779,9 +795,32 @@ class SimpleATO(
         if (activeMission == null) {
             limits += MotionReferenceConstraint("mission/absent", 0.0, 0.0)
         }
-        railwayControlRuntime.registerProtectionSource(train) { delta -> refreshTransferredProtection(delta) }
+        attachTransferredProtection()
         return frame.copy(referenceTargets = java.util.List.copyOf(frame.referenceTargets + limits),
             protectionTargets = java.util.List.copyOf(frame.protectionTargets + protection))
+    }
+
+    /** Owner-only stopped handoff of external commands; route/mission/perception stay with their owners. */
+    @MainThread
+    internal fun transferOperationalProtectionTo(replacement: SimpleATO) {
+        check(replacement !== this && replacement.train === train && replacement.world === world &&
+            world.getTrain(train.id) === train) {
+            "operational protection handoff requires the same exact physical train"
+        }
+        val frame = requireNotNull(train.physicsSnapshot)
+        check(!frame.derailed && frame.speedMetersPerSecond == 0.0 &&
+            (frame.headTraversal + frame.tailTraversal).all { it.startArcLengthInAbMeters == it.endArcLengthInAbMeters } &&
+            frame.cars.all { car -> (car.bogies + car.state).all {
+                it.velocityX == 0.0 && it.velocityY == 0.0 && it.velocityZ == 0.0
+            } }) { "operational protection handoff requires a stopped physical train" }
+        processPendingCommands()
+        replacement.externalConstraints.putAll(externalConstraints)
+        replacement.stopTargets.putAll(stopTargets)
+    }
+
+    /** Installs the existing routed protection callback before an ATO has driven its first tick. */
+    internal fun attachTransferredProtection() {
+        railwayControlRuntime.registerProtectionSource(train) { delta -> refreshTransferredProtection(delta) }
     }
 
     /**
@@ -792,8 +831,13 @@ class SimpleATO(
         route.signalSnapshots.completedObservationStamp()
             ?.takeIf { it.physicsEpoch >= route.observationStamp.physicsEpoch } ?: route.observationStamp
 
-    private fun projectMissionProgress(layout: MissionRouteLayout, head: RailPositionSnapshot): Double =
-        checkNotNull(layout.project(head, missionProjectedProgressMeters)) {
+    private fun projectMissionProgress(
+        layout: MissionRouteLayout,
+        head: RailPositionSnapshot,
+        travelDistanceMeters: Double
+    ): Double =
+        checkNotNull(layout.project(head, missionProjectedProgressMeters,
+            missionProjectedProgressMeters?.plus(travelDistanceMeters))) {
             "ATO train head $head left active Mission ${layout.mission.id}@${layout.mission.revision}; " +
                 "previous progress=$missionProjectedProgressMeters"
         }
@@ -809,19 +853,30 @@ class SimpleATO(
             // the retained forward grant until Basic rebases it; reversal does not release it.
             frame.tail.copy(facing = if (frame.tail.facing == ViewDirection.AB) ViewDirection.BA else ViewDirection.AB)
         } else frame.head
-        val travelled = if (!reversedBeforeRebase && frame.revision != cursor.frameRevision)
+        val controllerState = publishedAtoState()
+        val controllerTravel = controllerState.lifetimeTravelDistanceMeters - cursor.accountedLifetimeTravelDistanceMeters
+        // The controller's latest frame is already represented by its lifetime distance. A later
+        // explicit move has separate traversal evidence; consume that frame only once as before.
+        val externalTravel = if (frame.revision != cursor.frameRevision &&
+            frame.revision != controllerState.trainFrame.revision)
             frame.headTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
         else 0.0
+        val travelled = if (reversedBeforeRebase) 0.0 else controllerTravel + externalTravel
         val progress = checkNotNull(route.frozenRoute.physicalHeadProgressMeters(
             world.topologyState, head, cursor.distanceMeters + travelled
         )) { "ATO train end $head left frozen restriction route ${route.binding}; previous progress=${cursor.distanceMeters}" }
         cursor.distanceMeters = progress
         cursor.frameRevision = frame.revision
+        cursor.accountedLifetimeTravelDistanceMeters = controllerState.lifetimeTravelDistanceMeters
         return progress
     }
 
     private fun updateTrainRestrictions(perception: PerceptionSnapshot, route: RestrictionRoute?, progress: Double?, clearanceHorizon: Double? = null) {
-        if (route == null) return
+        val registeredContact = railwayControlRuntime.couplingAuthority(train)
+        if (route == null) {
+            check(registeredContact == null) { "coupling contact authority requires a bound restriction route" }
+            return
+        }
         val currentStamp = restrictionStamp(route)
         val routeProgress = checkNotNull(progress)
         val inspection = trainInspection?.takeIf { it.runtime === route.inspectionBinding.runtime }
@@ -840,11 +895,11 @@ class SimpleATO(
                     "${snapshot.trainId} was ${result.status}"
             }
         }
-        trainRestrictionAdapter.apply(currentStamp, route.binding, routeProgress) { contact ->
+        fun acceptsContact(contact: work.art1st.javarailways.basic.api.route.CouplingContactAuthority): Boolean {
             val mission = activeMission
             val authorityEnd = route.headDistanceFromRouteStartMeters + movementAuthorityLimitMeters -
                 route.missionHeadProgressAtSelectionMeters
-            mission != null && mission.revision == route.missionRevision &&
+            return mission != null && mission.revision == route.missionRevision &&
                 movementAuthorityRevision == mission.revision &&
                 contact.proof.request.approachingTrainId == train.id &&
                 kotlin.math.abs(authorityEnd - contact.contactBoundary.distanceFromRouteStartMeters) <= 1.0e-6 &&
@@ -853,7 +908,11 @@ class SimpleATO(
                     kotlin.math.abs(it - contact.contactBoundary.distanceFromRouteStartMeters) <= 1.0e-6
                 } == true && world.validatePublishedCouplingApproach(contact.proof)
         }
-        activeContactAuthority = trainRestrictionAdapter.appliedContactAuthority
+        trainRestrictionAdapter.apply(currentStamp, route.binding, routeProgress, ::acceptsContact)
+        check(registeredContact == null || acceptsContact(registeredContact)) {
+            "coupling contact authority does not match the current mission and admitted route boundary"
+        }
+        activeContactAuthority = trainRestrictionAdapter.appliedContactAuthority ?: registeredContact
     }
 
     override fun validateBeforeMovement() {
@@ -1017,7 +1076,7 @@ class SimpleATO(
         constraintManager.replace(MISSION_OWNER, constraints)
     }
 
-    private fun updateStationCallConstraints(scan: ScanResult) {
+    private fun updateStationCallConstraints(scan: ScanResult, travelDistanceMeters: Double) {
         val active = activeStationCall
         if (active == null || active.departed) {
             stationPositionErrorMeters = null
@@ -1040,7 +1099,8 @@ class SimpleATO(
         val followsActiveMission = activeMission?.revision == resolved.call.missionRevision
         val directProjection = if (followsActiveMission) null else active.missionLayout.project(
             scan.perception.train.head,
-            active.projectedProgressMeters
+            active.projectedProgressMeters,
+            active.projectedProgressMeters?.plus(travelDistanceMeters)
         )
         active.projectedProgressMeters = when {
             followsActiveMission -> checkNotNull(missionProjectedProgressMeters) {
@@ -1050,7 +1110,7 @@ class SimpleATO(
             active.projectedProgressMeters != null &&
                 active.projectedProgressMeters!! >=
                 resolved.stoppingDistanceMeters - resolved.positionToleranceMeters ->
-                active.projectedProgressMeters!! + lastTravelDistanceMeters
+                active.projectedProgressMeters!! + travelDistanceMeters
             else -> error("train head left the StationCall Mission route before its berth: ${resolved.berthRef}")
         }
         val positionError = resolved.stoppingDistanceMeters - requireNotNull(active.projectedProgressMeters)
@@ -1159,15 +1219,15 @@ class SimpleATO(
     }
 
     private fun synchronizeInfrastructureLimitWithHead() {
-        val head = nativeHeadSpeedLimitContext(train)
+        val head = headRailView
         val railChanged = infrastructureLimitRailId != head.rail.id
-        val directionChanged = infrastructureLimitDirection != head.facing
+        val directionChanged = infrastructureLimitDirection != head.viewDirection
         if (!infrastructureLimitInitialized || railChanged || directionChanged) {
             activeInfrastructureLimitMetersPerSecond =
                 nativeRailSpeedLimit(head.rail)
             infrastructureLimitInitialized = true
             infrastructureLimitRailId = head.rail.id
-            infrastructureLimitDirection = head.facing
+            infrastructureLimitDirection = head.viewDirection
         }
     }
 
@@ -1183,7 +1243,11 @@ class SimpleATO(
             }
     }
 
-    private fun scanRouteAndObjects(horizon: Double, trainFrame: TrainFrameSnapshot): ScanResult {
+    private fun scanRouteAndObjects(
+        horizon: Double,
+        trainFrame: TrainFrameSnapshot,
+        travelDistanceMeters: Double
+    ): ScanResult {
         val path = traceSelectedTrackAhead(world, trainFrame.head, horizon)
         val segments = path.segments
 
@@ -1230,7 +1294,7 @@ class SimpleATO(
         }
         previousObserved.forEach { (ref, observed) ->
             if (ref in current) return@forEach
-            val transition = if (observed.distanceMeters <= lastTravelDistanceMeters + 1.0e-9) {
+            val transition = if (observed.distanceMeters <= travelDistanceMeters + 1.0e-9) {
                 ObservationTransition.PASS
             } else {
                 ObservationTransition.EXIT
@@ -1291,22 +1355,24 @@ class SimpleATO(
         )
     }
 
-    override fun capturePublishedControllerState(): Any = SimpleAtoControllerPublishedState(
-        perception = latestPerceptionSnapshot,
-        perceptionHorizonMeters = activePerceptionHorizonMeters,
-        preparedReverseRevision = activePreparedReverseRevision,
-        runtimeDiagnostics = activeRuntimeDiagnostics.copy(
-            constraints = java.util.List.copyOf(activeRuntimeDiagnostics.constraints)
-        ),
-        currentMission = activeMission,
-        currentStationCall = activeCurrentStationCall,
-        inspectedRoute = inspectedRoute
-    )
-
-    override fun afterPhysicsStatePublished() {
-        if (pendingStationNotifications.isEmpty()) return
-        publishedStationNotifications.addAll(pendingStationNotifications)
-        pendingStationNotifications.clear()
+    override fun captureControllerStateForPublication(frame: TrainFrameSnapshot): Any {
+        if (pendingStationNotifications.isNotEmpty()) {
+            stationNotificationBatches.add(
+                StationNotificationBatch(frame.physicsEpoch, java.util.List.copyOf(pendingStationNotifications))
+            )
+            pendingStationNotifications.clear()
+        }
+        return SimpleAtoControllerPublishedState(
+            perception = latestPerceptionSnapshot,
+            perceptionHorizonMeters = activePerceptionHorizonMeters,
+            preparedReverseRevision = activePreparedReverseRevision,
+            runtimeDiagnostics = activeRuntimeDiagnostics.copy(
+                constraints = java.util.List.copyOf(activeRuntimeDiagnostics.constraints)
+            ),
+            currentMission = activeMission,
+            currentStationCall = activeCurrentStationCall,
+            inspectedRoute = inspectedRoute
+        )
     }
 
     private fun brakingDistance(speed: Double, deceleration: Double): Double =

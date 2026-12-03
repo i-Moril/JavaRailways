@@ -8,47 +8,32 @@ import work.art1st.javarailways.basic.rail.SpeedLimitMetadata
 import work.art1st.javarailways.basic.rail.SpeedLimitType
 import work.art1st.javarailways.basic.testing.TestBasicWorldDataRegistry
 import work.art1st.javarailways.basic.basicWorldData
-import work.art1st.javarailways.basic.safety.TrainSpeedProfile
 import work.art1st.javarailways.basic.rail.infrastructureMetadata as metadata
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import work.art1st.javarailways.core.api.control.TrainController
-import work.art1st.javarailways.core.api.physics.World
 import work.art1st.javarailways.core.api.physics.train.Train
+import work.art1st.javarailways.core.physics.CoreWorld
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
-import work.art1st.javarailways.core.physics.train.CoreTrain
+import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.physics.train.TestWorldFixture
 import work.art1st.javarailways.core.physics.train.createStraightRailFromSegments
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
 import work.art1st.javarailways.core.physics.train.setControllerForTest
 
 class SpeedSafetyMonitorTest {
-    private val fixtures = mutableListOf<TestWorldFixture>()
-
-    private fun createTestWorld() = TestWorldFixture.create().also { fixtures += it }.world
-        .also { TestBasicWorldDataRegistry.getOrCreate(it) }
-
-    @AfterEach
-    fun closeTestWorlds() {
-        var firstFailure: Throwable? = null
-        fixtures.asReversed().forEach { fixture ->
-            try {
-                fixture.close()
-            } catch (failure: Throwable) {
-                val primary = firstFailure
-                if (primary == null) firstFailure = failure else primary.addSuppressed(failure)
+    private fun withWorld(test: (CoreWorld) -> Unit) =
+        PhysicsCoordinator(1, automaticFallback = false).use { coordinator ->
+            TestWorldFixture.create(coordinator).use { fixture ->
+                TestBasicWorldDataRegistry.getOrCreate(fixture.world)
+                test(fixture.world)
             }
         }
-        fixtures.clear()
-        firstFailure?.let { throw it }
-    }
 
     @Test
-    fun `exceeding operating limit alone does not derail`() {
-        val world = createTestWorld()
+    fun `exceeding operating limit alone does not derail`() = withWorld { world ->
         val rail = createStraightRailFromSegments(
             world,
             PrimeCurveGenerator.buildStraight(80.0, segmentCount = 1)
@@ -62,24 +47,21 @@ class SpeedSafetyMonitorTest {
             curveSafety = CurveSafetyMetadata(12.0)
         )
         val train = createTrainWithConfig("T0", rail, world, listOf(8.0))
-        FixedSpeedController(train).also {
-            train.setControllerForTest(it)
-            it.publishSpeed(10.0)
-        }
+        train.setControllerForTest(FixedSpeedController(train, 10.0))
         val monitor = SpeedSafetyMonitor(
             world,
             SpeedSafetyMonitor.Config(true, 0.0, 1)
         )
+        val coordinator = startMonitor(world, monitor)
 
-        val requests = evaluate(monitor, train, 1L)
+        val requests = step(coordinator, monitor)
 
         assertTrue(requests.isEmpty())
         assertFalse(train.isDerailed)
     }
 
     @Test
-    fun `derails only after configured grace ticks`() {
-        val world = createTestWorld()
+    fun `derails only after configured grace ticks`() = withWorld { world ->
         val rail = createStraightRailFromSegments(
             world,
             PrimeCurveGenerator.buildStraight(80.0, segmentCount = 1)
@@ -90,10 +72,7 @@ class SpeedSafetyMonitorTest {
             curveSafety = CurveSafetyMetadata(10.0)
         )
         val train = createTrainWithConfig("T1", rail, world, listOf(8.0))
-        FixedSpeedController(train).also {
-            train.setControllerForTest(it)
-            it.publishSpeed(12.0)
-        }
+        train.setControllerForTest(FixedSpeedController(train, 12.0))
         val monitor = SpeedSafetyMonitor(
             world,
             SpeedSafetyMonitor.Config(
@@ -102,12 +81,15 @@ class SpeedSafetyMonitorTest {
                 graceTicks = 2
             )
         )
+        val coordinator = startMonitor(world, monitor)
 
-        assertTrue(evaluate(monitor, train, 1L).isEmpty())
+        assertTrue(step(coordinator, monitor).isEmpty())
         assertFalse(train.isDerailed)
-        assertTrue(evaluate(monitor, train, 1L).isEmpty(), "same epoch must not consume grace twice")
+        val first = world.latestWorldFrame().trains.single()
+        monitor.process(first)
+        assertTrue(monitor.drainRequests(first.physicsEpoch).isEmpty(), "same epoch must not consume grace twice")
 
-        val requests = evaluate(monitor, train, 2L)
+        val requests = step(coordinator, monitor)
 
         assertEquals(1, requests.size)
         assertEquals(train.id, requests.single().trainId)
@@ -116,8 +98,7 @@ class SpeedSafetyMonitorTest {
     }
 
     @Test
-    fun `curve offset changes derail threshold but cannot exceed subgrade`() {
-        val world = createTestWorld()
+    fun `curve offset changes derail threshold but cannot exceed subgrade`() = withWorld { world ->
         val rail = createStraightRailFromSegments(
             world,
             PrimeCurveGenerator.buildStraight(80.0, segmentCount = 1)
@@ -132,31 +113,31 @@ class SpeedSafetyMonitorTest {
         )
         val train = createTrainWithConfig("offset", rail, world, listOf(8.0))
         world.basicWorldData.trainSpeedProfiles.put(train.id, TrainSpeedProfile(5.0))
-        FixedSpeedController(train).also {
-            train.setControllerForTest(it)
-            it.publishSpeed(23.0)
-        }
+        train.setControllerForTest(FixedSpeedController(train, 23.0))
         val monitor = SpeedSafetyMonitor(world, SpeedSafetyMonitor.Config(true, 0.0, 1))
+        val coordinator = startMonitor(world, monitor)
 
-        val request = evaluate(monitor, train, 1L).single()
+        val request = step(coordinator, monitor).single()
 
         assertTrue(request.reason.contains("22.00 m/s"), request.reason)
     }
 
-    private fun evaluate(
-        monitor: SpeedSafetyMonitor,
-        train: CoreTrain,
-        epoch: Long
-    ): List<DerailRequest> {
-        monitor.process(train, epoch)
-        monitor.completeEpoch(setOf(train.id), epoch)
-        return monitor.drainRequests(epoch)
+    private fun startMonitor(world: CoreWorld, monitor: SpeedSafetyMonitor): PhysicsCoordinator =
+        world.physicsCoordinator.also {
+            it.registerPublishedFrameProcessor(monitor)
+            it.start()
+        }
+
+    private fun step(coordinator: PhysicsCoordinator, monitor: SpeedSafetyMonitor): List<DerailRequest> {
+        val ticket = coordinator.stepSimulation(50.0)
+        ticket.await()
+        return monitor.drainRequests(ticket.epoch)
     }
 
-    private class FixedSpeedController(train: Train) : TrainController(train) {
-        fun publishSpeed(value: Double) {
-            speed = value
-            commit()
+    private class FixedSpeedController(train: Train, private val fixedSpeed: Double) : TrainController(train) {
+        override fun tick(deltaT: Double) {
+            speed = fixedSpeed
+            super.tick(deltaT)
         }
     }
 }

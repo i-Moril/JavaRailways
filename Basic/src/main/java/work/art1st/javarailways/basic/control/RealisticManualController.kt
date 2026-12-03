@@ -2,6 +2,7 @@ package work.art1st.javarailways.basic.control
 
 import work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
 import work.art1st.javarailways.basic.api.ato.CarDynamicsProfile
+import work.art1st.javarailways.basic.api.ato.TrainConfigurationController
 import work.art1st.javarailways.basic.api.ato.TrainDynamicsProfile
 import work.art1st.javarailways.basic.api.ato.VehicleDeviceState
 import work.art1st.javarailways.basic.basicWorldData
@@ -26,10 +27,10 @@ class RealisticManualController(
     controlProfile: TrainDynamicsProfile,
     carProfiles: List<CarDynamicsProfile>,
     gravityMetersPerSecondSquared: Double,
-    initialSpeedMetersPerSecond: Double = train.speed,
+    initialSpeedMetersPerSecond: Double = effectiveControlSpeed(train),
     profileResolver: ((Car) -> CarDynamicsProfile?)? = null,
     initialDeviceSource: DynamicsProfileSource? = null
-) : TrainController(train), DynamicsProfileSource {
+) : TrainController(train), DynamicsProfileSource, TrainConfigurationController {
     private val dynamics = TrainDynamicsExecutor(
         train,
         controlProfile,
@@ -68,7 +69,7 @@ class RealisticManualController(
     override fun prepareConsistChange(cars: List<Car>, counterpart: TrainController?): List<PreparedControllerStateUpdate> =
         listOf(dynamics.prepareConsistChange(cars, counterpart as? DynamicsProfileSource).update)
 
-    fun prepareConfigurationChange(
+    override fun prepareConfigurationChange(
         trainProfile: TrainDynamicsProfile,
         carProfiles: List<CarDynamicsProfile>
     ): List<PreparedControllerStateUpdate> {
@@ -161,12 +162,22 @@ class RealisticManualController(
             handleRef.get()
         }
         val proposed = TrainDynamics.commandForHandle(controlProfile, currentHandle)
+        val supervisor = controlledTrain.world.basicWorldData.commandSupervisor
         val command = if (controlledTrain.world.basicWorldData.safetyInterlock.isEngaged) VehicleControlCommand.EMERGENCY_BRAKE
-            else controlledTrain.world.basicWorldData.commandSupervisor?.supervise(controlledTrain,
+            else supervisor?.supervise(controlledTrain,
                 dynamics.controlState(activeSpeed), dynamics.controlCapabilities(activeSpeed), proposed, deltaSeconds) ?: proposed
+        if (supervisor?.isMovementHeld(controlledTrain) == true) {
+            speed = 0.0
+            moveControlledTrain(0.0, 0.0)
+            return
+        }
         val result = dynamics.step(activeSpeed, command, deltaSeconds)
         speed = result.state.speed
-        moveControlledTrain(result.distance, result.state.speed)
+        val distance = supervisor?.constrainMovementDistance(controlledTrain, result.distance) ?: result.distance
+        check(distance.isFinite() && distance >= 0.0 && distance <= result.distance) {
+            "manual movement boundary may only shorten the dynamics step"
+        }
+        moveControlledTrain(distance, result.state.speed)
     }
 
     private fun shiftedHandle(current: String, delta: Int): String {

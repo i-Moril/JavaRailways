@@ -232,7 +232,12 @@ interface RouteResourceAdmissionService {
         FormationChangeResult.Rejected(RouteAdmissionFailure(RouteAdmissionFailureCode.WORLD_UNAVAILABLE,
             "service does not support fixed formation changes"))
 
-    /** Only unsealed, unchanged stopped sources can abort; publication uncertainty retains claims. */
+    /**
+     * Unsealed unchanged stopped sources can abort. A sealed coupling may also abort before any
+     * READY contact grant or physical change: pending preparation must report ABORTED_SAFE and
+     * its exact claim delta must roll back first. PREPARING returns REQUEST_BUSY; unsafe, changed
+     * or READY/published events retain their claims and guards for reconciliation.
+     */
     @MainThread
     fun abortFormationChange(handle: FormationChangeHandle): FormationChangeResult =
         FormationChangeResult.Rejected(RouteAdmissionFailure(RouteAdmissionFailureCode.WORLD_UNAVAILABLE,
@@ -242,6 +247,17 @@ interface RouteResourceAdmissionService {
     fun requestCouplingApproach(handle: FormationChangeHandle, intent: RouteResourceIntent): RouteAdmissionResult =
         RouteAdmissionResult.Rejected(RouteAdmissionFailure(RouteAdmissionFailureCode.WORLD_UNAVAILABLE,
             "service does not support fixed formation approach"))
+
+    /**
+     * Tries the real stationary contact transaction after this exact sealed coupling has a READY
+     * approach grant. A valid pair still apart returns the unchanged sealed snapshot; it never
+     * moves either source. Actual contact uses the ordinary Core decision guards and publishes a
+     * fenced output while retaining every source claim. Unsupported services reject explicitly.
+     */
+    @MainThread
+    fun completeCouplingContact(handle: FormationChangeHandle): FormationChangeResult =
+        FormationChangeResult.Rejected(RouteAdmissionFailure(RouteAdmissionFailureCode.WORLD_UNAVAILABLE,
+            "service does not support stationary coupling contact completion"))
 
     /** Called after the operating owner commits its exact staged mapping; keeps every output fenced. */
     @MainThread
@@ -259,6 +275,20 @@ interface RouteResourceAdmissionService {
     fun resumeFormationOutput(handle: FormationChangeHandle, outputGrantId: RouteGrantId): FormationChangeResult =
         FormationChangeResult.Rejected(RouteAdmissionFailure(RouteAdmissionFailureCode.WORLD_UNAVAILABLE,
             "service does not support fixed formation output resume"))
+
+    /**
+     * Ends one completed coupling's reservation and returns its stopped sole output to ordinary
+     * unrouted manual control. The exact actual body must already be bound at zero forward
+     * authority. No departure preparation, movement or output delta may have started.
+     *
+     * Immediate owner-thread call: the host keeps the structural movement fence until every
+     * event-owned reservation and admission state has ended, then releases that exact fence.
+     * Core's published physical occupancy remains live throughout. This grants no new route.
+     */
+    @MainThread
+    fun finishFormationForManual(handle: FormationChangeHandle, outputGrantId: RouteGrantId): FormationChangeResult =
+        FormationChangeResult.Rejected(RouteAdmissionFailure(RouteAdmissionFailureCode.WORLD_UNAVAILABLE,
+            "service does not support completed coupling handoff to manual control"))
 
     /**
      * Requests a farther authority boundary on one operating route, with or without a prior grant.

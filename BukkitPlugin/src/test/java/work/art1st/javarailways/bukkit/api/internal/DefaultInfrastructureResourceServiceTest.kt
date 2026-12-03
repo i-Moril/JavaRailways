@@ -81,6 +81,7 @@ import work.art1st.javarailways.core.physics.rail.CoreRail
 import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
 import work.art1st.javarailways.core.physics.train.setControllerForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.util.IsolatedSimulationThreadMarker
@@ -339,7 +340,7 @@ class DefaultInfrastructureResourceServiceTest {
                 RailwayStateStamp(worldId.toString(), ticket.epoch, world.topologyRevision),
                 RouteSnapshot("test:blocked/route", 1L, world.topologyRevision, listOf(
                     RouteSegmentSnapshot(stem.id, ViewDirection.AB,
-                        train.publishedFrame.tail.arcLengthInAbMeters, stem.curve.totalArcLength),
+                        train.physicsSnapshotForTest.tail.arcLengthInAbMeters, stem.curve.totalArcLength),
                     RouteSegmentSnapshot(first.id, ViewDirection.AB, 0.0, first.curve.totalArcLength)
                 )),
                 RouteBoundary(120.0)

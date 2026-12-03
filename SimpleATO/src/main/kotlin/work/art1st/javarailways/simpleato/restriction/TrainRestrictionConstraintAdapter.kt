@@ -1,8 +1,8 @@
 package work.art1st.javarailways.simpleato.restriction
 
+import work.art1st.javarailways.simpleato.control.ConstraintManager
 import work.art1st.javarailways.simpleato.api.constraint.AtoConstraint
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintKey
-import work.art1st.javarailways.simpleato.api.constraint.ConstraintManager
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwner
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwnerType
 import work.art1st.javarailways.simpleato.api.constraint.CurrentSpeedLimitConstraint
@@ -41,7 +41,7 @@ internal data class TrainRestrictionSourceEnforcement(
  * pipeline. Publication never calls signalling code; physics application only converts immutable
  * route-relative values and replaces owner-scoped constraints.
  */
-class TrainRestrictionConstraintAdapter(
+internal class TrainRestrictionConstraintAdapter(
     private val trainId: String,
     private val constraintManager: ConstraintManager
 ) : AutoCloseable {

@@ -87,6 +87,31 @@ class CoreWorld(
     private val extensionDataContainer: ExtensionDataContainer<Any> = ExtensionDataContainer(),
     override val executionMode: WorldExecutionMode = WorldExecutionMode.LIVE
 ) : World, Extendable<Any> by extensionDataContainer {
+    private val physicsMaintenance = ThreadLocal<CorePhysicsMaintenance?>()
+
+    override fun <T> withPhysicsStalled(action: () -> T): T = physicsCoordinator.withPhysicsStalled {
+        val parent = physicsMaintenance.get()
+        val scope = CorePhysicsMaintenance(this, parent)
+        physicsMaintenance.set(scope)
+        try {
+            val result = try {
+                action()
+            } finally {
+                if (parent == null) physicsMaintenance.remove() else physicsMaintenance.set(parent)
+            }
+            // Publication can notify listeners synchronously, after the caller's scope has ended.
+            scope.finish()
+            result
+        } catch (failure: Throwable) {
+            scope.fail(failure)
+            throw failure
+        }
+    }
+
+    internal fun requirePhysicsMaintenance(): CorePhysicsMaintenance = checkNotNull(physicsMaintenance.get()) {
+        "Train teleport operations require World.withPhysicsStalled for this train's world"
+    }
+
     override val maximumPhysicsDeltaSeconds: Double
         get() = physicsCoordinator.maximumPhysicsDeltaSeconds
 
@@ -104,11 +129,18 @@ class CoreWorld(
     private var activeRailSelectionRevision = 0L
     @Volatile
     private var cachedActiveContinuations = ActiveRailContinuationsSnapshot.empty(0L)
+    private class WorldPublication(
+        val frame: RailwayWorldFrameSnapshot,
+        val framesByStream: Map<UUID, TrainFrameSnapshot>
+    )
+
     @Volatile
-    private var publishedWorldFrame: RailwayWorldFrameSnapshot =
-        RailwayWorldFrameSnapshot.create(0L, 0L, emptyList(), cachedActiveContinuations)
+    private var publishedWorld = WorldPublication(
+        RailwayWorldFrameSnapshot.create(0L, 0L, emptyList(), cachedActiveContinuations),
+        emptyMap()
+    )
     @Volatile
-    private var sweptOccupancy: RailwayOccupancySnapshot = publishedWorldFrame.occupancy
+    private var sweptOccupancy: RailwayOccupancySnapshot = publishedWorld.frame.occupancy
     @Volatile
     private var railTopologyHealth: RailTopologyHealth = RailTopologyHealth.Healthy
     @Volatile
@@ -1340,7 +1372,10 @@ class CoreWorld(
      * All candidates are prepared before installation. Mailbox frames and direction notifications
      * follow the single shared occupancy/world publication; installation failure stalls physics.
      */
-    fun publishOwnerChanges(changedTrains: Collection<CoreTrain>) {
+    fun publishOwnerChanges(changedTrains: Collection<CoreTrain>) =
+        publishMaintenanceChanges(changedTrains) {}
+
+    internal fun publishMaintenanceChanges(changedTrains: Collection<CoreTrain>, beforeInstall: () -> Unit) {
         physicsCoordinator.ensureBetweenFrames("CoreWorld.publishOwnerChanges")
         val epoch = physicsCoordinator.captureCurrentTicket().epoch
         val changed = changedTrains.distinct()
@@ -1348,14 +1383,15 @@ class CoreWorld(
             check(trains[train.id] === train && train.world === this) { "Owner batch contains a retired train" }
         }
         val prepared = changed.associateWith { it.prepareMaintenancePublication(epoch) }
-        check(trains.values.all { it in prepared || it.publishedFrame.physicsEpoch == epoch }) {
+        check(trains.values.all { it in prepared || it.stagedFrame.physicsEpoch == epoch }) {
             "Owner publication requires all unchanged train frames at completed epoch $epoch"
         }
         try {
+            beforeInstall()
             prepared.forEach { (train, frame) -> train.applyMaintenancePublication(frame) }
             rebuildSweptOccupancyIndex(epoch)
             publishWorldFrame(epoch)
-            changed.forEach { publishTrainFrame(it.publishedFrame) }
+            prepared.values.forEach { publishTrainFrame(it.frame) }
         } catch (failure: Throwable) {
             throw physicsCoordinator.stall("Owner train publication failed", failure)
         }
@@ -1366,7 +1402,7 @@ class CoreWorld(
     fun publishOwnerSelectionChanges() {
         physicsCoordinator.ensureBetweenFrames("CoreWorld.publishOwnerSelectionChanges")
         val changed = synchronized(activeRailSelectionLock) {
-            publishedWorldFrame.activeContinuations.selectionRevision != activeRailSelectionRevision
+            publishedWorld.frame.activeContinuations.selectionRevision != activeRailSelectionRevision
         }
         if (!changed) return
         try {
@@ -1376,13 +1412,13 @@ class CoreWorld(
         }
     }
 
-    /** Rebuilt by the physics Coordinator after all train states are published. */
+    /** Rebuilt from staged train frames before the complete world publication. */
     internal fun rebuildSweptOccupancyIndex(physicsEpoch: Long) {
         railTopologyLock.read {
-            val frames = trains.values.map(CoreTrain::publishedFrame)
+            val frames = trains.values.map(CoreTrain::stagedFrame)
             val activeContinuations = captureActiveRailContinuations()
             val envelopes = trains.values.associate { train -> train.id to
-                CollisionEnvelope.capture(this, train.publishedFrame,
+                CollisionEnvelope.capture(this, train.stagedFrame,
                     train.cars, activeContinuations, previous = sweptOccupancy.collisionEnvelopes[train.id]) }
             sweptOccupancy = RailwayOccupancySnapshot.create(
                 physicsEpoch, frames, envelopes, topologyRevision, activeContinuations
@@ -1399,12 +1435,12 @@ class CoreWorld(
         val survivors = trains.values.filter { it !== master && it !== removed }
         val activeContinuations = captureActiveRailContinuations()
         val envelopes = survivors.associate { train -> train.id to
-            (sweptOccupancy.collisionEnvelopes[train.id]?.takeIf { it.frame === train.publishedFrame }
+            (sweptOccupancy.collisionEnvelopes[train.id]?.takeIf { it.frame === train.stagedFrame }
                 ?.takeIf { it.activeContinuations === activeContinuations }
-                ?: CollisionEnvelope.capture(this, train.publishedFrame, train.cars, activeContinuations)) } +
+                ?: CollisionEnvelope.capture(this, train.stagedFrame, train.cars, activeContinuations)) } +
             (master.id to CollisionEnvelope.capture(this, result, resultCars, activeContinuations, reversedCars))
         RailwayOccupancySnapshot.create(
-            result.physicsEpoch, survivors.map(CoreTrain::publishedFrame) + result,
+            result.physicsEpoch, survivors.map(CoreTrain::stagedFrame) + result,
             envelopes, topologyRevision, activeContinuations
         )
     }
@@ -1447,7 +1483,7 @@ class CoreWorld(
             RailwayWorldFrameSnapshot.createWithOccupancy(
                 physicsEpoch = physicsEpoch,
                 topologyRevision = publishedTopologyState.revision,
-                trains = trains.values.map(CoreTrain::publishedFrame),
+                trains = trains.values.map(CoreTrain::stagedFrame),
                 occupancy = sweptOccupancy,
                 activeContinuations = activeContinuations
             )
@@ -1475,15 +1511,20 @@ class CoreWorld(
             check(frame.occupancy === sweptOccupancy) {
                 "swept occupancy changed while processing physics epoch ${frame.physicsEpoch}"
             }
-            val currentFrames = trains.values.map(CoreTrain::publishedFrame)
-                .sortedBy(TrainFrameSnapshot::trainId)
-            check(frame.trains == currentFrames) {
+            check(frame.trains.size == trains.size) {
                 "train frames changed while processing physics epoch ${frame.physicsEpoch}"
+            }
+            val framesByStream = frame.trains.associateBy { candidate ->
+                val train = trains[candidate.trainId]
+                check(train != null && train.stagedFrame === candidate) {
+                    "train frames changed while processing physics epoch ${frame.physicsEpoch}"
+                }
+                train.publicationStreamId
             }
             check(frame.activeContinuations === captureActiveRailContinuations()) {
                 "active rail continuation changed while processing physics epoch ${frame.physicsEpoch}"
             }
-            publishedWorldFrame = frame
+            publishedWorld = WorldPublication(frame, framesByStream)
             frame
         }
 
@@ -1544,6 +1585,18 @@ class CoreWorld(
         val frame = captureWorldFrame(physicsEpoch)
         publishCapturedWorldFrame(frame)
         return frame
+    }
+
+    /** The first collision prepass consumes the same epoch-zero root exposed to readers. */
+    internal fun refreshBootstrapPublication() {
+        val previous = publishedWorld
+        if (previous.frame.topologyRevision == topologyRevision &&
+            previous.frame.activeContinuations === captureActiveRailContinuations() &&
+            previous.framesByStream.size == trains.size &&
+            trains.values.all { previous.framesByStream[it.publicationStreamId] === it.stagedFrame }
+        ) return
+        rebuildSweptOccupancyIndex(0L)
+        publishWorldFrame(0L)
     }
 
     private fun ensureTopologyHealthy() {
@@ -1636,14 +1689,16 @@ class CoreWorld(
     internal fun atGradeExactDetectionCountForTesting(): Long =
         atGradeRailCrossingIndex.exactDetectionCount()
 
-    /** Latest complete immutable world frame. Initial value is epoch zero with no trains. */
-    fun latestWorldFrame(): RailwayWorldFrameSnapshot = publishedWorldFrame
+    override fun latestWorldFrame(): RailwayWorldFrameSnapshot = publishedWorld.frame
+
+    internal fun physicsSnapshotOf(train: CoreTrain): TrainFrameSnapshot? =
+        publishedWorld.framesByStream[train.publicationStreamId]
 
     internal fun sweptOccupancyStats(): Pair<Int, Int> =
         sweptOccupancy.spanCount to sweptOccupancy.bucketReferenceCount
 
     internal fun querySweptCollision(train: CoreTrain): SweptOccupancyQueryResult = railTopologyLock.read {
-        val occupancy = sweptOccupancy
+        val occupancy = publishedWorld.frame.occupancy
         val own = occupancy.collisionEnvelopes[train.id]
         occupancy.queryFirstCollision(train.id, train.publishedSweptSpans, acceptConnector = { otherId ->
             val other = getTrain(otherId)
@@ -1655,13 +1710,31 @@ class CoreWorld(
     }
 
     internal fun collisionEnvelope(trainId: String): CollisionEnvelope? =
-        sweptOccupancy.collisionEnvelopes[trainId]
+        publishedWorld.frame.occupancy.collisionEnvelopes[trainId]
 
     override fun inspectCouplingApproach(
         request: work.art1st.javarailways.core.api.physics.train.CouplingApproachRequest
     ): work.art1st.javarailways.core.api.physics.train.CouplingApproachInspection {
         physicsCoordinator.ensureBetweenFrames("CoreWorld.inspectCouplingApproach")
         return railTopologyLock.read { TrainCoupling.inspectApproach(this, request) }
+    }
+
+    override fun inspectCouplingModeEntry(
+        approachingTrainId: String,
+        stationaryTrainId: String,
+        maximumGapMeters: Double
+    ): work.art1st.javarailways.core.api.physics.train.CouplingApproachInspection {
+        physicsCoordinator.ensureBetweenFrames("CoreWorld.inspectCouplingModeEntry")
+        return railTopologyLock.read {
+            TrainCoupling.inspectModeEntry(this, approachingTrainId, stationaryTrainId, maximumGapMeters)
+        }
+    }
+
+    override fun completeCouplingContact(
+        proof: work.art1st.javarailways.core.api.physics.train.CouplingApproachProof
+    ): work.art1st.javarailways.core.api.physics.train.CouplingContactCompletion {
+        physicsCoordinator.ensureBetweenFrames("CoreWorld.completeCouplingContact")
+        return railTopologyLock.write { TrainCoupling.completeContact(this, proof) }
     }
 
     override fun validateCouplingApproach(
@@ -1704,7 +1777,7 @@ class CoreWorld(
     ): work.art1st.javarailways.core.api.physics.train.FormationMovementHoldRestoration {
         physicsCoordinator.ensureBetweenFrames("CoreWorld.restoreFormationMovementHold")
         val train = getTrain(trainId)
-        val frame = train?.publishedFrame
+        val frame = train?.physicsSnapshot
         return if (expectedCarIds.isEmpty() || expectedCarIds.any(String::isBlank) ||
             expectedCarIds.distinct().size != expectedCarIds.size || train == null ||
             train.cars.map { it.id } != expectedCarIds ||
@@ -1722,7 +1795,7 @@ class CoreWorld(
             train.restoreFormationMovementHold())
     }
 
-    /** Called by the Coordinator after atomically publishing an active train frame. */
+    /** Offer an already committed world frame's train record to the render mailbox. */
     internal fun publishTrainFrame(frame: TrainFrameSnapshot) {
         publishedTrainFrames.offer(frame)
     }
@@ -1730,7 +1803,8 @@ class CoreWorld(
     /** Enqueues the current immutable frame after an explicit command-side train commit. */
     fun publishCurrentTrainFrame(trainId: String): Boolean {
         val train = getTrain(trainId) ?: return false
-        publishTrainFrame(train.publishedFrame)
+        val frame = train.physicsSnapshot ?: return false
+        publishTrainFrame(frame)
         return true
     }
 

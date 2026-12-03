@@ -3,6 +3,7 @@ package work.art1st.javarailways.bukkit.http
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -13,13 +14,16 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import work.art1st.javarailways.basic.BasicPlugin
 import work.art1st.javarailways.basic.BasicWorldData
+import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.api.util.plugin.ExtensionData
+import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.physics.rail.RailLocationWithFacing
-import work.art1st.javarailways.core.physics.train.CoreBogie
-import work.art1st.javarailways.core.physics.train.CoreCar
 import work.art1st.javarailways.core.physics.train.CoreTrain
+import work.art1st.javarailways.core.physics.train.TestWorldFixture
 import work.art1st.javarailways.core.physics.train.createStraightRailFromSegments
 import work.art1st.javarailways.core.physics.train.createTestWorld
+import work.art1st.javarailways.core.physics.train.createTrainWithConfig
+import work.art1st.javarailways.core.physics.train.setControllerForTest
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import java.io.File
 
@@ -55,26 +59,75 @@ class RailMapPreviewServiceTest {
     @OptIn(ExtensionData::class)
     @Test
     fun `streams train names and immutable carriage geometry`() {
-        val world=createTestWorld()
-        val plugin=BasicPlugin.instanceOrNull()?:BasicPlugin(0).also{BasicPlugin.INSTANCE=it}
-        world.registerExtensionData(plugin,BasicWorldData())
-        val rail=createStraightRailFromSegments(world,PrimeCurveGenerator.buildStraight(100.0,1))
-        val first=RailLocationWithFacing(rail.viewAB,10.0)
-        val bogieA=CoreBogie.create(first)
-        val bogieB=CoreBogie.create(first.forward(12.0)!!)
-        val car=CoreCar.create("car-"+"c".repeat(10_000),bogieA,bogieB,length=20.0,world=world)
-        world.onOwnerForTest {
-            CoreTrain.create("train-"+"t".repeat(10_000),listOf(car),world,name="Airport Express")
+        TestWorldFixture.create().use { fixture ->
+            val world = fixture.world
+            val plugin = BasicPlugin.instanceOrNull() ?: BasicPlugin(0).also { BasicPlugin.INSTANCE = it }
+            world.registerExtensionData(plugin, BasicWorldData())
+            val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(100.0, 1))
+            val head = RailLocationWithFacing(rail.viewAB, 30.0)
+            world.onOwnerForTest {
+                CoreTrain.createOwned(world) {
+                    val car = car("car-" + "c".repeat(10_000), bogie(head), bogie(head), length = 20.0)
+                    val train = train("train-" + "t".repeat(10_000), listOf(car), name = "Airport Express")
+                    train.setLocation(head)
+                    publish()
+                }
+            }
+            RailMapPreviewService(directory).use { service ->
+                world.onOwnerForTest { service.capture("world", world) }
+                val train = Json.parseToJsonElement(service.trains("world")).jsonArray.single().jsonObject
+                assertEquals(256, train["id"]!!.jsonPrimitive.content.length)
+                assertEquals("Airport Express", train["name"]!!.jsonPrimitive.content)
+                val streamedCar = train["cars"]!!.jsonArray.single().jsonObject
+                assertEquals(256, streamedCar["id"]!!.jsonPrimitive.content.length)
+                assertEquals(20.0, streamedCar["lengthMeters"]!!.toString().toDouble())
+                assertTrue(streamedCar.keys.containsAll(setOf("x", "y", "z", "directionX", "directionZ")))
+            }
         }
-        RailMapPreviewService(directory).use { service ->
-            service.capture("world",world)
-            val train=Json.parseToJsonElement(service.trains("world")).jsonArray.single().jsonObject
-            assertEquals(256,train["id"]!!.jsonPrimitive.content.length)
-            assertEquals("Airport Express",train["name"]!!.jsonPrimitive.content)
-            val streamedCar=train["cars"]!!.jsonArray.single().jsonObject
-            assertEquals(256,streamedCar["id"]!!.jsonPrimitive.content.length)
-            assertEquals(20.0,streamedCar["lengthMeters"]!!.toString().toDouble())
-            assertTrue(streamedCar.keys.containsAll(setOf("x","y","z","directionX","directionZ")))
+    }
+
+    @OptIn(ExtensionData::class)
+    @Test
+    fun `streams the prior world until the next complete physics frame commits`() {
+        PhysicsCoordinator(2, automaticFallback = false).use { physics ->
+            TestWorldFixture.create(physics).use { fixture ->
+                val world = fixture.world
+                val plugin = BasicPlugin.instanceOrNull() ?: BasicPlugin(0).also { BasicPlugin.INSTANCE = it }
+                world.registerExtensionData(plugin, BasicWorldData())
+                val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(120.0, 1))
+                val first = createTrainWithConfig("first", rail, world, listOf(10.0))
+                val second = createTrainWithConfig("second", rail, world, listOf(10.0), carIdPrefix = "second-")
+                world.onOwnerForTest {
+                    second.setLocation(RailLocationWithFacing(rail.viewAB, 80.0))
+                    second.commit()
+                }
+                listOf(first to 3.0, second to 5.0).forEach { (train, fixedSpeed) ->
+                    train.setControllerForTest(object : TrainController(train) {
+                        override fun tick(deltaT: Double) {
+                            speed = fixedSpeed
+                            super.tick(deltaT)
+                        }
+                    })
+                }
+
+                RailMapPreviewService(directory).use { service ->
+                    world.onOwnerForTest { service.capture("world", world) }
+                    val previous = service.trains("world")
+                    lateinit var whilePreparing: String
+                    physics.registerRailwayEpochProcessor {
+                        whilePreparing = service.trains("world")
+                    }
+                    physics.start()
+                    physics.stepSimulation(50.0).await()
+
+                    assertEquals(previous, whilePreparing)
+                    val speeds = Json.parseToJsonElement(service.trains("world")).jsonArray.associate {
+                        val train = it.jsonObject
+                        train.getValue("id").jsonPrimitive.content to train.getValue("speedMetersPerSecond").jsonPrimitive.double
+                    }
+                    assertEquals(mapOf("first" to 3.0, "second" to 5.0), speeds)
+                }
+            }
         }
     }
 

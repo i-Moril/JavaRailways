@@ -2,7 +2,6 @@ package work.art1st.javarailways.simpleato.timetable
 
 import work.art1st.javarailways.basic.api.route.wayPoints
 import work.art1st.javarailways.core.api.physics.World
-import work.art1st.javarailways.core.physics.CoreWorld
 import work.art1st.javarailways.simpleato.api.depot.StablingPointRef
 import kotlin.math.abs
 import work.art1st.javarailways.simpleato.simpleAtoWorldData
@@ -13,9 +12,8 @@ import work.art1st.javarailways.simpleato.api.timetable.TimetableCirculationSumm
 /** Read one immutable physical publication paired with one atomic operational ledger, without retries. */
 internal object CurrentUnitCirculation {
     fun analyze(world: World, timetable: Timetable): CirculationReport {
-        val core = world as? CoreWorld ?: return unproven("PHYSICAL_PUBLICATION_UNAVAILABLE",
-            "Unit circulation requires an actual immutable Core world publication")
-        val frame = core.latestWorldFrame()
+        val frame = world.latestWorldFrame() ?: return unproven("PHYSICAL_PUBLICATION_UNAVAILABLE",
+            "Unit circulation requires an immutable world physical frame")
         val data = world.simpleAtoWorldData
         val depot = data.depots.operationalSnapshot()
         val facts = frame.trains.mapNotNull { captured -> world.getTrain(captured.trainId)?.let { train ->
@@ -36,7 +34,7 @@ internal object CurrentUnitCirculation {
             }
             matches.singleOrNull()?.let { stoppedPlacements[train.trainId] = it }
         }
-        if (core.latestWorldFrame() !== frame) return unproven("PHYSICAL_PUBLICATION_CHANGED",
+        if (world.latestWorldFrame() !== frame) return unproven("PHYSICAL_PUBLICATION_CHANGED",
             "Physical publication changed while capturing candidate facts and operational owners")
         return TimetableUnitCirculation.analyze(timetable, UnitCirculationLedger(depot.units, depot.points,
             frame.trains.associate { it.trainId to it.cars.map { car -> car.carId } },

@@ -43,7 +43,7 @@ SimpleATO 拥有 Depot/StablingPoint 定义、时刻表选车及具体任务归�
 
 `claimFixedFormation(trainId, physicalCarIds, assignmentId)` 先验证所有完整单元、成员顺序和唯一任务归属，再一次写入 claims；失败无部分写入。`releaseFixedFormation` 仅释放准确 train/assignment，未完成结构保护不得被无关取消清除。
 
-普通成员解析和取车不要求控制族标注。现有自动重联的声明兼容检查仍保留：缺失或冲突不能伪装成通过；相同声明不是完整动力/制动兼容证明。控制声明按单元 ID 保存，失去实际 Core 单元的孤儿声明不进入快照。
+普通成员解析和取车不要求控制族标注。现有时刻表重联的声明兼容检查仍保留：缺失或冲突不能伪装成通过；相同声明不是完整动力/制动兼容证明。控制声明按单元 ID 保存，失去实际 Core 单元的孤儿声明不进入快照。
 
 ## 重联与解编
 
@@ -59,7 +59,15 @@ HOLD 或尚未放行的结果仍需要明确归属，不能在没有 ActiveRun �
 
 摆位唯一规则是时刻表的 `initialPositions`。使用现有 timetable apply/reset 与 `TimetableInitialPositioner`，不保留 `/jr depot assign/list/reset/reset-all` 的库存登记和独立摆位路径。
 
-初始位置只在明确的 apply/reset 边界应用，正常周期推进不反复搬车。保留现有控制权、停车与资源清理检查、完整候选摆位及包络验证；候选准备失败恢复旧位置，不能只重置部分列车。没有初始位置规则时，不根据所属车辆段猜测目标。
+初始位置只在明确的 apply/reset 边界应用，正常周期推进不反复搬车。保留现有控制权、停车与资源清理检查；没有初始位置规则时，不根据所属车辆段猜测目标。
+
+`TimetableInitialPositioner(world)` 在调用方已经进入 `World.withPhysicsStalled` 的范围内工作。正常启动和全局 reload 分别在自己的调用边界建立停帧范围，隔离模拟复用 Dispatcher 启动流程。停帧及结束后的物理推进由 Core 管理。
+
+SimpleATO 按既有 selector 顺序分配互不重复的列车与目标，优先保留已经满足的位置。位置采用 `RailPositionSnapshot` 的 AB 米制弧长，朝向依次取 Destination、Basic 线路配置、AB 默认值。对每列需移动的车调用 `Train.occupiedIntervalsAt(target)`，再比较最终布局。需移动的车使用目标占用，其余列车使用已发布的 `occupiedIntervals`。重叠判定沿用 `RailInterval.overlaps` 的闭区间和容差规则。只检查至少包含一列本批列车的配对。
+
+最终布局通过后，SimpleATO 逐车调用 `Train.teleport(target)`。Core 负责单车几何安装与停帧范围结束时的统一发布。求解、停帧范围和发布失败处理见 [Core 维护摆位](../core/api-boundaries.md#停帧维护与单车-tp)。
+
+目标互相重叠、占用未搬移列车、第二列车无法完整摆放或selector重复使用列车，都在任何TP之前返回`Failure`并沿用原ATO故障诊断；旧几何、train/world帧和mailbox不变。两车交换位置则按最终目标比较，允许旧位置被同批另一列车接替。选择及配对沿用既有成本：每项规则扫描候选，最终布局最坏进行列车对及各自区间的重叠比较；只在apply/reset执行，不增加普通tick扫描。`TimetableInitialPositionerTest`覆盖上述成功与失败场景；无持久化格式或版本变化。
 
 ## 拒绝与失败行为
 

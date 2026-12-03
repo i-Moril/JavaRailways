@@ -20,7 +20,7 @@ import kotlin.math.*
  * freezing speed-dependent electric demand and resistance. Missing state returns NaN rather
  * than substituting an aggregate-pressure vehicle. Infinity means this release never stops.
  */
-object NominalServiceBrakeModel {
+internal object NominalServiceBrakeModel {
     fun stoppingDistanceMeters(input: MotionReferenceInput, candidate: VehicleControlCommand): Double =
         distance(input, candidate, input.capabilities.maximumServiceBrakeRatio)
 

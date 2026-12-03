@@ -7,9 +7,9 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import work.art1st.javarailways.simpleato.control.ConstraintManager
 import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintKey
-import work.art1st.javarailways.simpleato.api.constraint.ConstraintManager
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwner
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwnerType
 import work.art1st.javarailways.simpleato.api.constraint.FollowConstraint
@@ -53,6 +53,24 @@ class RouteAuthorityAdmissionClientTest {
     private val publisher = RecordingPublisher()
     private val service = FakeAdmissionService()
     private val client = client(service, publisher)
+
+    @Test
+    fun `actual output protection replacement preserves grant owner and restriction revision`() {
+        val first = grant(50.0)
+        service.onRequest = { RouteAdmissionResult.Granted(first) }
+        client.request(selection, RouteBoundary(50.0))
+        val originalSnapshots = publisher.snapshots.size
+        val originalRevision = publisher.snapshots.last().revision
+        val replacement = RecordingPublisher()
+        client.rebindRestrictionPublisher(replacement)
+        assertSame(first, client.committedGrantSnapshot)
+        client.adoptFormationGrant(selection, first)
+        assertEquals(originalSnapshots, publisher.snapshots.size)
+        assertEquals(originalRevision + 1, replacement.snapshots.single().revision)
+        assertEquals(first.owner, client.committedGrantSnapshot!!.owner)
+        assertSame(first.grantId, client.committedGrantSnapshot!!.grantId)
+        assertEquals(1, service.intents.size, "publisher handoff must not request or release a Basic grant")
+    }
 
     @Test
     fun `station terminal arithmetic accepts roundoff but keeps real grant and rejects missing clearance`() {

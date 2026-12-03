@@ -23,6 +23,7 @@ import work.art1st.javarailways.core.physics.rail.RailLocationWithFacing
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.physics.train.*
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 
 @OptIn(work.art1st.javarailways.core.api.util.annotation.AsyncEventApi::class)
 class CouplingApproachAdmissionTest {
@@ -33,6 +34,13 @@ class CouplingApproachAdmissionTest {
             val handle = f.prepare()
             val grant = f.owner { assertInstanceOf(RouteAdmissionResult.Granted::class.java,
                 f.runtime.requestCouplingApproach(f.requester, handle, f.approachIntent())).grant }
+            assertEquals(f.approachIntent().desiredAuthority, grant.committedAuthority,
+                "protecting the future physical connectors must not extend movement authority")
+            val protection = f.policyRequests.last { it.formationContext?.purpose == FormationRoutePurpose.COUPLING_APPROACH }
+            assertTrue(protection.route.totalLengthMeters > grant.committedAuthority.distanceFromRouteStartMeters)
+            assertEquals(f.proof.stationaryFrame.head.arcLengthInAbMeters, protection.route.segments.last().endArcLengthMeters)
+            assertTrue(f.contributionRequests.any { it.route == protection.route },
+                "the complete physical protection must pass ordinary contribution validation")
             assertEquals(0.2, grant.maximumSpeedMetersPerSecond)
             assertEquals(grant.committedAuthority, checkNotNull(grant.couplingContactAuthority).contactBoundary)
             assertEquals(grant.maximumSpeedMetersPerSecond, grant.couplingContactAuthority.maximumApproachSpeedMetersPerSecond)
@@ -102,7 +110,7 @@ class CouplingApproachAdmissionTest {
             f.policyAllowed = true
             val blocker = createTrainWithConfig("third", f.rail, f.world, listOf(0.1))
             f.owner {
-                blocker.setLocation(RailLocationWithFacing(f.rail.viewAB, f.moving.publishedFrame.head.arcLengthInAbMeters + 0.3))
+                blocker.setLocation(RailLocationWithFacing(f.rail.viewAB, f.moving.physicsSnapshotForTest.head.arcLengthInAbMeters + 0.3))
                 blocker.commitMaintenancePlacement()
                 f.refresh()
             }
@@ -168,7 +176,206 @@ class CouplingApproachAdmissionTest {
 
     enum class InvalidContact { NO_READY_GRANT, STALE_PEER, UNRELATED_PAIR }
 
-    private class Fixture(curved: Boolean, private val connectorLength: Double = 0.3) : AutoCloseable {
+    @Test
+    fun `third train inside connector bridge cannot borrow captured stationary body occupancy`() {
+        Fixture(false).use { f ->
+            val handle = f.prepare()
+            val start = f.proof.contactHead.arcLengthInAbMeters
+            val end = f.proof.stationaryFrame.tail.arcLengthInAbMeters
+            assertTrue(end > start, "nonzero connectors must leave a bridge beyond contactHead")
+            val third = createTrainWithConfig("bridge-blocker", f.rail, f.world, listOf(0.05))
+            f.owner {
+                third.setLocation(RailLocationWithFacing(f.rail.viewAB, (start + end) * 0.5))
+                third.commitMaintenancePlacement()
+                f.refresh()
+            }
+            val before = f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint }
+            val rejected = f.owner { assertInstanceOf(RouteAdmissionResult.Rejected::class.java,
+                f.runtime.requestCouplingApproach(f.requester, handle, f.approachIntent())) }
+            assertEquals(RouteAdmissionFailureCode.PHYSICALLY_OCCUPIED, rejected.failure.code)
+            assertTrue(rejected.failure.blockers.contains(RouteAdmissionBlocker.OccupyingTrain(third.id)))
+            assertEquals(before, f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint })
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `completed sole coupling hands actual body back to unrouted manual control`(changeHeldPose: Boolean) {
+        Fixture(false).use { f ->
+            val handle = f.prepare()
+            val contactGrant = f.owner { assertInstanceOf(RouteAdmissionResult.Granted::class.java,
+                f.runtime.requestCouplingApproach(f.requester, handle, f.approachIntent())).grant }
+            f.moving.setControllerForTest(object : TrainController(f.moving) {
+                override fun tick(deltaT: Double) {
+                    speed = 0.2
+                    moveControlledTrain(f.world.clampCouplingApproachDistance(f.proof, speed * deltaT * 0.001), speed)
+                }
+            })
+            f.coordinator.start()
+            var steps = 0
+            while (f.world.allTrains.size == 2 && steps++ < 200) {
+                f.coordinator.stepSimulation(50.0).await()
+                f.owner { f.coordinator.drainBetweenFramesOperations(); f.refresh(); f.runtime.consumeObservation(f.observation) }
+            }
+            assertEquals(1, f.world.allTrains.size, "the fixture must use real physical contact")
+            assertTrue(f.moving.movementHeld)
+            val output = f.owner {
+                val frame = f.moving.physicsSnapshotForTest
+                val route = RouteSnapshot("test:manual-output", 0, f.world.topologyState.revision,
+                    frame.bodyTraversal.map { RouteSegmentSnapshot(it.railId, it.facing,
+                        it.startArcLengthInAbMeters, it.endArcLengthInAbMeters) })
+                val bound = f.runtime.bindFormationOutputs(f.requester,
+                    handle, listOf(RouteResourceIntent("test:manual-output/request", InfrastructureOwner("test:manual-output", 0),
+                        f.moving.id, f.observation.stamp, route, RouteBoundary(route.totalLengthMeters))))
+                assertInstanceOf(FormationChangeResult.Accepted::class.java, bound, bound.toString()).snapshot.outputGrants.single()
+            }
+            val protectedClaims = f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint }
+            assertInstanceOf(FormationChangeResult.Rejected::class.java, f.owner {
+                f.runtime.finishFormationForManual(f.requester, handle, contactGrant.grantId)
+            })
+            assertTrue(f.moving.movementHeld)
+            assertEquals(protectedClaims, f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint })
+            if (changeHeldPose) {
+                f.owner {
+                    f.moving.setLocation(RailLocationWithFacing(f.rail.viewAB, f.moving.physicsSnapshotForTest.head.arcLengthInAbMeters + 0.1))
+                    f.moving.commitMaintenancePlacement()
+                    f.refresh()
+                }
+                assertInstanceOf(FormationChangeResult.Rejected::class.java, f.owner {
+                    f.runtime.finishFormationForManual(f.requester, handle, output.grantId)
+                })
+                assertTrue(f.moving.movementHeld)
+                assertEquals(protectedClaims, f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint })
+            } else {
+                val finished = f.owner { assertInstanceOf(FormationChangeResult.Accepted::class.java,
+                    f.runtime.finishFormationForManual(f.requester, handle, output.grantId)).snapshot }
+                assertEquals(FormationChangePhase.COMPLETED, finished.phase)
+                assertFalse(f.moving.movementHeld)
+                assertTrue(f.world.infrastructureCoordination.claimSnapshots().isEmpty())
+                assertTrue(f.runtime.activeAdmissions().isEmpty())
+                val before = f.moving.physicsSnapshotForTest.head
+                var manualTicks = 0
+                f.moving.setControllerForTest(object : TrainController(f.moving) {
+                    override fun tick(deltaT: Double) {
+                        manualTicks++
+                        // speed's public getter is the previous published epoch, not this setter.
+                        val commandedSpeed = 0.2
+                        speed = commandedSpeed
+                        moveControlledTrain(commandedSpeed * deltaT * 0.001, commandedSpeed)
+                    }
+                })
+                f.coordinator.stepSimulation(50.0).await()
+                f.owner { f.coordinator.drainBetweenFramesOperations(); f.refresh(); f.runtime.consumeObservation(f.observation) }
+                assertEquals(1, manualTicks, "the released output must execute its newly installed controller")
+                assertNotEquals(before, f.moving.physicsSnapshotForTest.head, "manual takeover must move the real combined body")
+                assertEquals(0.2, f.moving.physicsSnapshotForTest.speedMetersPerSecond)
+                assertEquals(2, f.moving.cars.size)
+                assertTrue(f.stalls.isEmpty(), f.stalls.toString())
+            }
+        }
+    }
+
+    @Test
+    fun `READY zero gap contact links immediately with unchanged claims and a fenced actual output`() {
+        Fixture(false, connectorLength = 0.3, gapMeters = 0.0).use { f ->
+            val handle = f.prepare()
+            val originalFrames = f.moving.physicsSnapshotForTest to f.target.physicsSnapshotForTest
+            val originalClaims = f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint }
+            assertInstanceOf(FormationChangeResult.Rejected::class.java,
+                f.owner { f.runtime.completeCouplingContact(f.requester, handle) })
+            assertSame(originalFrames.first, f.moving.physicsSnapshotForTest)
+            assertSame(originalFrames.second, f.target.physicsSnapshotForTest)
+            assertInstanceOf(RouteAdmissionResult.Granted::class.java,
+                f.owner { f.runtime.requestCouplingApproach(f.requester, handle, f.approachIntent()) })
+            val retainedClaims = f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint }
+            assertTrue(retainedClaims.map { it.first }.containsAll(originalClaims.map { it.first }))
+            assertInstanceOf(FormationChangeResult.Rejected::class.java,
+                f.owner { f.runtime.completeCouplingContact(Any(), handle) })
+            val completed = f.owner { assertInstanceOf(FormationChangeResult.Accepted::class.java,
+                f.runtime.completeCouplingContact(f.requester, handle)).snapshot }
+            assertEquals(FormationChangePhase.PHYSICAL_OBSERVED, completed.phase)
+            assertEquals(1, f.world.allTrains.size)
+            assertSame(f.moving, f.world.allTrains.single())
+            assertTrue(f.moving.hasFormationMovementHold)
+            assertEquals(0.0, f.moving.physicsSnapshotForTest.speedMetersPerSecond)
+            assertTrue(f.moving.physicsSnapshotForTest.headTraversal.isEmpty())
+            assertEquals(retainedClaims, f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint })
+            f.owner { f.refresh(); f.runtime.consumeObservation(f.observation) }
+            assertEquals(FormationChangePhase.OUTPUTS_HELD, f.owner {
+                assertInstanceOf(FormationChangeResult.Accepted::class.java,
+                    f.runtime.formationChangeState(f.requester, handle)).snapshot.phase })
+            assertTrue(f.stalls.isEmpty(), f.stalls.toString())
+        }
+    }
+
+    @Test
+    fun `unassigned exact zero connector gap retains ordinary typed body admission rejection without mutation`() {
+        Fixture(false, connectorLength = 0.0, gapMeters = 0.0).use { f ->
+            val before = f.moving.physicsSnapshotForTest to f.target.physicsSnapshotForTest
+            val claims = f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint }
+            f.owner {
+                assertInstanceOf(CouplingApproachInspection.Accepted::class.java,
+                    f.world.inspectCouplingModeEntry(f.moving.id, f.target.id, 5.0))
+                val frame = f.moving.physicsSnapshotForTest
+                val result = f.runtime.request(f.requester, RouteResourceIntent("test:touching-body",
+                    InfrastructureOwner("test:touching-owner", 1), f.moving.id, f.observation.stamp,
+                    RouteSnapshot("test:touching-route", 1, f.world.topologyState.revision,
+                        listOf(RouteSegmentSnapshot(f.rail.id, ViewDirection.AB, frame.tail.arcLengthInAbMeters,
+                            f.rail.curve.totalArcLength))),
+                    RouteBoundary(frame.head.arcLengthInAbMeters - frame.tail.arcLengthInAbMeters)))
+                val rejected = assertInstanceOf(RouteAdmissionResult.Rejected::class.java, result, result.toString())
+                assertEquals(RouteAdmissionFailureCode.PHYSICALLY_OCCUPIED, rejected.failure.code)
+                assertTrue(rejected.failure.blockers.contains(RouteAdmissionBlocker.OccupyingTrain(f.target.id)))
+            }
+            assertSame(before.first, f.moving.physicsSnapshotForTest)
+            assertSame(before.second, f.target.physicsSnapshotForTest)
+            assertEquals(claims, f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint })
+            assertTrue(f.runtime.activeAdmissions().isEmpty())
+            assertTrue(f.stalls.isEmpty())
+        }
+    }
+
+    @Test
+    fun `READY stationary completion keeps positive gap sources and claims unchanged`() {
+        Fixture(false, gapMeters = 0.01).use { f ->
+            val handle = f.prepare()
+            f.owner { assertInstanceOf(RouteAdmissionResult.Granted::class.java,
+                f.runtime.requestCouplingApproach(f.requester, handle, f.approachIntent())) }
+            val before = f.moving.physicsSnapshotForTest to f.target.physicsSnapshotForTest
+            val claims = f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint }
+            val pending = f.owner { assertInstanceOf(FormationChangeResult.Accepted::class.java,
+                f.runtime.completeCouplingContact(f.requester, handle)).snapshot }
+            assertEquals(FormationChangePhase.PUBLICATION_SEALED, pending.phase)
+            assertSame(before.first, f.moving.physicsSnapshotForTest)
+            assertSame(before.second, f.target.physicsSnapshotForTest)
+            assertEquals(claims, f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint })
+            assertTrue(f.stalls.isEmpty())
+        }
+    }
+
+    @Test
+    fun `sealed contact denied before READY aborts without leaking or releasing source claims`() {
+        Fixture(false).use { f ->
+            val handle = f.prepare()
+            val claims = f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint }
+            f.policyAllowed = false
+            f.owner { assertInstanceOf(RouteAdmissionResult.Rejected::class.java,
+                f.runtime.requestCouplingApproach(f.requester, handle, f.approachIntent())) }
+            val aborted = f.owner { assertInstanceOf(FormationChangeResult.Accepted::class.java,
+                f.runtime.abortFormationChange(f.requester, handle)).snapshot }
+            assertEquals(FormationChangePhase.ABORTED, aborted.phase)
+            assertEquals(claims, f.world.infrastructureCoordination.claimSnapshots().map { it.owner to it.footprint })
+            assertInstanceOf(FormationChangeResult.Rejected::class.java,
+                f.owner { f.runtime.completeCouplingContact(f.requester, handle) })
+            f.policyAllowed = true
+            assertTrue(f.owner { f.runtime.forceEndRoute(f.requester, InfrastructureOwner("test:owner/moving", 1)) })
+            assertTrue(f.owner { f.runtime.forceEndRoute(f.requester, InfrastructureOwner("test:owner/target", 1)) })
+            assertTrue(f.world.infrastructureCoordination.claimSnapshots().isEmpty())
+            assertTrue(f.stalls.isEmpty())
+        }
+    }
+
+    private class Fixture(curved: Boolean, private val connectorLength: Double = 0.3, gapMeters: Double? = null) : AutoCloseable {
         val coordinator = PhysicsCoordinator(1, automaticFallback = false)
         val physical = TestWorldFixture.create(coordinator)
         val world = physical.world
@@ -188,17 +395,21 @@ class CouplingApproachAdmissionTest {
         val requester = Any()
         val stalls = arrayListOf<String>()
         var policyAllowed = true
+        val contributionRequests = arrayListOf<RouteResourceIntent>()
+        val policyRequests = arrayListOf<RouteResourceIntent>()
         lateinit var observation: RailwayObservation
         init {
             owner {
                 moving.setLocation(RailLocationWithFacing(rail.viewAB, 99.0)); moving.commitMaintenancePlacement()
-                target.setLocation(RailLocationWithFacing(rail.viewAB, 110.5)); target.commitMaintenancePlacement()
+                target.setLocation(RailLocationWithFacing(rail.viewAB,
+                    if (gapMeters == null) 110.5 else 109.0 + connectorLength * 2.0 + gapMeters))
+                target.commitMaintenancePlacement()
             }
             refresh()
         }
         val runtime = RouteResourceAdmissionRuntime.create("contact", world, world.infrastructureCoordination,
-            Any(), { observation }, { emptyList() }, { _, _ -> null }, { _, _ -> null },
-            authorizeFormationRoute = { _, _ -> if (policyAllowed) FormationRoutePolicyResult.Accepted(emptyList())
+            Any(), { observation }, { intent -> contributionRequests += intent; emptyList() }, { _, _ -> null }, { _, _ -> null },
+            authorizeFormationRoute = { _, intent -> policyRequests += intent; if (policyAllowed) FormationRoutePolicyResult.Accepted(emptyList())
                 else FormationRoutePolicyResult.Rejected(RouteAdmissionFailure(RouteAdmissionFailureCode.INVALID_CONTRIBUTION,
                     "policy rejected contact")) }, stallWorld = { reason, _ -> stalls += reason })
         val proof = owner { assertInstanceOf(CouplingApproachInspection.Accepted::class.java, world.inspectCouplingApproach(
@@ -208,13 +419,14 @@ class CouplingApproachAdmissionTest {
         fun refresh() { observation = RailwayObservation.fromCore("contact", world.latestWorldFrame()) }
         fun prepare(): FormationChangeHandle = owner {
             fun source(train: CoreTrain): RouteGrantSnapshot {
-                val frame = train.publishedFrame
-                return assertInstanceOf(RouteAdmissionResult.Granted::class.java, runtime.request(requester,
+                val frame = train.physicsSnapshotForTest
+                val result = runtime.request(requester,
                     RouteResourceIntent("test:request/${train.id}", InfrastructureOwner("test:owner/${train.id}", 1),
                         train.id, observation.stamp, RouteSnapshot("test:route/${train.id}", 1, world.topologyState.revision,
                             listOf(RouteSegmentSnapshot(rail.id, ViewDirection.AB, frame.tail.arcLengthInAbMeters,
                                 rail.curve.totalArcLength))),
-                        RouteBoundary(frame.head.arcLengthInAbMeters - frame.tail.arcLengthInAbMeters)))).grant
+                        RouteBoundary(frame.head.arcLengthInAbMeters - frame.tail.arcLengthInAbMeters)))
+                return assertInstanceOf(RouteAdmissionResult.Granted::class.java, result, result.toString()).grant
             }
             val a = source(moving)
             val b = source(target)

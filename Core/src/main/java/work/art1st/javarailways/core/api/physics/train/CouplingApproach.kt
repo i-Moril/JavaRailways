@@ -29,6 +29,12 @@ class CouplingApproachProof internal constructor(
     val approachingFrame: TrainFrameSnapshot,
     val stationaryFrame: TrainFrameSnapshot,
     val contactHead: RailPositionSnapshot,
+    /**
+     * Actual endpoint separation less both connector lengths, in metres, using Core's collision
+     * contact geometry. This is distinct from selected head travel and raw leading-bogie travel;
+     * the selected connected path has already been established before this value is issued.
+     */
+    val couplerGapMeters: Double,
     headTraversal: Collection<RailTraversalSegmentSnapshot>,
     protectedTraversal: Collection<RailTraversalSegmentSnapshot>,
     internal val hostEvidence: Any
@@ -47,4 +53,14 @@ sealed interface CouplingApproachInspection {
     data class Rejected(val reason: String) : CouplingApproachInspection {
         init { require(reason.isNotBlank()) }
     }
+}
+
+/** Owner-side outcome for an already admitted pair of physically touching, stopped couplers. */
+sealed interface CouplingContactCompletion {
+    /** Actual surviving live train after the ordinary guarded structural transaction publishes. */
+    data class Completed(val train: Train) : CouplingContactCompletion
+    /** Both valid participants remain apart; no movement, structural event or publication occurs. */
+    data object NotInContact : CouplingContactCompletion
+    /** Invalid/stale participants or a normal structural veto; no permission is invented. */
+    data class Rejected(val reason: String) : CouplingContactCompletion
 }

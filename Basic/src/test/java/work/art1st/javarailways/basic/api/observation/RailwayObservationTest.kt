@@ -22,6 +22,7 @@ import work.art1st.javarailways.core.physics.train.createStraightRailFromSegment
 import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
 import work.art1st.javarailways.core.physics.train.getViewsInOrder
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import java.util.UUID
 
 class RailwayObservationTest {
@@ -37,9 +38,9 @@ class RailwayObservationTest {
             train.commit()
         }
         val coreFrame = RailwayWorldFrameSnapshot.create(
-            physicsEpoch = train.publishedFrame.physicsEpoch,
+            physicsEpoch = train.physicsSnapshotForTest.physicsEpoch,
             topologyRevision = world.topologyRevision,
-            trains = listOf(train.publishedFrame),
+            trains = listOf(train.physicsSnapshotForTest),
             activeContinuations = ActiveRailContinuationsSnapshot.empty(world.topologyRevision)
         )
 
@@ -54,12 +55,12 @@ class RailwayObservationTest {
             listOf(RailTraversalSegmentSnapshot(rail.id, ViewDirection.BA, 50.0, 40.0)),
             projected.bodyTraversal
         )
-        assertEquals(train.publishedFrame.bodyTraversal, projected.bodyTraversal)
-        assertEquals(train.publishedFrame.revision, projected.frameRevision)
-        assertEquals(train.publishedFrame.occupiedIntervals, projected.occupiedIntervals)
-        assertEquals(train.publishedFrame.sweptSpans, projected.sweptSpans)
-        assertEquals(train.publishedFrame.headTraversal, projected.headTraversal)
-        assertEquals(train.publishedFrame.tailTraversal, projected.tailTraversal)
+        assertEquals(train.physicsSnapshotForTest.bodyTraversal, projected.bodyTraversal)
+        assertEquals(train.physicsSnapshotForTest.revision, projected.frameRevision)
+        assertEquals(train.physicsSnapshotForTest.occupiedIntervals, projected.occupiedIntervals)
+        assertEquals(train.physicsSnapshotForTest.sweptSpans, projected.sweptSpans)
+        assertEquals(train.physicsSnapshotForTest.headTraversal, projected.headTraversal)
+        assertEquals(train.physicsSnapshotForTest.tailTraversal, projected.tailTraversal)
         assertSame(coreFrame.occupancy, observation.occupancy)
         assertSame(coreFrame.activeContinuations, observation.activeContinuations)
     }
@@ -72,12 +73,14 @@ class RailwayObservationTest {
         )
         val train = createTrainWithConfig("traversal-observation", rail, world, listOf(10.0))
         val rails = getViewsInOrder(rail, isLoop = false).map { it.rail.id }
-        train.moveTrainForward(30.0)
-        train.commit()
+        world.onOwnerForTest {
+            train.moveTrainForward(30.0)
+            train.commit()
+        }
         val coreFrame = RailwayWorldFrameSnapshot.create(
-            physicsEpoch = train.publishedFrame.physicsEpoch,
+            physicsEpoch = train.physicsSnapshotForTest.physicsEpoch,
             topologyRevision = world.topologyRevision,
-            trains = listOf(train.publishedFrame),
+            trains = listOf(train.physicsSnapshotForTest),
             activeContinuations = ActiveRailContinuationsSnapshot.empty(world.topologyRevision)
         )
 
@@ -106,16 +109,16 @@ class RailwayObservationTest {
             ),
             projected.bodyTraversal
         )
-        assertEquals(train.publishedFrame.bodyTraversal, projected.bodyTraversal)
-        assertEquals(train.publishedFrame.headTraversal, projected.headTraversal)
-        assertEquals(train.publishedFrame.tailTraversal, projected.tailTraversal)
+        assertEquals(train.physicsSnapshotForTest.bodyTraversal, projected.bodyTraversal)
+        assertEquals(train.physicsSnapshotForTest.headTraversal, projected.headTraversal)
+        assertEquals(train.physicsSnapshotForTest.tailTraversal, projected.tailTraversal)
     }
 
     @Test
     fun `observation defensively copies and sorts train collection`() = withWorld { world ->
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(100.0))
-        val second = createTrainWithConfig("z-train", rail, world, listOf(10.0)).publishedFrame
-        val first = createTrainWithConfig("a-train", rail, world, listOf(10.0)).publishedFrame
+        val second = createTrainWithConfig("z-train", rail, world, listOf(10.0)).physicsSnapshotForTest
+        val first = createTrainWithConfig("a-train", rail, world, listOf(10.0)).physicsSnapshotForTest
         val projected = RailwayObservation.fromCore(
             "world-id",
             RailwayWorldFrameSnapshot.create(
@@ -147,7 +150,7 @@ class RailwayObservationTest {
             RailwayWorldFrameSnapshot.create(
                 1L,
                 world.topologyRevision,
-                listOf(train.publishedFrame),
+                listOf(train.physicsSnapshotForTest),
                 ActiveRailContinuationsSnapshot.empty(world.topologyRevision)
             )
         }

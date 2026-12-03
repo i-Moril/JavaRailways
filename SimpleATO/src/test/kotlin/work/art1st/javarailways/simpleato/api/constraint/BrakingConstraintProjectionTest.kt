@@ -3,9 +3,10 @@ package work.art1st.javarailways.simpleato.api.constraint
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import work.art1st.javarailways.basic.api.ato.BrakingGradeSegment
-import work.art1st.javarailways.simpleato.api.ato.AtoPlanningContext
+import work.art1st.javarailways.simpleato.control.ConstraintManager
+import work.art1st.javarailways.simpleato.controller.AtoPlanningContext
+import work.art1st.javarailways.simpleato.controller.MinimumConstraintPlanner
 import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
-import work.art1st.javarailways.simpleato.api.ato.MinimumConstraintPlanner
 
 class BrakingConstraintProjectionTest {
     private val key = ConstraintKey("test", "limit")

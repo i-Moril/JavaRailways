@@ -320,13 +320,21 @@ Core拥有状态准备及发布；平台将完整创建/删除操作排队，初
 每车快照保存原不可变frame及车体/转向架几何、方向与运动值；发布前失败用`restorePlacementSnapshot`精确恢复，
 不重新求解旧位置，不增加revision、不替换mailbox，不提前通知方向变化。已发布后恢复明确拒绝。
 
+插件在公开的 `World.withPhysicsStalled` 范围内通过 `Train.canTeleport`、`Train.occupiedIntervalsAt` 和 `Train.teleport` 摆位。
+停帧范围及对外发布契约见 [API 边界](./api-boundaries.md#停帧维护与单车-tp)。
+CoreCar只读候选求解复用普通显式摆位的静态分支：leading axle向后按当前选择求解，following car先从前车尾
+向后搜索候选尾转向架，再从每个候选尾按正向active path求头；不改成唯一创建放置的分支枚举，
+不把反向支持path重建当作相同策略。显式desiredReversed贯穿刚体中心与A/B转向架映射，
+train运营换向归一化时同时翻转bogie的model-facing标记，保持物理模型方向。
+几何查询维持原有的方向、车体和转向架几何、运动、已发布快照、渲染邮箱及道岔选择。
+
 批量发布先验证确切live train和其他列车的epoch，准备全部候选frame，再安装所有候选；复用既有构建器
 重建一次共享occupancy/world，最后提交变化列车的mailbox并发出其暂存方向通知。维护位移没有时间基准，
 车体/转向架发布速度为0且不将瞬移路径作为移动穿越证据；不因此重建controller或清除其控制速度，下一物理步仍按控制器输入运行。只使用最近完整physics epoch，不分配假epoch，不重跑signal processor。
 空集合仍刷新共享观测，供删除及低频运行时选择变化使用。
 
 准备失败不发布；开始安装或共享发布失败令Core进入STALLED，不能再按普通创建/加载失败反向删除实体。
-创建者只在未成功发布且Core仍RUNNING时清理自己拥有的候选。方向通知发生在提交之后，通知失败不代表可以回滚。
+创建者只在未成功发布且Core仍可执行owner操作时清理自己拥有的候选；维护暂停显示STALLED不属于故障halt。方向通知发生在提交之后，通知失败不代表可以回滚。
 `destroy(): CompletionStage<Void>`在当前owner作用域内直接执行，否则排队。owner同步撤销注册和刷新共享观测，随后异步汇总所有子资源结果；禁止在owner线程join/get等待平台任务。
 
 准备及安装随变化列车车厢/路径数量增长，共享索引每批低频重建一次；不增加普通tick扫描或另一套占用索引。
@@ -386,7 +394,31 @@ train.destroy().whenComplete { _, failure -> /* 将真实结果回送平台owner
 
 `World.inspectCouplingApproach` is a serialized read-only host operation. It uses the same finite selected continuation, coupler envelope and rigid contact solver as actual collision preparation. The opaque proof captures exact source composition/direction, stationary pose, selected topology and solved contact head; it grants no infrastructure or signal permission. `validateCouplingApproachGeometry` remains owner-only. Physics controllers use `validatePublishedCouplingApproach`, which reads a coherent immutable publication and private host/structure identities instead of traversing writable ownership maps. A structural publication invalidates the proof even when new cars reuse the same IDs.
 
+`World.inspectCouplingModeEntry(approachingTrainId, stationaryTrainId, maximumGapMeters)` is the
+read-only rear-coupling entry check on that same owner boundary. It selects the approaching operating
+head and stationary operating tail, requires both published trains to be stopped, then reuses the
+selected connected bridge and rigid contact solve. A nearby disconnected rail, wrong direction or
+front-of-target placement cannot pass through spatial proximity alone. It rejects a gap greater than
+the caller's finite non-negative metre bound without moving/reversing either source or issuing authority.
+`CouplingApproachProof.couplerGapMeters` captures the existing collision envelope's actual endpoint
+separation minus both connector lengths; it is the same physical gap used by real coupler contact.
+It is distinct from `distanceToContactMeters` (selected head travel) and raw leading-bogie travel,
+which differ on curves. No hypothetical future consist body or route is calculated by this entry check.
+`CouplingApproachTest` covers both operating directions, exact gap acceptance, both stopped sources,
+disconnected rails, front/wrong-end rejection and a curved gap that differs from head travel.
+
 `clampCouplingApproachDistance` is physics-worker-only: it computes raw leading-bogie travel to the solved contact bogie on the captured path, rejects invalid/stale/off-path proof and never returns extra movement beyond contact. Head-arc displacement on a curve is not interchangeable with raw bogie movement. Actual structural events expose Core-solved contact heads so the admission guard can verify the final geometry.
+
+`World.completeCouplingContact(proof)` is the serialized owner counterpart for a pair already
+physically touching and stopped. It checks the current proof, exact source identities, coherent
+stopped frames, selected bridge and actual coupler contact before entering the same `couple`
+transaction used by collision resolution. A real positive gap returns typed `NotInContact` with
+no movement, event or publication; invalid geometry and normal veto return `Rejected`.
+Actual completion retains ordinary TrainLink decision guards, controller/extension preparation,
+occupancy publication and requested output fences, then returns the actual survivor.
+It does not fabricate traversal or a CollisionEvent. `CouplingApproachTest` covers zero and nonzero
+connector lengths in both operating directions, unchanged physical car/bogie poses within 1e-8m,
+no recorded movement, positive-gap noncompletion, stale target and structural veto.
 
 Prepared link/split decisions can request sticky independent `FormationMovementHold` capabilities. Core installs every result fence before publication; controllers and explicit distance movement cannot move fenced outputs. Releasing one exact live token preserves configuration quarantine. Strict `restoreFormationMovementHold` accepts only exact current ordered cars, coherent direction, nonderailed stopped frame and zero car/bogie velocities; no stale or foreign token releases another output. No capability is serialized.
 

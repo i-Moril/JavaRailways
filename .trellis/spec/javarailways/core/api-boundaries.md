@@ -45,16 +45,39 @@ data class RailPositionSnapshot(
 
 `arcLengthInAbMeters` 必须 finite、`>= 0`；它不保留 live `Rail`。完整 render frame contract 归[render publication](./render-publication.md)。
 
-`Train.publishedFrame: TrainFrameSnapshot?` 提供已经发布的完整不可变物理帧，非阻塞、不执行几何求解；
-CoreTrain 复用已有原子 publication，不另建 snapshot。不能提供帧的实现返回 null，consumer 必须视为缺少证明，
+`World.latestWorldFrame(): RailwayWorldFrameSnapshot?` 非阻塞地读取该世界上次成功提交的完整快照。Core 世界从空的第零帧开始，其他不提供世界快照的实现返回 null。多车观察一次捕获该世界帧。
+`Train.physicsSnapshot: TrainFrameSnapshot?` 在同一发布根中按列车实例查找记录。未纳入最新世界帧的列车及不提供帧的实现返回 null，consumer 必须视为缺少证明，
 不得 cast 为 CoreTrain 或从 live car/head/tail 拼接替代帧。需要一致车身几何的 consumer 一次捕获此值，
 校验列车身份与计算周期，再从同一对象读取 head、tail 和有序 bodyTraversal；帧 shape 不因新增读取入口而升级持久化版本。
+
+同步观察方一次取 `Train.physicsSnapshot`，从该帧读取 `speedMetersPerSecond`、`head`、`tail` 和 `occupiedIntervals`。多车观察取一次世界帧。帧间反向或摆位成功后，在原来需要新位置的阶段重新读取。控制器在物理阶段使用自身需要的窄接口，见[控制器契约](./train-controller.md)。
 
 `RailwayWorldFrameSnapshot(physicsEpoch,topologyRevision,trains,occupancy,activeContinuations)`是世界级一致发布，不是若干独立getter的容器。它要求所有train frame与occupancy属于同一physics epoch、train ID唯一、集合不可变并按稳定ID排序。`occupancy`与Core collision共享一次构建的immutable bucket index，consumer只做局部区间查询，不从`trains`重建world index。`activeContinuations`只包含turnout port的live有向选择，使用stable `RailEndpointRef`，并与frame的`topologyRevision`一致；map缺项表示该entry当前没有选中出口。`topologyRevision`仅表示runtime structural topology，`selectionRevision`仅表示process-local live branch变化，两者都不得当作持久化schema version或Basic infrastructure revision。
 
 `RailwayEpochProcessor.process(frame)`在同一世界的physics coordinator线程串行执行。输入是尚未公开的完整候选world frame；callback返回前ticket不能完成，callback抛错则该frame不发布并令coordinator Stall。processor不能调用Bukkit、保留live Core对象或把安全处理排入下一epoch；完整顺序由[runtime publication](./runtime-publication.md)拥有。
 
 `AtGradeRailCrossing`只携带按UUID稳定排序的两项`RailCrossingPoint(railId,arcLengthAbMeters)`；弧长为canonical AB米制位置。它是所属immutable `TopologyState`的几何观测，不是persistent资源身份、可跨线port或独立持久化边界。consumer必须与同一topology root的rail projection一起使用。
+
+## 停帧维护与单车 TP
+
+`World.withPhysicsStalled { ... }` 是调用方在世界所有者线程上建立停帧范围的同步入口。
+它等待本World的exact in-flight ticket完成，并在回调整个生命周期关闭新epoch准入；
+回调内物理状态显示`STALLED`，退出后仅释放本次维护暂停，不清除真实故障或关闭状态。
+不得从physics worker调用，不能在回调等待负责该owner执行的任务。它与SimpleATO运营Stall/EB没有等价关系。
+
+停帧回调内，对该世界的列车直接调用以下接口。目标指定车头的轨道 ID、朝向及 `arcLengthInAbMeters`，单位为轨道 AB 方向的米制弧长。
+
+- `Train.canTeleport(target: RailPositionSnapshot): Boolean` 执行只读整车求解，无法摆放时返回 `false`。
+- `Train.occupiedIntervalsAt(target: RailPositionSnapshot): List<RailInterval>` 返回目标姿态的不可变占用区间。无法摆放时抛出带原因的 `IllegalArgumentException`，事务仍可继续使用。
+- `Train.teleport(target: RailPositionSnapshot)` 在同次调用中求解并安装完整车体及转向架几何。按显式摆位规则归一到正序编组并保留各车安装方向。错误会使停帧内的摆位事务失效，即使调用方捕获错误。
+
+三个方法都要求该车所属世界的有效停帧回调。在范围之外或事务失效后调用时抛出 `IllegalStateException`。Core 求解前确认当前注册的列车实例，沿当时选定的轨道路径求解。世界所有者串行执行道岔选择、结构编辑和摆位，单次求解及安装之间无需向调用方交出准备对象。区间查询和安装各执行一次求解，执行成本随编组和车体路径增长。查询返回值只描述查询当时的路径和目标。几何算法与容差见[列车物理](./train-physics.md)。
+
+首次安装前保存原几何和物理状态。嵌套回调共享摆位事务。每列车在一次事务内暂存一次摆位，暂存后再次求解会按无法摆放处理。最外层成功结束后在同一物理周期统一提交列车、世界占用和渲染邮箱。发布时回调范围已经结束。发布前异常精确恢复已暂存的列车，帧及修订号保持原值。发布开始后发生故障时保留可观察的结果并保持 halt。恢复失败时保留原异常及附加的恢复错误，并使用 Core 的故障暂停机制。
+
+单车查询只判断整车能否沿轨道摆放。SimpleATO 在同一次停帧内查询所有目标占用，比较最终布局，再逐车调用 `teleport`。例如同批两车换位允许使用彼此的旧位置，目标区间相交则在安装前拒绝。见 [SimpleATO 初始摆位](../simpleato/depots.md#重置与-initialpositions)。
+
+调用方从维护对象迁移为在无参数停帧回调中调用 `Train`。`PhysicsMaintenanceTeleportTest` 验证了朝向和完整编组的求解、查询无副作用、范围和换向事件的边界、嵌套时统一发布及捕获摆位异常后仍回滚。`TimetableInitialPositionerTest` 覆盖换位和最终布局的拒绝条件。
 
 ## World来源与运行模式
 

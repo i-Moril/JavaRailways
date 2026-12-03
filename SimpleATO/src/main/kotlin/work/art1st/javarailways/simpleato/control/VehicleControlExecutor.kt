@@ -1,17 +1,18 @@
 package work.art1st.javarailways.simpleato.control
 
 import work.art1st.javarailways.basic.api.ato.*
+import work.art1st.javarailways.simpleato.api.ato.MotionReferenceConstraint
 import work.art1st.javarailways.simpleato.api.atp.*
 import work.art1st.javarailways.simpleato.atp.ConservativeAtpModel
 
-enum class VehicleExecutionMode { AUTO, MANUAL, SIMULATION }
-enum class AtpEventKind { TRIGGERED, RELEASED, RELEASE_REFUSED }
-data class AtpControlEvent(val kind: AtpEventKind, val mode: VehicleExecutionMode,
+internal enum class VehicleExecutionMode { AUTO, MANUAL, SIMULATION }
+internal enum class AtpEventKind { TRIGGERED, RELEASED, RELEASE_REFUSED }
+internal data class AtpControlEvent(val kind: AtpEventKind, val mode: VehicleExecutionMode,
     val state: VehicleControlState, val candidate: VehicleControlCommand,
     val judgement: AtpJudgement, val reference: ReferenceControlDecision?, val capabilityIdentity: Any,
     val mostAdverseGrade: Double, val targets: List<AtpTarget>, val context: Any?,
     val assessmentKind: String)
-class AtpSimulationAbort(val event: AtpControlEvent) : IllegalStateException(simulationAbortSummary(event))
+internal class AtpSimulationAbort(val event: AtpControlEvent) : IllegalStateException(simulationAbortSummary(event))
 
 private fun simulationAbortSummary(event: AtpControlEvent): String = buildString {
     append("ATP simulation intervention: ")
@@ -26,7 +27,7 @@ private fun simulationAbortSummary(event: AtpControlEvent): String = buildString
 }
 
 /** Physics-worker-owned executor. Only ordinary strategy decisions are throttled; protection is not. */
-class VehicleControlExecutor(private val onEvent: (AtpControlEvent) -> Unit = {}) {
+internal class VehicleControlExecutor(private val onEvent: (AtpControlEvent) -> Unit = {}) {
     private var model: ConservativeAtpModel? = null
     private var reference: NominalMotionReference? = null
     private val driving = DrivingReferenceStrategy()
@@ -40,7 +41,7 @@ class VehicleControlExecutor(private val onEvent: (AtpControlEvent) -> Unit = {}
     private val reserveJudgements = HashMap<VehicleControlCommand, AtpJudgement>()
     private val plainJudgements = HashMap<VehicleControlCommand, AtpJudgement>()
     private val emergencyJudgements = HashMap<VehicleControlCommand, AtpJudgement>()
-    var intervention: AtpControlEvent? = null; private set
+    @Volatile var intervention: AtpControlEvent? = null; private set
     var lastDecision: ReferenceControlDecision? = null; private set
     var planningReserveAvailable: Boolean = true; private set
 

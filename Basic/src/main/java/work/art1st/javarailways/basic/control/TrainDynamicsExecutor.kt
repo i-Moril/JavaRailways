@@ -4,10 +4,15 @@ import work.art1st.javarailways.core.api.control.ControllerConsistState
 import work.art1st.javarailways.core.api.control.PreparedControllerStateUpdate
 import work.art1st.javarailways.core.api.physics.train.Car
 import work.art1st.javarailways.core.api.physics.train.Train
+import work.art1st.javarailways.core.physics.train.CoreTrain
 import java.util.IdentityHashMap
 import java.lang.ref.WeakReference
 import work.art1st.javarailways.basic.api.ato.*
 import work.art1st.javarailways.basic.basicWorldDataOrNull
+
+/** A moving snapshot can predate a controller detachment or movement hold. */
+internal fun effectiveControlSpeed(train: Train): Double =
+    if (train is CoreTrain && train.movementHeld) 0.0 else train.controller?.speed ?: 0.0
 
 /** Owns committed equipment state. Speculative banks never escape the executor. */
 class TrainDynamicsExecutor(
@@ -15,7 +20,7 @@ class TrainDynamicsExecutor(
     trainProfile: TrainDynamicsProfile,
     carProfiles: List<CarDynamicsProfile>,
     val gravityMetersPerSecondSquared: Double,
-    initialSpeedMetersPerSecond: Double = train.speed,
+    initialSpeedMetersPerSecond: Double = effectiveControlSpeed(train),
     private val profileResolver: ((Car) -> CarDynamicsProfile?)? = null,
     initialDeviceSource: DynamicsProfileSource? = null
 ) : DynamicsProfileSource {
@@ -178,7 +183,7 @@ class TrainDynamicsExecutor(
 
     private fun adaptedHistory(snapshot: WorldTrainDynamicsHistory.Snapshot, speed: Double, cars: List<Car>,
         profiles: List<CarDynamicsProfile>, fallback: TrainDynamics.State): TrainDynamics.State? {
-        val stopped = speed == 0.0 && train.publishedFrame?.speedMetersPerSecond == 0.0
+        val stopped = speed == 0.0 && train.physicsSnapshot?.speedMetersPerSecond == 0.0
         if (!stopped && kotlin.math.abs(snapshot.state.speed - speed) > 1e-9) return null
         val indices = IdentityHashMap<Car, Int>()
         snapshot.cars.forEachIndexed { index, ref -> ref.get()?.let { indices[it] = index } }

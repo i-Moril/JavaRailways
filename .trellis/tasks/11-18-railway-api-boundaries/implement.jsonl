@@ -1,0 +1,27 @@
+{"file":".trellis/spec/guides/reuse-and-ownership.md","reason":"接口收敛时保留真正的状态所有者和复用入口。"}
+{"file":".trellis/spec/guides/cross-layer.md","reason":"跨模块签名及消费时序的迁移。"}
+{"file":".trellis/spec/javarailways/shared/modules-and-build.md","reason":"模块方向、Java 调用方与发布边界。"}
+{"file":".trellis/spec/javarailways/shared/quality.md","reason":"按批校验要求。"}
+{"file":".trellis/spec/javarailways/core/index.md","reason":"Core 契约索引。"}
+{"file":".trellis/spec/javarailways/core/api-boundaries.md","reason":"公开与第一方接口设计。"}
+{"file":".trellis/spec/javarailways/core/runtime-publication.md","reason":"完整世界快照、帧间事务及提交顺序。"}
+{"file":".trellis/spec/javarailways/core/render-publication.md","reason":"渲染消费和列车结果的发布边界。"}
+{"file":".trellis/spec/javarailways/core/event-bus.md","reason":"物理线程中的事件和失败契约。"}
+{"file":".trellis/spec/javarailways/core/train-placement.md","reason":"复用整车放置算法和现有事务。"}
+{"file":".trellis/spec/javarailways/core/train-physics.md","reason":"物理移动、联挂及编组变更。"}
+{"file":".trellis/spec/javarailways/core/train-controller.md","reason":"控制器状态、扩展钩子和执行边界。"}
+{"file":".trellis/spec/javarailways/core/testing.md","reason":"Core 发布及物理行为验证。"}
+{"file":".trellis/spec/javarailways/basic/index.md","reason":"Basic 契约索引。"}
+{"file":".trellis/spec/javarailways/basic/api-boundaries.md","reason":"Basic 跨模块 API 规则。"}
+{"file":".trellis/spec/javarailways/basic/route-resource-admission.md","reason":"进路、编组资源及准备时序。"}
+{"file":".trellis/spec/javarailways/basic/threading-and-publication.md","reason":"Basic 消费物理帧和线程职责。"}
+{"file":".trellis/spec/javarailways/basic/train-operations.md","reason":"操作票据及平台/仿真接口。"}
+{"file":".trellis/spec/javarailways/basic/speed-and-derail-safety.md","reason":"超速判断的采样与执行。"}
+{"file":".trellis/spec/javarailways/simpleato/index.md","reason":"SimpleATO 契约索引。"}
+{"file":".trellis/spec/javarailways/simpleato/dispatcher-runtime.md","reason":"Dispatcher 采样、运行图和任务切换。"}
+{"file":".trellis/spec/javarailways/simpleato/controller-runtime.md","reason":"ATO 规划与控制时序。"}
+{"file":".trellis/spec/javarailways/simpleato/reactive-signal-epochs.md","reason":"同步信号及插件能力。"}
+{"file":".trellis/spec/javarailways/simpleato/coupling-modes.md","reason":"普通联挂入口与实际运行行为。"}
+{"file":".trellis/spec/javarailways/simpleato/simulation.md","reason":"隔离仿真与独立扩展实例。"}
+{"file":".trellis/spec/bukkit-plugin/backend/index.md","reason":"Bukkit 运行时及对外服务消费。"}
+{"file":".trellis/spec/simple-signals/backend/index.md","reason":"独立 SimpleSignals 插件接口。"}

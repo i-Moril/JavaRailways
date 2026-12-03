@@ -7,8 +7,9 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import work.art1st.javarailways.core.api.control.TrainController
-import work.art1st.javarailways.core.api.physics.rail.ViewDirection
+import work.art1st.javarailways.core.api.physics.rail.RailInterval
 import work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot
+import work.art1st.javarailways.core.api.physics.rail.ViewDirection
 import work.art1st.javarailways.core.physics.CoreWorld
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.util.IsolatedSimulationThreadMarker
@@ -22,11 +23,11 @@ class CoreTrainPublicationBoundaryTest {
             val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(200.0, 1))
             val train = createTrainWithConfig("public-consist-frame", rail, world, listOf(10.0, 10.0), connectorLength = 1.0)
             val publicTrain: work.art1st.javarailways.core.api.physics.train.Train = train
-            val frame = requireNotNull(publicTrain.publishedFrame)
-            org.junit.jupiter.api.Assertions.assertSame(train.publishedFrame, frame)
+            val frame = requireNotNull(publicTrain.physicsSnapshot)
+            org.junit.jupiter.api.Assertions.assertSame(train.physicsSnapshotForTest, frame)
             val bodyLength = frame.bodyTraversal.sumOf { kotlin.math.abs(it.endArcLengthInAbMeters - it.startArcLengthInAbMeters) }
             assertTrue(bodyLength > frame.cars.sumOf { it.lengthMeters }, "coupler gaps must not disappear from clearance geometry")
-            assertEquals(frame.head, work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot.capture(train.headLocation, ViewDirection.AB))
+            assertEquals(frame.head, work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot.capture(train.head.location, ViewDirection.AB))
         } finally {
             world.physicsCoordinator.close()
             (world.tickManager as? AutoCloseable)?.close()
@@ -47,9 +48,9 @@ class CoreTrainPublicationBoundaryTest {
             val train = createTrainWithConfig("ordered-traversal", first, world, listOf(10.0))
 
             train.moveTrainForward(30.0)
-            train.commit()
+            world.onOwnerForTest { train.commit() }
 
-            val frame = train.publishedFrame
+            val frame = train.physicsSnapshotForTest
             assertEquals(listOf(second.id, third.id, fourth.id), frame.headTraversal.map { it.railId })
             assertEquals(listOf(first.id, second.id, third.id), frame.tailTraversal.map { it.railId })
             assertEquals(listOf(ViewDirection.AB, ViewDirection.AB, ViewDirection.AB), frame.headTraversal.map { it.facing })
@@ -61,18 +62,21 @@ class CoreTrainPublicationBoundaryTest {
             assertEquals(5.0, frame.headTraversal.last().endArcLengthInAbMeters, 1e-6)
             assertTrue(frame.sweptSpans.any { it.railId == first.id })
             assertFalse(frame.occupiedIntervals.any { it.railId == first.id })
-            assertEquals(train.occupiedRailIntervals, frame.occupiedIntervals)
+            val bodyIntervals = frame.bodyTraversal.map {
+                RailInterval(it.railId, it.startArcLengthInAbMeters, it.endArcLengthInAbMeters)
+            }
+            assertEquals(bodyIntervals, frame.occupiedIntervals)
             assertEquals(frame.tail.railId, frame.bodyTraversal.first().railId)
             assertEquals(frame.head.railId, frame.bodyTraversal.last().railId)
             assertEquals(frame.tail.arcLengthInAbMeters, frame.bodyTraversal.first().startArcLengthInAbMeters, 1e-6)
             assertEquals(frame.head.arcLengthInAbMeters, frame.bodyTraversal.last().endArcLengthInAbMeters, 1e-6)
 
             train.moveTrainForward(0.0)
-            train.commit()
+            world.onOwnerForTest { train.commit() }
 
-            assertTrue(train.publishedFrame.headTraversal.isEmpty())
-            assertTrue(train.publishedFrame.tailTraversal.isEmpty())
-            assertTrue(train.publishedFrame.bodyTraversal.isNotEmpty())
+            assertTrue(train.physicsSnapshotForTest.headTraversal.isEmpty())
+            assertTrue(train.physicsSnapshotForTest.tailTraversal.isEmpty())
+            assertTrue(train.physicsSnapshotForTest.bodyTraversal.isNotEmpty())
         } finally {
             world.physicsCoordinator.close()
             (world.tickManager as? AutoCloseable)?.close()
@@ -94,16 +98,16 @@ class CoreTrainPublicationBoundaryTest {
             }
 
             train.moveTrainForward(10.0)
-            train.commit()
+            world.onOwnerForTest { train.commit() }
 
-            val headTraversal = train.publishedFrame.headTraversal.single()
-            val tailTraversal = train.publishedFrame.tailTraversal.single()
+            val headTraversal = train.physicsSnapshotForTest.headTraversal.single()
+            val tailTraversal = train.physicsSnapshotForTest.tailTraversal.single()
             assertEquals(ViewDirection.BA, headTraversal.facing)
             assertEquals(ViewDirection.BA, tailTraversal.facing)
             assertEquals(40.0, headTraversal.startArcLengthInAbMeters, 1e-6)
             assertEquals(30.0, headTraversal.endArcLengthInAbMeters, 1e-6)
             assertTrue(tailTraversal.startArcLengthInAbMeters > tailTraversal.endArcLengthInAbMeters)
-            assertEquals(ViewDirection.BA, train.publishedFrame.bodyTraversal.single().facing)
+            assertEquals(ViewDirection.BA, train.physicsSnapshotForTest.bodyTraversal.single().facing)
         } finally {
             world.physicsCoordinator.close()
             (world.tickManager as? AutoCloseable)?.close()
@@ -125,7 +129,7 @@ class CoreTrainPublicationBoundaryTest {
                 train.commit()
             }
 
-            val frame = train.publishedFrame
+            val frame = train.physicsSnapshotForTest
             assertEquals(ViewDirection.BA, frame.head.facing)
             assertEquals(ViewDirection.BA, frame.tail.facing)
             assertEquals(train.head.location.arcLengthIn(ViewDirection.AB), frame.head.arcLengthInAbMeters)
@@ -140,10 +144,10 @@ class CoreTrainPublicationBoundaryTest {
     fun `queued reverse remains private until owner applies coherent state`() = withWorld { world ->
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(100.0, 1))
         val train = createTrainWithConfig("reverse-publication", rail, world, listOf(10.0))
-        val oldFrame = train.publishedFrame
+        val oldFrame = train.physicsSnapshotForTest
         val oldCar = oldFrame.cars.single()
-        val publishedHead = train.headLocation
-        val publishedTail = train.tailLocation
+        val publishedHead = train.head.location
+        val publishedTail = train.tail.location
         val controller = object : TrainController(train) {}
         train.setControllerForTest(controller)
 
@@ -151,9 +155,9 @@ class CoreTrainPublicationBoundaryTest {
 
         assertFalse(train.isReversed)
         assertFalse(train.cars.single().isReversed)
-        assertEquals(publishedHead, train.headLocation)
-        assertEquals(publishedTail, train.tailLocation)
-        assertSame(oldFrame, train.publishedFrame)
+        assertEquals(publishedHead, train.head.location)
+        assertEquals(publishedTail, train.tail.location)
+        assertSame(oldFrame, train.physicsSnapshotForTest)
         assertFalse(oldFrame.reversed)
         assertEquals(RailPositionSnapshot(rail.id, ViewDirection.AB, 20.0), oldFrame.head)
         assertEquals(RailPositionSnapshot(rail.id, ViewDirection.AB, 10.0), oldFrame.tail)
@@ -165,14 +169,14 @@ class CoreTrainPublicationBoundaryTest {
 
         assertTrue(train.isReversed)
         assertTrue(train.cars.single().isReversed)
-        assertEquals(publishedTail.position, train.headLocation.position)
-        assertEquals(publishedHead.position, train.tailLocation.position)
+        assertEquals(publishedTail.position, train.head.location.position)
+        assertEquals(publishedHead.position, train.tail.location.position)
         assertFalse(oldFrame.reversed)
         assertEquals(ViewDirection.AB, oldFrame.head.facing)
 
-        val reversedFrame = train.publishedFrame
+        val reversedFrame = train.physicsSnapshotForTest
 
-        assertSame(reversedFrame, train.publishedFrame)
+        assertSame(reversedFrame, train.physicsSnapshotForTest)
         assertNotSame(oldFrame, reversedFrame)
         assertEquals(oldFrame.revision + 1L, reversedFrame.revision)
         assertEquals(oldFrame.physicsEpoch, reversedFrame.physicsEpoch)
@@ -195,13 +199,13 @@ class CoreTrainPublicationBoundaryTest {
         assertEquals(ViewDirection.BA, reversedFrame.bodyTraversal.single().facing)
 
         val restored = controller.reverse()
-        assertSame(reversedFrame, train.publishedFrame)
+        assertSame(reversedFrame, train.physicsSnapshotForTest)
         IsolatedSimulationThreadMarker.run {
             world.physicsCoordinator.processBetweenFrames { world.physicsCoordinator.drainBetweenFramesOperations() }
         }
         restored.get(5, TimeUnit.SECONDS)
 
-        val restoredFrame = train.publishedFrame
+        val restoredFrame = train.physicsSnapshotForTest
         assertEquals(reversedFrame.revision + 1L, restoredFrame.revision)
         assertEquals(oldFrame.physicsEpoch, restoredFrame.physicsEpoch, "owner reversal retains the last physics epoch")
         assertFalse(restoredFrame.reversed)
@@ -219,29 +223,33 @@ class CoreTrainPublicationBoundaryTest {
     }
 
     @Test
-    fun `physics derail remains private until train state is published`() = withWorld { world ->
+    fun `physics derail frame remains private until world state is published`() = withWorld { world ->
         val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(100.0, 1))
         val train = createTrainWithConfig("derail-publication", rail, world, listOf(10.0))
-        val oldFrame = train.publishedFrame
+        val oldFrame = train.physicsSnapshotForTest
         val nextEpoch = oldFrame.physicsEpoch + 1L
 
         train.markDerailedFromPhysics("test derail")
 
         assertFalse(train.isDerailed)
         assertEquals(null, train.derailReason)
-        assertSame(oldFrame, train.publishedFrame)
+        assertSame(oldFrame, train.physicsSnapshotForTest)
         assertFalse(oldFrame.derailed)
 
         train.publishPhysicsState()
 
         assertTrue(train.isDerailed)
         assertEquals("test derail", train.derailReason)
-        assertSame(oldFrame, train.publishedFrame)
+        assertSame(oldFrame, train.physicsSnapshotForTest)
         assertFalse(oldFrame.derailed)
 
-        val derailedFrame = train.publishFrame(nextEpoch)
+        val derailedFrame = train.stageFrame(nextEpoch)
+        assertSame(oldFrame, train.physicsSnapshot)
+        world.rebuildSweptOccupancyIndex(nextEpoch)
+        val worldFrame = world.publishWorldFrame(nextEpoch)
 
-        assertSame(derailedFrame, train.publishedFrame)
+        assertSame(derailedFrame, train.physicsSnapshot)
+        assertSame(derailedFrame, worldFrame.trains.single())
         assertNotSame(oldFrame, derailedFrame)
         assertEquals(oldFrame.revision + 1L, derailedFrame.revision)
         assertEquals(nextEpoch, derailedFrame.physicsEpoch)
@@ -254,11 +262,6 @@ class CoreTrainPublicationBoundaryTest {
         assertFalse(oldFrame.derailed)
         assertEquals(0L, oldFrame.physicsEpoch)
 
-        train.commit()
-        assertEquals(derailedFrame.revision + 1L, train.publishedFrame.revision)
-        assertEquals(nextEpoch, train.publishedFrame.physicsEpoch)
-        assertTrue(train.publishedFrame.derailed)
-        assertFalse(oldFrame.derailed)
         assertEquals("test derail", train.derailReason)
     }
 

@@ -1,12 +1,13 @@
-package work.art1st.javarailways.simpleato.api.ato
+package work.art1st.javarailways.simpleato.controller
 
 import work.art1st.javarailways.basic.api.ato.BrakingConstraints
 import work.art1st.javarailways.basic.api.ato.BrakingGradeSegment
 import work.art1st.javarailways.basic.api.ato.ControlDemand
 import work.art1st.javarailways.basic.api.ato.GradeAwareBrakingEnvelope
-import work.art1st.javarailways.simpleato.api.constraint.ConstraintManager
+import work.art1st.javarailways.simpleato.control.ConstraintManager
+import work.art1st.javarailways.simpleato.api.ato.AtoSafetyProfile
 
-data class AtoPlanningContext(
+internal data class AtoPlanningContext(
     val currentSpeedMetersPerSecond: Double,
     val maximumSpeedMetersPerSecond: Double,
     val profile: AtoSafetyProfile,
@@ -16,12 +17,12 @@ data class AtoPlanningContext(
     val maximumControlDeltaSeconds: Double? = null
 )
 
-fun interface AtoPlanner {
+internal fun interface AtoPlanner {
     fun plan(context: AtoPlanningContext): ControlDemand
 }
 
 /** Selects the minimum speed permitted by all current constraints. */
-object MinimumConstraintPlanner : AtoPlanner {
+internal object MinimumConstraintPlanner : AtoPlanner {
     override fun plan(context: AtoPlanningContext): ControlDemand = ControlDemand(
         context.constraints.permittedSpeedMetersPerSecond(
             currentSpeedMetersPerSecond = context.currentSpeedMetersPerSecond,

@@ -94,11 +94,11 @@ class RailMapPreviewService(private val mapDirectory: File) : AutoCloseable {
 
     fun trains(worldName:String):String {
         val world=worlds[worldName] ?: throw HttpFailure(409,"rail map must be loaded before train streaming")
+        val worldFrame=world.latestWorldFrame()
         val values=ArrayList<kotlinx.serialization.json.JsonObject>()
         var remainingCars=MAX_TOTAL_LIVE_CARS
         var remainingEstimatedBytes=MAX_LIVE_FRAME_BYTES
-        for(train in world.allTrains.asSequence().take(MAX_TRAINS)) {
-            val frame=train.publishedFrame
+        for(frame in worldFrame.trains.asSequence().take(MAX_TRAINS)) {
             if(remainingCars<=0)break
             val cars=frame.cars.take(minOf(MAX_CARS_PER_TRAIN,remainingCars))
             val trainId=boundedText(frame.trainId);val trainName=boundedText(frame.trainName)

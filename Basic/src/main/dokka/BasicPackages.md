@@ -2,10 +2,6 @@
 
 ATO 规划输入使用的不可变 Route 与 Perception 快照。集合在构造时防御性复制。
 
-# Package work.art1st.javarailways.basic.api.ato.command
-
-主线程或插件向物理 worker 提交命令的 revisioned queue。payload 必须由调用方保证不可变。
-
 # Package work.art1st.javarailways.basic.api.ato
 
 自动/手动控制共用的控制需求、车辆 Actuator 和坡度感知制动包络。它们不选择 mission、ATO安全参数或信号策略。
@@ -23,8 +19,8 @@ ATO 规划输入使用的不可变 Route 与 Perception 快照。集合在构造
 不可变有向曲线最低坡度的缓存计算，以及调用时已发布车身的坡度查询。这些第一方同步函数不选择控制目标、
 不发布物理状态，也不定义额外注册或持久化生命周期。
 
-`nativeHeadSpeedLimitContext`在调用时读取当前车头的轨道和朝向，`nativeRailSpeedLimit`在调用时读取
-该轨道原生限速；调用方保留方向/轨道变化检测及限速切换策略，不隐式改用较早捕获的物理帧。
+`nativeRailSpeedLimit`在调用时读取给定轨道的原生限速。控制器按原控制阶段从
+`headRailView`取得当前车头轨道和朝向，再判断是否需要更新。
 
 `SelectedTrackAhead`及物理片段/对象观察为第一方物理worker提供两阶段前视查询。
 结果保留Core公开live对象身份供原时点检查，固定距离/位置值不代表整个世界已冻结；

@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.timetable
 
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import work.art1st.javarailways.basic.BasicWorldData
@@ -30,7 +31,7 @@ class CurrentUnitCirculationTest {
                     TestSimpleATOWorldDataRegistry.setCandidateFacts(world) { captured ->
                         TrainCandidateFacts("emu", emptySet(), 20.0, emptySet()).takeIf { captured.id == train.id }
                     }
-                    world.basicWorldData.wayPoints.add(WayPoint("A-point", rail.id, train.publishedFrame.head.arcLengthInAbMeters))
+                    world.basicWorldData.wayPoints.add(WayPoint("A-point", rail.id, train.physicsSnapshotForTest.head.arcLengthInAbMeters))
                     world.basicWorldData.wayPoints.add(WayPoint("B-point", rail.id, 120.0))
                     world.onOwnerForTest { world.publishOwnerChanges(listOf(train)) }
                     fun trip(id: String, from: DepotId, to: DepotId) = TimetableService(id, steps = listOf(

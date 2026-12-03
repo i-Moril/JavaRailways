@@ -18,12 +18,18 @@ import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.api.event.CollisionEvent
 import work.art1st.javarailways.core.api.event.PostTickEvent
 import work.art1st.javarailways.core.api.event.PreTickEvent
+import work.art1st.javarailways.core.api.event.TrainPostTickEvent
+import work.art1st.javarailways.core.api.event.TrainPreTickEvent
 import work.art1st.javarailways.core.api.event.processor.EventListener
 import work.art1st.javarailways.core.api.event.processor.HandlesEvent
 import work.art1st.javarailways.core.api.event.processor.PhysicsRailEventBus
 import work.art1st.javarailways.core.api.event.processor.Priority
 import work.art1st.javarailways.core.api.physics.RailwayEpochProcessor
+import work.art1st.javarailways.core.api.physics.RailwayWorldFrameSnapshot
 import work.art1st.javarailways.core.api.physics.WorldExecutionMode
+import work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot
+import work.art1st.javarailways.core.api.physics.rail.ViewDirection
+import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import work.art1st.javarailways.core.api.threading.ThreadGuard
 import work.art1st.javarailways.core.api.util.annotation.AsyncEventApi
 import work.art1st.javarailways.core.physics.CoreWorld
@@ -31,8 +37,11 @@ import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
 import work.art1st.javarailways.core.physics.train.createTestWorld
 import work.art1st.javarailways.core.physics.train.createStraightRailFromSegments
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
+import work.art1st.javarailways.core.physics.train.getViewsInOrder
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import work.art1st.javarailways.core.physics.train.setControllerForTest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -96,6 +105,136 @@ class PhysicsEpochEventsTest {
                 assertEquals(ticket.epoch, post.frame.occupancy.physicsEpoch)
                 assertTrue(post.frame.trains.all { it.physicsEpoch == ticket.epoch })
                 assertEquals(if (empty) 0 else 1, post.frame.trains.size)
+            }
+        }
+    }
+
+    @Test
+    fun `a worker delivers the complete train result before another worker or the world commits`() {
+        val coordinator = PhysicsCoordinator(2, automaticFallback = false, epochOverloadThresholdMillis = 60_000)
+        withWorld(coordinator, WorldExecutionMode.SIMULATION) { world ->
+            val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(121.0, segmentCount = 4))
+            val rails = getViewsInOrder(rail, isLoop = false).map { it.rail }
+            val moving = createTrainWithConfig("moving", rail, world, listOf(10.0, 10.0))
+            val idle = createTrainWithConfig("idle", rail, world, listOf(10.0))
+            world.onOwnerForTest {
+                world.withPhysicsStalled {
+                    idle.teleport(RailPositionSnapshot(rails.last().id, ViewDirection.AB, 25.0))
+                }
+            }
+            val order = CopyOnWriteArrayList<String>()
+            val movingThread = AtomicReference<Thread>()
+            moving.setControllerForTest(object : TrainController(moving) {
+                override fun tick(deltaT: Double) {
+                    order.add("moving tick")
+                    movingThread.set(Thread.currentThread())
+                    speed = 10.0
+                    super.tick(deltaT)
+                }
+            })
+            val previousWorld = world.latestWorldFrame()
+            val previousMoving = moving.physicsSnapshotForTest
+            val previousIdle = idle.physicsSnapshotForTest
+            val preThreads = ConcurrentHashMap<String, Thread>()
+            val computed = LinkedBlockingQueue<ObservedTrainResult>()
+            val idleEntered = CountDownLatch(1)
+            val releaseIdle = CountDownLatch(1)
+            val coordinatorThread = AtomicReference<Thread>()
+            coordinator.registerRailwayEpochProcessor(RailwayEpochProcessor { order.add("processor") })
+            val observer = EpochObserver(world,
+                before = {
+                    order.add("world pre")
+                    coordinatorThread.set(Thread.currentThread())
+                },
+                after = { order.add("world post") },
+                beforeTrain = { event ->
+                    order.add("${event.train.id} pre")
+                    preThreads[event.train.id] = Thread.currentThread()
+                    if (event.train === idle) {
+                        idleEntered.countDown()
+                        check(releaseIdle.await(10, TimeUnit.SECONDS))
+                    }
+                },
+                afterTrain = { event ->
+                    order.add("${event.train.id} post")
+                    computed.add(ObservedTrainResult(event, Thread.currentThread(), event.train.physicsSnapshot,
+                        world.latestWorldFrame()))
+                })
+            PhysicsRailEventBus.register(observer).use {
+                try {
+                    coordinator.start()
+                    val ticket = coordinator.stepSimulation(50.0)
+                    assertTrue(idleEntered.await(5, TimeUnit.SECONDS))
+                    val result = checkNotNull(computed.poll(5, TimeUnit.SECONDS))
+                    assertSame(world, result.event.world)
+                    assertSame(moving, result.event.train)
+                    assertEquals(ticket.epoch, result.event.epoch)
+                    assertEquals(50.0, result.event.deltaMillis)
+                    assertSame(preThreads[moving.id], result.thread)
+                    assertSame(movingThread.get(), result.thread)
+                    assertNotSame(preThreads[idle.id], result.thread)
+                    assertNotSame(coordinatorThread.get(), result.thread)
+                    assertSame(previousMoving, result.previousTrain)
+                    assertSame(previousWorld, result.previousWorld)
+                    assertSame(previousIdle, idle.physicsSnapshot)
+                    assertSame(previousWorld, world.latestWorldFrame())
+                    assertFalse(ticket.isDone)
+
+                    val frame = result.event.frame
+                    assertEquals(ticket.epoch, frame.physicsEpoch)
+                    assertEquals(10.0, frame.speedMetersPerSecond)
+                    assertEquals(rails[1].id, frame.head.railId)
+                    assertEquals(0.25, frame.head.arcLengthInAbMeters, 1e-6)
+                    assertEquals(listOf(rail.id, rails[1].id), frame.headTraversal.map { it.railId })
+                    assertEquals(30.0, frame.headTraversal.first().startArcLengthInAbMeters, 1e-6)
+                    assertEquals(30.25, frame.headTraversal.first().endArcLengthInAbMeters, 1e-6)
+                    assertEquals(listOf(rail.id), frame.tailTraversal.map { it.railId })
+                    assertEquals(previousMoving.tail.arcLengthInAbMeters + 0.5, frame.tail.arcLengthInAbMeters, 1e-6)
+                    assertEquals(frame.tail.arcLengthInAbMeters,
+                        frame.tailTraversal.single().endArcLengthInAbMeters, 1e-6)
+                    assertEquals(listOf(rail.id, rails[1].id), frame.bodyTraversal.map { it.railId })
+                    assertEquals(frame.bodyTraversal.map { it.railId }, frame.occupiedIntervals.map { it.railId })
+                    assertEquals(previousMoving.composition, frame.composition)
+                    assertEquals(2, frame.cars.size)
+                    frame.cars.zip(previousMoving.cars).forEach { (car, previousCar) ->
+                        assertEquals(2, car.bogies.size)
+                        (listOf(car.state) + car.bogies).zip(listOf(previousCar.state) + previousCar.bogies)
+                            .forEach { (state, previousState) ->
+                                assertEquals(previousState.positionX + 0.5, state.positionX, 1e-6)
+                                assertEquals(10.0, state.velocityX, 1e-6)
+                            }
+                    }
+
+                    releaseIdle.countDown()
+                    ticket.completion.get(5, TimeUnit.SECONDS)
+                    assertTrue(observer.postFinished.await(5, TimeUnit.SECONDS))
+                    assertNull(observer.failure.get())
+                    val idleResult = computed.remove()
+                    assertTrue(computed.isEmpty())
+                    assertSame(idle, idleResult.event.train)
+                    assertSame(preThreads[idle.id], idleResult.thread)
+                    assertNotSame(coordinatorThread.get(), idleResult.thread)
+                    assertSame(previousIdle, idleResult.previousTrain)
+                    assertSame(previousWorld, idleResult.previousWorld)
+                    val idleFrame = idleResult.event.frame
+                    assertEquals(previousIdle.head, idleFrame.head)
+                    assertEquals(previousIdle.tail, idleFrame.tail)
+                    assertEquals(0.0, idleFrame.speedMetersPerSecond)
+                    assertTrue(idleFrame.headTraversal.isEmpty() && idleFrame.tailTraversal.isEmpty())
+                    assertTrue(observer.trainPre.all { it.epoch == ticket.epoch && it.deltaMillis == 50.0 })
+                    val worldFrame = observer.post.single().frame
+                    assertSame(frame, moving.physicsSnapshot)
+                    assertSame(idleFrame, idle.physicsSnapshot)
+                    assertSame(frame, worldFrame.trains.single { it.trainId == moving.id })
+                    assertSame(idleFrame, worldFrame.trains.single { it.trainId == idle.id })
+                    assertSame(world.latestWorldFrame(), worldFrame)
+                    assertEquals(listOf("moving pre", "moving tick", "moving post"), order.filter { it.startsWith("moving") })
+                    assertEquals(listOf("idle pre", "idle post"), order.filter { it.startsWith("idle") })
+                    assertEquals("world pre", order.first())
+                    assertEquals(listOf("processor", "world post"), order.takeLast(2))
+                } finally {
+                    releaseIdle.countDown()
+                }
             }
         }
     }
@@ -238,13 +377,15 @@ class PhysicsEpochEventsTest {
         val coordinator = PhysicsCoordinator(1, nanoTime = clock::get, automaticFallback = false,
             overloadsBeforeStall = 1)
         withWorld(coordinator) { world ->
-            if (phase == "controller") {
-                val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(500.0))
-                val train = createTrainWithConfig("failure", rail, world, listOf(10.0))
-                train.setControllerForTest(object : TrainController(train) {
-                    override fun tick(deltaT: Double) { error("controller failure") }
-                })
-            }
+            val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(500.0))
+            val train = createTrainWithConfig("failure", rail, world, listOf(10.0))
+            train.setControllerForTest(object : TrainController(train) {
+                override fun tick(deltaT: Double) {
+                    if (phase == "controller") error("controller failure")
+                    speed = 10.0
+                    super.tick(deltaT)
+                }
+            })
             val coordinatorThread = AtomicReference<Thread>()
             coordinator.registerRailwayEpochProcessor(RailwayEpochProcessor {
                 coordinatorThread.set(Thread.currentThread())
@@ -258,6 +399,7 @@ class PhysicsEpochEventsTest {
             PhysicsRailEventBus.register(observer).use {
                 coordinator.start()
                 val previous = world.latestWorldFrame()
+                val previousTrain = train.physicsSnapshotForTest
                 val ticket = coordinator.stepSimulation(50.0)
                 assertThrows(ExecutionException::class.java) { ticket.completion.get(5, TimeUnit.SECONDS) }
                 // close interrupts the coordinator itself; join it so absence of a later Post is observable.
@@ -268,6 +410,16 @@ class PhysicsEpochEventsTest {
                 assertEquals(listOf(ticket.epoch), observer.pre.map { it.epoch })
                 assertTrue(observer.post.isEmpty())
                 assertSame(previous, world.latestWorldFrame())
+                assertSame(previousTrain, train.physicsSnapshot)
+                assertEquals(listOf(ticket.epoch), observer.trainPre.map { it.epoch })
+                if (phase == "controller") {
+                    assertTrue(observer.trainPost.isEmpty())
+                } else {
+                    val computed = observer.trainPost.single()
+                    assertEquals(ticket.epoch, computed.frame.physicsEpoch)
+                    assertEquals(previousTrain.head.arcLengthInAbMeters + 0.5,
+                        computed.frame.head.arcLengthInAbMeters, 1e-6)
+                }
                 assertEquals(if (phase == "close") PhysicsCoordinatorStatus.CLOSED else PhysicsCoordinatorStatus.STALLED,
                     coordinator.status)
             }
@@ -278,12 +430,24 @@ class PhysicsEpochEventsTest {
     fun `ordinary listener failures do not prevent compute publication or later listeners`() {
         val coordinator = PhysicsCoordinator(1, automaticFallback = false)
         withWorld(coordinator) { world ->
+            val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(500.0))
+            val train = createTrainWithConfig("listener-failure", rail, world, listOf(10.0))
+            train.setControllerForTest(object : TrainController(train) {
+                override fun tick(deltaT: Double) {
+                    speed = 10.0
+                    super.tick(deltaT)
+                }
+            })
             val observer = EpochObserver(world)
             val failing = object : EventListener {
                 @HandlesEvent(priority = Priority.HIGHEST)
                 fun pre(event: PreTickEvent) { if (event.world === world) error("pre listener") }
                 @HandlesEvent(priority = Priority.HIGHEST)
                 fun post(event: PostTickEvent) { if (event.world === world) error("post listener") }
+                @HandlesEvent(priority = Priority.HIGHEST)
+                fun trainPre(event: TrainPreTickEvent) { if (event.world === world) error("train pre listener") }
+                @HandlesEvent(priority = Priority.HIGHEST)
+                fun trainPost(event: TrainPostTickEvent) { if (event.world === world) error("train post listener") }
             }
             PhysicsRailEventBus.register(failing).use {
                 PhysicsRailEventBus.register(observer).use {
@@ -294,6 +458,9 @@ class PhysicsEpochEventsTest {
                     assertNull(observer.failure.get())
                     assertEquals(1, observer.pre.size)
                     assertEquals(1, observer.post.size)
+                    assertSame(train, observer.trainPre.single().train)
+                    assertSame(train.physicsSnapshot, observer.trainPost.single().frame)
+                    assertEquals(10.0, observer.trainPost.single().frame.speedMetersPerSecond)
                     assertEquals(PhysicsCoordinatorStatus.RUNNING, coordinator.status)
                     assertSame(ticket, coordinator.captureCurrentTicket())
                 }
@@ -343,11 +510,22 @@ class PhysicsEpochEventsTest {
         }
     }
 
+    private data class ObservedTrainResult(
+        val event: TrainPostTickEvent,
+        val thread: Thread,
+        val previousTrain: TrainFrameSnapshot?,
+        val previousWorld: RailwayWorldFrameSnapshot
+    )
+
     private class EpochObserver(val world: CoreWorld,
                                 val before: (PreTickEvent) -> Unit = {},
-                                val after: (PostTickEvent) -> Unit = {}) : EventListener {
+                                val after: (PostTickEvent) -> Unit = {},
+                                val beforeTrain: (TrainPreTickEvent) -> Unit = {},
+                                val afterTrain: (TrainPostTickEvent) -> Unit = {}) : EventListener {
         val pre = CopyOnWriteArrayList<PreTickEvent>()
         val post = CopyOnWriteArrayList<PostTickEvent>()
+        val trainPre = CopyOnWriteArrayList<TrainPreTickEvent>()
+        val trainPost = CopyOnWriteArrayList<TrainPostTickEvent>()
         val postFinished = CountDownLatch(1)
         val failure = AtomicReference<Throwable>()
         @HandlesEvent fun pre(event: PreTickEvent) {
@@ -366,6 +544,22 @@ class PhysicsEpochEventsTest {
                 after(event)
             } catch (t: Throwable) { failure.set(t) }
             finally { postFinished.countDown() }
+        }
+        @HandlesEvent fun trainPre(event: TrainPreTickEvent) {
+            if (event.world !== world) return
+            trainPre.add(event)
+            try {
+                ThreadGuard.ensureAsyncTickThread("TrainPreTick test")
+                beforeTrain(event)
+            } catch (t: Throwable) { failure.set(t) }
+        }
+        @HandlesEvent fun trainPost(event: TrainPostTickEvent) {
+            if (event.world !== world) return
+            trainPost.add(event)
+            try {
+                ThreadGuard.ensureAsyncTickThread("TrainPostTick test")
+                afterTrain(event)
+            } catch (t: Throwable) { failure.set(t) }
         }
     }
 }

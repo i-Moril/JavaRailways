@@ -22,12 +22,14 @@ class ManualTurnoutSelectionRuntime(
     private val registry: InfrastructureCoordinationRegistry,
     private val ensureBetweenFrames: () -> Unit,
     private val publishSelection: () -> Unit,
-    private val findBlockingTrainIds: (List<RailInterval>) -> Set<String> = { intervals ->
-        world.allTrains.asSequence()
-            .filter { train ->
-                train.occupiedRailIntervals.any { occupied -> intervals.any(occupied::overlaps) }
-            }
-            .mapTo(linkedSetOf()) { it.id }
+    private val findBlockingTrainIds: (List<RailInterval>) -> Set<String>? = { intervals ->
+        world.latestWorldFrame()?.let { frame ->
+            frame.trains.asSequence()
+                .filter { train ->
+                    train.occupiedIntervals.any { occupied -> intervals.any(occupied::overlaps) }
+                }
+                .mapTo(linkedSetOf()) { it.trainId }
+        }
     }
 ) : AutoCloseable {
     private val turnoutSelection = LiveTurnoutSelection(world)
@@ -97,6 +99,7 @@ class ManualTurnoutSelectionRuntime(
             }
             val portIntervals = turnout.ports.map(::portInterval)
             val blockingTrainIds = findBlockingTrainIds(portIntervals)
+                ?: return result(ManualTurnoutSelectionStatus.WORLD_UNAVAILABLE, "world has no physics snapshot")
             if (blockingTrainIds.isNotEmpty()) {
                 return ManualTurnoutSelectionResult(
                     ManualTurnoutSelectionStatus.PHYSICALLY_OCCUPIED,

@@ -1,20 +1,13 @@
 package work.art1st.javarailways.simpleato.control
 
+import work.art1st.javarailways.simpleato.api.ato.MotionReferenceConstraint
+import work.art1st.javarailways.simpleato.api.ato.OperatingPrecisionStatus
 import work.art1st.javarailways.basic.api.ato.VehicleControlCapabilities
 import work.art1st.javarailways.basic.api.ato.VehicleControlCommand
 import work.art1st.javarailways.basic.api.ato.VehicleControlState
 import kotlin.math.*
 
-/** Positions are relative to the current physical head; zero is the actual operating goal. */
-data class MotionReferenceConstraint(val id: String, val distanceMeters: Double,
-    val targetSpeedMetersPerSecond: Double) {
-    init {
-        require(id.isNotEmpty() && distanceMeters.isFinite())
-        require(targetSpeedMetersPerSecond.isFinite() && targetSpeedMetersPerSecond >= 0.0)
-    }
-}
-
-data class MotionReferenceInput(val state: VehicleControlState,
+internal data class MotionReferenceInput(val state: VehicleControlState,
     val capabilities: VehicleControlCapabilities, val constraints: List<MotionReferenceConstraint>,
     val deltaSeconds: Double, val maximumControlDeltaSeconds: Double = deltaSeconds) {
     init {
@@ -26,13 +19,10 @@ data class MotionReferenceInput(val state: VehicleControlState,
     }
 }
 
-/** Operating accuracy is distinct from a hard protection judgement. */
-enum class OperatingPrecisionStatus { TRACKING, TARGET_UNREACHABLE, MODEL_UNAVAILABLE }
-
-data class ReferenceMotionSample(val speedMetersPerSecond: Double,
+internal data class ReferenceMotionSample(val speedMetersPerSecond: Double,
     val accelerationMetersPerSecondSquared: Double)
 
-data class ReferenceControlDecision(val command: VehicleControlCommand,
+internal data class ReferenceControlDecision(val command: VehicleControlCommand,
     val referenceSpeedMetersPerSecond: Double, val referenceAccelerationMetersPerSecondSquared: Double,
     val targetId: String?, val ordinaryCommandAdmissible: Boolean = true,
     val precisionStatus: OperatingPrecisionStatus = OperatingPrecisionStatus.TRACKING)
@@ -42,7 +32,7 @@ data class ReferenceControlDecision(val command: VehicleControlCommand,
  * joins the ordinary constant-deceleration branch continuously. Construction prepares grade
  * variants once; a decision translates a target distance, without simulating future ticks.
  */
-class NominalMotionReference private constructor(
+internal class NominalMotionReference private constructor(
     val operatingAccelerationMetersPerSecondSquared: Double,
     val operatingDecelerationMetersPerSecondSquared: Double,
     val stoppingReleaseJerkMetersPerSecondCubed: Double,
@@ -142,7 +132,7 @@ class NominalMotionReference private constructor(
     }
 }
 
-object ReferenceStrategyMode {
+internal object ReferenceStrategyMode {
     fun stoppingTarget(reference: NominalMotionReference, input: MotionReferenceInput,
         previousTargetId: String? = null, previousDistanceMeters: Double? = null): MotionReferenceConstraint? {
         if (previousTargetId != null && previousDistanceMeters != null) {

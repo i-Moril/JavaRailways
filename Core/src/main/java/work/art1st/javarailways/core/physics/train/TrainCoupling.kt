@@ -46,6 +46,28 @@ internal object TrainCoupling {
         val stationaryGeometryIdentity: Any = stationary.formationGeometryIdentity
     )
 
+    /** Rear-coupling entry policy over the same current physical observation and contact solver. */
+    fun inspectModeEntry(world: CoreWorld, approachingTrainId: String, stationaryTrainId: String,
+                         maximumGapMeters: Double): CouplingApproachInspection {
+        require(maximumGapMeters.isFinite() && maximumGapMeters >= 0.0) {
+            "maximum coupling gap must be finite and non-negative"
+        }
+        fun rejected(reason: String) = CouplingApproachInspection.Rejected(reason)
+        if (approachingTrainId == stationaryTrainId) return rejected("coupling requires two different trains")
+        val moving = world.getTrain(approachingTrainId) ?: return rejected("approaching train is absent")
+        val fixed = world.getTrain(stationaryTrainId) ?: return rejected("stationary train is absent")
+        if (moving.physicsSnapshot?.isStationary() != true || fixed.physicsSnapshot?.isStationary() != true)
+            return rejected("both trains must be stopped before entering coupling mode")
+        val request = CouplingApproachRequest(moving.id,
+            if (moving.isReversed) TrainEndSide.B else TrainEndSide.A,
+            fixed.id, if (fixed.isReversed) TrainEndSide.A else TrainEndSide.B)
+        return when (val inspection = inspectApproach(world, request)) {
+            is CouplingApproachInspection.Accepted -> if (inspection.proof.couplerGapMeters > maximumGapMeters)
+                rejected("coupler gap exceeds $maximumGapMeters metres") else inspection
+            is CouplingApproachInspection.Rejected -> inspection
+        }
+    }
+
     /** Same finite route support and rigid leading-car solve as collision preparation. No writes. */
     fun inspectApproach(world: CoreWorld, request: CouplingApproachRequest): CouplingApproachInspection {
         fun rejected(reason: String) = CouplingApproachInspection.Rejected(reason)
@@ -57,7 +79,7 @@ internal object TrainCoupling {
             return rejected("approach must use the operating head")
         val own = world.collisionEnvelope(moving.id) ?: return rejected("approach envelope is unavailable")
         val incoming = world.collisionEnvelope(fixed.id) ?: return rejected("stationary envelope is unavailable")
-        if (own.frame !== moving.publishedFrame || incoming.frame !== fixed.publishedFrame ||
+        if (own.frame !== moving.physicsSnapshot || incoming.frame !== fixed.physicsSnapshot ||
             own.frame.physicsEpoch != incoming.frame.physicsEpoch ||
             !own.dependencies.matches(moving) || !incoming.dependencies.matches(fixed))
             return rejected("coupling observation is stale")
@@ -90,7 +112,8 @@ internal object TrainCoupling {
                         canonical(segment.startArcLength), canonical(segment.endArcLength))
                 }
             CouplingApproachInspection.Accepted(CouplingApproachProof(request, own.frame, incoming.frame,
-                RailPositionSnapshot.capture(contact.head, contact.head.facing), path, protected,
+                RailPositionSnapshot.capture(contact.head, contact.head.facing),
+                own.ends.getValue(request.approachingEnd).gap(incoming.ends.getValue(request.stationaryEnd)), path, protected,
                 ApproachEvidence(world, moving, fixed, own, incoming, evidence, moving.headBogie,
                     checkNotNull(evidence.distanceTo(if (moving.headCar.isReversed)
                         contact.geometry.bogieBLocation else contact.geometry.bogieALocation)))))
@@ -104,13 +127,13 @@ internal object TrainCoupling {
     fun validateApproach(world: CoreWorld, proof: CouplingApproachProof): Boolean {
         if (!validateApproachGeometry(world, proof)) return false
         val evidence = proof.hostEvidence as? ApproachEvidence ?: return false
-        return evidence.approaching.publishedFrame === proof.approachingFrame &&
-            evidence.stationary.publishedFrame === proof.stationaryFrame
+        return evidence.approaching.physicsSnapshot === proof.approachingFrame &&
+            evidence.stationary.physicsSnapshot === proof.stationaryFrame
     }
 
     fun validateApproachGeometry(world: CoreWorld, proof: CouplingApproachProof): Boolean {
         val evidence = proof.hostEvidence as? ApproachEvidence ?: return false
-        val targetFrame = evidence.stationary.publishedFrame
+        val targetFrame = evidence.stationary.physicsSnapshot ?: return false
         return evidence.world === world && world.getTrain(evidence.approaching.id) === evidence.approaching &&
             world.getTrain(evidence.stationary.id) === evidence.stationary &&
             targetFrame.head == proof.stationaryFrame.head && targetFrame.tail == proof.stationaryFrame.tail &&
@@ -131,7 +154,7 @@ internal object TrainCoupling {
         if (publication.activeContinuations !== evidence.approachingEnvelope.activeContinuations) return false
         val moving = publication.trains.firstOrNull { it.trainId == proof.request.approachingTrainId } ?: return false
         val fixed = publication.trains.firstOrNull { it.trainId == proof.request.stationaryTrainId } ?: return false
-        return moving === evidence.approaching.publishedFrame && fixed === evidence.stationary.publishedFrame &&
+        return moving === evidence.approaching.physicsSnapshot && fixed === evidence.stationary.physicsSnapshot &&
             !moving.derailed && !fixed.derailed && !evidence.approaching.movementHeld && !evidence.stationary.movementHeld &&
             moving.reversed == proof.approachingFrame.reversed &&
             moving.cars.map { it.carId } == proof.approachingFrame.cars.map { it.carId } &&
@@ -149,6 +172,33 @@ internal object TrainCoupling {
         val remaining = evidence.contactBogieDistanceMeters - current
         check(remaining >= -COUPLER_CONTACT_EPSILON_METERS) { "approaching bogie already passed the contact target" }
         return minOf(requested, remaining.coerceAtLeast(0.0))
+    }
+
+    /** No synthetic movement or collision: only current exact physical contact can enter commit. */
+    fun completeContact(world: CoreWorld, proof: CouplingApproachProof):
+        work.art1st.javarailways.core.api.physics.train.CouplingContactCompletion {
+        fun rejected(reason: String) =
+            work.art1st.javarailways.core.api.physics.train.CouplingContactCompletion.Rejected(reason)
+        if (!validateApproachGeometry(world, proof)) return rejected("coupling contact geometry is stale")
+        val evidence = proof.hostEvidence as ApproachEvidence
+        val moving = evidence.approaching
+        val fixed = evidence.stationary
+        val own = world.collisionEnvelope(moving.id) ?: return rejected("approaching contact envelope is unavailable")
+        val incoming = world.collisionEnvelope(fixed.id) ?: return rejected("stationary contact envelope is unavailable")
+        if (own.frame !== moving.physicsSnapshot || incoming.frame !== fixed.physicsSnapshot ||
+            own.frame.physicsEpoch != incoming.frame.physicsEpoch ||
+            !own.dependencies.matches(moving) || !incoming.dependencies.matches(fixed) ||
+            !own.frame.isStationary() || !incoming.frame.isStationary())
+            return rejected("coupling contact requires two current stopped participants")
+        if (!own.ends.getValue(proof.request.approachingEnd).touches(incoming.ends.getValue(proof.request.stationaryEnd)) ||
+            own.bridge(proof.request.approachingEnd, incoming, proof.request.stationaryEnd) == null)
+            return work.art1st.javarailways.core.api.physics.train.CouplingContactCompletion.NotInContact
+        return try {
+            work.art1st.javarailways.core.api.physics.train.CouplingContactCompletion.Completed(
+                couple(moving, fixed, own.frame, incoming.frame, mapOf(moving to own, fixed to incoming)))
+        } catch (failure: CouplingRejectedException) {
+            rejected(checkNotNull(failure.message))
+        }
     }
 
     /** Collision-only owner transaction. The two input frames precede collision stabilization. */
@@ -187,7 +237,7 @@ internal object TrainCoupling {
         val stationary = beforeCollision.isStationary()
         val otherStationary = otherBeforeCollision.isStationary()
         admitCoupling(stationary || otherStationary) { "coupling requires a stationary participant before collision" }
-        check(publishedFrame.physicsEpoch == other.publishedFrame.physicsEpoch) { "coupling frames disagree" }
+        check(stagedFrame.physicsEpoch == other.stagedFrame.physicsEpoch) { "coupling frames disagree" }
         check((cars + other.cars).map { it.id }.toSet().size == cars.size + other.cars.size) {
             "coupling would duplicate a stable car identity"
         }
@@ -265,6 +315,7 @@ internal object TrainCoupling {
             if (decision.holdResultMovement) movementHold = master.installFormationMovementHold()
             world.applyPreparedOccupancy(occupancy)
             world.publishWorldFrame(prepared.structure.frame.physicsEpoch)
+            world.publishTrainFrame(prepared.structure.frame)
         } catch (failure: Throwable) {
             throw world.physicsCoordinator.stall("Collision coupling publication failed: train=${master.id}", failure)
         }
@@ -289,7 +340,7 @@ internal object TrainCoupling {
     internal fun hasConnectorContact(first: CoreTrain, second: CoreTrain,
                                      own: CollisionEnvelope, incoming: CollisionEnvelope,
                                      recordedTopologyValid: Boolean): Boolean {
-        if (!recordedTopologyValid || own.frame !== first.publishedFrame || incoming.frame !== second.publishedFrame) return false
+        if (!recordedTopologyValid || own.frame !== first.physicsSnapshot || incoming.frame !== second.physicsSnapshot) return false
         val current = own.ends.any { (a, firstEnd) -> incoming.ends.any { (b, secondEnd) ->
             firstEnd.touches(secondEnd) && own.bridge(a, incoming, b) != null &&
                 own.frame.displacementToward(a) + incoming.frame.displacementToward(b) > 0.0

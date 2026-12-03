@@ -528,6 +528,9 @@ internal class DefaultInfrastructureResourceService(
         override fun abortFormationChange(handle: FormationChangeHandle): FormationChangeResult =
             withAdmission(::formationUnavailable) { it.abortFormationChange(requester, handle) }
 
+        override fun completeCouplingContact(handle: FormationChangeHandle): FormationChangeResult =
+            withAdmission(::formationUnavailable) { it.completeCouplingContact(requester, handle) }
+
         override fun requestCouplingApproach(handle: FormationChangeHandle, intent: RouteResourceIntent): RouteAdmissionResult =
             withAdmission(::routeAdmissionUnavailable) { it.requestCouplingApproach(requester, handle, intent) }
 
@@ -539,6 +542,9 @@ internal class DefaultInfrastructureResourceService(
 
         override fun resumeFormationOutput(handle: FormationChangeHandle, outputGrantId: RouteGrantId): FormationChangeResult =
             withAdmission(::formationUnavailable) { it.resumeFormationOutput(requester, handle, outputGrantId) }
+
+        override fun finishFormationForManual(handle: FormationChangeHandle, outputGrantId: RouteGrantId): FormationChangeResult =
+            withAdmission(::formationUnavailable) { it.finishFormationForManual(requester, handle, outputGrantId) }
 
         override fun endGrant(grantId: RouteGrantId): Boolean =
             withAdmission({ false }) { it.endGrant(requester, grantId) }

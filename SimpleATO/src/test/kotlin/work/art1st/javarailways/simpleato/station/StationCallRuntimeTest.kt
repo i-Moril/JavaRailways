@@ -1,5 +1,7 @@
 package work.art1st.javarailways.simpleato.station
 
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
+import work.art1st.javarailways.core.physics.train.commitControllerForTest
 import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.AfterEach
@@ -9,8 +11,12 @@ import work.art1st.javarailways.core.physics.train.setControllerForTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import work.art1st.javarailways.basic.BasicWorldData
 import work.art1st.javarailways.basic.api.route.WayPoint
 import work.art1st.javarailways.basic.api.ato.snapshot.RouteSegmentSnapshot
@@ -49,11 +55,15 @@ import work.art1st.javarailways.simpleato.simpleAtoWorldData
 import work.art1st.javarailways.simpleato.testing.TestSimpleATOWorldDataRegistry
 import work.art1st.javarailways.core.api.physics.rail.ViewDirection
 import work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator
+import work.art1st.javarailways.core.physics.tick.PhysicsCoordinator
 import work.art1st.javarailways.core.physics.train.CoreTrain
 import work.art1st.javarailways.core.physics.train.createStraightRailFromSegments
 import work.art1st.javarailways.core.physics.train.createTrainWithConfig
 import work.art1st.javarailways.core.physics.train.onOwnerForTest
 import work.art1st.javarailways.core.util.AsyncTickTestSupport
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 
 class StationCallRuntimeTest {
     private val worldFixtures = mutableListOf<TestWorldFixture>()
@@ -91,6 +101,63 @@ class StationCallRuntimeTest {
         reactionTimeSeconds = 0.1,
         safetyDistanceMeters = 1.0
     )
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `ATO state and station notifications wait for world frame publication`(commitStep: Boolean) {
+        PhysicsCoordinator(1, automaticFallback = false).use { physics ->
+            val fixture = fixture("world-publication-$commitStep", physics = physics)
+            val ato = fixture.ato
+            val before = ato.publishedState
+            val readyToPublish = CountDownLatch(1)
+            val continuePublication = CountDownLatch(1)
+            physics.registerRailwayEpochProcessor { frame ->
+                if (frame.physicsEpoch == before.trainFrame.physicsEpoch + 1) {
+                    readyToPublish.countDown()
+                    check(continuePublication.await(5, TimeUnit.SECONDS))
+                }
+            }
+            val mission = ato.submitMission(AtoMissionRequest(
+                id = "tt/service", revision = 1L, origin = WayPointRef("A"),
+                points = listOf(AtoMissionPoint.Stop(WayPointRef("C")))
+            )) as AtoMissionSubmissionResult.Accepted
+            assertTrue(ato.submitStationCall(fixture.resolvedCall(1L, mission.mission)) is
+                StationCallSubmissionResult.Accepted)
+            physics.start()
+            val ticket = physics.stepSimulation(50.0)
+            try {
+                assertTrue(readyToPublish.await(5, TimeUnit.SECONDS))
+                assertSame(before.trainFrame, fixture.train.physicsSnapshot)
+                assertEquals(before, ato.publishedState)
+                assertTrue(ato.drainStationCallNotifications().isEmpty())
+
+                if (commitStep) {
+                    continuePublication.countDown()
+                    ticket.await()
+                    assertSame(fixture.train.physicsSnapshot, ato.currentTrainFrame)
+                    assertEquals(1L, ato.currentMission?.revision)
+
+                    physics.stepSimulation(50.0).await()
+                    val lastAtoPublication = ato.publishedState
+                    fixture.train.setControllerForTest(null)
+                    physics.stepSimulation(50.0).await()
+                    assertEquals(lastAtoPublication, ato.publishedState)
+                    assertEquals(
+                        listOf(StationCallNotificationType.APPROACHING),
+                        ato.drainStationCallNotifications().map(StationCallNotification::type)
+                    )
+                } else {
+                    physics.close()
+                    assertThrows(ExecutionException::class.java) { ticket.await() }
+                    assertSame(before.trainFrame, fixture.train.physicsSnapshot)
+                    assertEquals(before, ato.publishedState)
+                }
+                assertTrue(ato.drainStationCallNotifications().isEmpty())
+            } finally {
+                continuePublication.countDown()
+            }
+        }
+    }
 
     @Test
     fun `berth detector requires position and speed together`() {
@@ -219,12 +286,12 @@ class StationCallRuntimeTest {
         assertEquals(
             listOf(StationCallNotificationType.APPROACHING, StationCallNotificationType.BERTHED),
             notifications.map(StationCallNotification::type),
-            "speed=${fixture.train.speed} head=${fixture.train.head.location.arcLengthIn(ViewDirection.AB)} " +
+            "speed=${fixture.train.physicsSnapshotForTest.speedMetersPerSecond} head=${fixture.train.head.location.arcLengthIn(ViewDirection.AB)} " +
                 "berth=${fixture.berth.location.arcLengthIn(ViewDirection.AB)} " +
                 "stall=${fixture.world.simpleAtoWorldData.atoCoordinator.lastStall?.message}"
         )
-        assertEquals(0.0, fixture.train.speed)
-        val held = fixture.actuator.controlState(fixture.train.speed)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
+        val held = fixture.actuator.controlState(fixture.train.physicsSnapshotForTest.speedMetersPerSecond)
         assertTrue(held.lastCommand.brakeRatio > 0.0)
         assertTrue(held.actualBrakeRatio > 0.999999)
         assertTrue(held.devices.all { it.pressureKpa > 0.0 })
@@ -234,7 +301,7 @@ class StationCallRuntimeTest {
             fixture.berth.positionToleranceMeters
         )
         repeat(20) { fixture.tick() }
-        assertEquals(0.0, fixture.train.speed, 1.0e-9)
+        assertEquals(0.0, fixture.train.physicsSnapshotForTest.speedMetersPerSecond, 1.0e-9)
         assertTrue(fixture.ato.drainStationCallNotifications().isEmpty())
 
         fixture.ato.grantStationDeparture("call-1", 1L)
@@ -272,7 +339,7 @@ class StationCallRuntimeTest {
         assertTrue(fixture.ato.submitStationCall(resolved) is StationCallSubmissionResult.Accepted)
         fixture.ato.setMovementAuthority(1L, resolved.stoppingDistanceMeters)
 
-        val frame = fixture.train.publishedFrame
+        val frame = fixture.train.physicsSnapshotForTest
         val rail = fixture.train.head.location.rail
         val initialHeadArc = frame.head.arcLengthInAbMeters
         val stamp = RailwayStateStamp(
@@ -424,8 +491,8 @@ class StationCallRuntimeTest {
     }
 
     private fun fixture(id: String, railLength: Double = 120.0, originOverride: Double? = null,
-        berthOverride: Double? = null): Fixture {
-        val world = TestWorldFixture.create().also(worldFixtures::add).world
+        berthOverride: Double? = null, physics: PhysicsCoordinator? = null): Fixture {
+        val world = TestWorldFixture.create(physics).also(worldFixtures::add).world
         val coordinator = AtoWorldCoordinator("station-$id", reportSink = {})
         val data = BasicWorldData(safetyInterlock = coordinator.safetyInterlock)
         TestSimpleATOWorldDataRegistry.register(world, data, coordinator)
@@ -500,7 +567,7 @@ class StationCallRuntimeTest {
 
         fun tick(deltaMillis: Double = 50.0) {
             AsyncTickTestSupport.run { ato.tick(deltaMillis) }
-            ato.commit()
+            ato.commitControllerForTest()
         }
     }
 }

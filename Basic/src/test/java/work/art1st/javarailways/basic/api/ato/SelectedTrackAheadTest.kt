@@ -136,6 +136,12 @@ class SelectedTrackAheadTest {
             assertEquals(4.0, observed.getValue(other.head.ref).relativeSpeedMetersPerSecond)
             assertSame(signal, observed.getValue(signal.ref).railObject) // same-instance duplicate from store
             assertFalse(observed.containsKey(observer.head.ref))
+            val movingFrame = world.latestWorldFrame()
+            other.setControllerForTest(null)
+            assertSame(movingFrame, world.latestWorldFrame())
+            assertEquals(-3.0, observeTrackObjects(observer, path, store, 0.0, 3.0)
+                .getValue(other.head.ref).relativeSpeedMetersPerSecond)
+            other.setControllerForTest(controller)
             val observerWithOtherId = object : Train by observer { override val id = other.id }
             val byId = observeTrackObjects(observerWithOtherId, path, store, 0.0, 3.0)
             assertFalse(byId.containsKey(other.head.ref))

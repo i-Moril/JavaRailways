@@ -674,26 +674,12 @@ class WorldManager internal constructor(
 
         if (TrainDebugLog.enabled) {
             val debugLogNanos = measureNanoTime {
-                (railWorld as? CoreWorld)?.let { coreWorld ->
-                    coreWorld.allTrains.forEach { train ->
-                        train.cars.forEachIndexed { index, car ->
-                            TrainDebugLog.logRow(listOf(
-                                System.currentTimeMillis(), "physics", world.uid, train.id, index, car.id,
-                                train.speed, train.isDerailed, train.controller?.javaClass?.simpleName ?: "",
-                                train.head.location.rail.id, train.head.location.arcLength,
-                                train.head.location.position.x(), train.head.location.position.y(), train.head.location.position.z(),
-                                car.position.x(), car.position.y(), car.position.z(),
-                                car.direction.x(), car.direction.y(), car.direction.z(),
-                                car.normal.x(), car.normal.y(), car.normal.z(),
-                                car.bogieA.position.x(), car.bogieA.position.y(), car.bogieA.position.z(),
-                                car.bogieB.position.x(), car.bogieB.position.y(), car.bogieB.position.z(),
-                                car.bogieA.direction.x(), car.bogieA.direction.y(), car.bogieA.direction.z(),
-                                car.bogieB.direction.x(), car.bogieB.direction.y(), car.bogieB.direction.z(),
-                                null, null, null, null, null, null, null,
-                                "after_postTick_before_render"
-                            ))
-                        }
-                    }
+                val frame = railWorld.latestWorldFrame()
+                frame?.trains?.forEach { trainFrame ->
+                    val controllerName = railWorld.getTrain(trainFrame.trainId)?.controller?.javaClass?.simpleName.orEmpty()
+                    TrainDebugLog.logPhysicsSnapshot(
+                        "physics", railWorld, world.uid, trainFrame, controllerName, "after_postTick_before_render"
+                    )
                 }
             }
             phaseBreakdown["world:${world.name}:train_debug_log"] = debugLogNanos
@@ -979,7 +965,7 @@ internal fun consumePendingTrainFrames(
 ) {
     coreWorld.drainPublishedTrainFrames().forEach { queuedFrame ->
         val train = coreWorld.getTrain(queuedFrame.trainId) ?: return@forEach
-        val latestFrame = train.publishedFrame
+        val latestFrame = checkNotNull(train.physicsSnapshot)
         consume(train, latestFrame)
     }
 }
@@ -999,7 +985,7 @@ internal fun consumeTrainRenderFrames(
     }
     if (!refreshStationary) return
     coreWorld.allTrains.forEach { train ->
-        val frame = train.publishedFrame
+        val frame = checkNotNull(train.physicsSnapshot)
         val indices = frame.cars.indices.filter { index ->
             val car = train.cars[index]
             car !in dispatched && needsClock(car)

@@ -32,6 +32,13 @@ interface World : Extendable<Any> {
     val allTrains: Collection<Train>
 
     /**
+     * The latest complete immutable physics publication. Reads never wait for a running step.
+     * Keep one returned frame for queries involving multiple trains. A world implementation
+     * without frame publication returns null.
+     */
+    fun latestWorldFrame(): RailwayWorldFrameSnapshot? = null
+
+    /**
      * Current immutable physical-topology root.
      *
      * This non-blocking getter is safe from any thread. The returned value never changes, but it
@@ -49,6 +56,18 @@ interface World : Extendable<Any> {
         listener: work.art1st.javarailways.core.api.physics.rail.topology.RailTopologyChangeListener
     ): AutoCloseable = throw UnsupportedOperationException("world does not support topology transactions")
 
+    /**
+     * Runs one synchronous owner-local maintenance callback with physical frames suspended.
+     * Entry waits for this world's exact in-flight physics ticket; it never joins an owner task or
+     * waits on platform work. Requires the simulation owner and is not a physics-worker operation.
+     * Nested calls share the existing maintenance transaction; only its outermost successful exit
+     * publishes trains placed through [Train.teleport] together, without advancing the physics epoch.
+     * Callback failure restores unpublished teleports. A failed [Train.teleport] invalidates the
+     * transaction even if caught within [action]. Exiting the scope releases this maintenance pause.
+     */
+    fun <T> withPhysicsStalled(action: () -> T): T =
+        throw UnsupportedOperationException("world does not support stalled physics maintenance")
+
     /** Find a train by its world-unique player-assigned name; implementations may also accept an internal ID. */
     fun getTrain(name: String): Train?
 
@@ -62,6 +81,39 @@ interface World : Extendable<Any> {
     ): work.art1st.javarailways.core.api.physics.train.CouplingApproachInspection =
         work.art1st.javarailways.core.api.physics.train.CouplingApproachInspection.Rejected(
             "world does not support coupling approach inspection")
+
+    /**
+     * Checks entry into rear-coupling mode, using the approaching operating head and the target's
+     * operating tail. Both exact current trains must be stopped and the couplers must share a
+     * selected connected path. [maximumGapMeters] bounds Core's actual coupler gap in metres,
+     * independently of the solved head travel and raw leading-bogie travel to contact.
+     * Immediate, nonblocking, serialized simulation-owner call between physics frames. Rejection
+     * changes no train, direction, publication or movement authority. The accepted geometry remains
+     * process-local; the operating owner must obtain route/resource admission before movement.
+     */
+    fun inspectCouplingModeEntry(
+        approachingTrainId: String,
+        stationaryTrainId: String,
+        maximumGapMeters: Double
+    ): work.art1st.javarailways.core.api.physics.train.CouplingApproachInspection =
+        work.art1st.javarailways.core.api.physics.train.CouplingApproachInspection.Rejected(
+            "world does not support coupling-mode entry inspection")
+
+    /**
+     * Completes an already touching stopped pair through the same physical link transaction used
+     * for collision contact. Serialized simulation-owner call between frames, immediate and
+     * nonblocking. It validates this issuing world's current proof and exact connected couplers;
+     * a positive gap returns NotInContact without moving either source. Normal TrainLink decision
+     * guards, controller/extension preparation, occupancy publication and requested output fences
+     * remain authoritative. This method adds no route/resource permission and never moves a train
+     * into contact. Unexpected transaction failures retain the existing fail-closed error path.
+     */
+    @org.jetbrains.annotations.ApiStatus.Experimental
+    fun completeCouplingContact(
+        proof: work.art1st.javarailways.core.api.physics.train.CouplingApproachProof
+    ): work.art1st.javarailways.core.api.physics.train.CouplingContactCompletion =
+        work.art1st.javarailways.core.api.physics.train.CouplingContactCompletion.Rejected(
+            "world does not support stationary coupling contact completion")
 
     /** Rechecks an issuing-world proof on the same serialized owner; never refreshes stale proof. */
     fun validateCouplingApproach(

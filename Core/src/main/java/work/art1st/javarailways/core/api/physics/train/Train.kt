@@ -2,9 +2,10 @@ package work.art1st.javarailways.core.api.physics.train
 
 import org.jetbrains.annotations.ApiStatus
 import work.art1st.javarailways.core.api.control.TrainController
+import work.art1st.javarailways.core.api.physics.World
 import work.art1st.javarailways.core.api.physics.WorldElement
 import work.art1st.javarailways.core.api.physics.rail.RailInterval
-import work.art1st.javarailways.core.api.physics.rail.RailLocation
+import work.art1st.javarailways.core.api.physics.rail.RailPositionSnapshot
 import work.art1st.javarailways.core.api.util.Destroyable
 import work.art1st.javarailways.core.api.util.annotation.MainThread
 import work.art1st.javarailways.core.api.util.plugin.Extendable
@@ -14,8 +15,8 @@ import java.util.concurrent.Future
 /**
  * Ordered set of rigid cars moving along connected rails.
  *
- * Position and speed are published physics state. A platform renderer may commit the corresponding
- * visible entities later on its main thread.
+ * Read position, speed, and occupancy together from [physicsSnapshot]. A platform renderer may
+ * commit the corresponding visible entities later on its main thread.
  */
 interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExtension> {
     /** Stable runtime and persistence identity. */
@@ -29,7 +30,7 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
 
     /** Physical fixed-unit partition captured with the same immutable published frame. */
     val composition: TrainComposition
-        get() = requireNotNull(publishedFrame) { "Train composition requires a published frame" }.composition
+        get() = requireNotNull(physicsSnapshot) { "Train composition requires a published frame" }.composition
 
     /** Whether the operating direction is opposite to the stable [cars] order. */
     val isReversed: Boolean
@@ -37,9 +38,6 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
     /** Cars from the current operating head to tail, derived without introducing mutable state. */
     val operatingCars: List<Car>
         get() = if (isReversed) cars.asReversed() else cars
-
-    /** Published speed in metres per second; non-negative. */
-    val speed: Double
 
     /**
      * Current live controller binding, or null when none is installed. This constant-time identity
@@ -82,22 +80,48 @@ interface Train : WorldElement, Destroyable, Synchronizable, Extendable<TrainExt
     /** Number of cars. */
     val length: Int
 
-    /** Published location at the current head end. */
-    val headLocation: RailLocation
-
-    /** Published location at the current tail end. */
-    val tailLocation: RailLocation
-
-    /** Direction-independent conservative placement at the latest published epoch end, not its swept envelope. */
-    val occupiedRailIntervals: List<RailInterval>
+    /**
+     * This exact train's immutable record in its world's latest complete physics publication.
+     * Returns null when that publication does not include this train or the implementation
+     * does not publish frames. Capture the world frame once for a consistent multi-train query.
+     */
+    val physicsSnapshot: TrainFrameSnapshot? get() = null
 
     /**
-     * Latest immutable physical frame, or null when an implementation does not provide one.
-     * Core publishes a non-null frame even before alignment; its body traversal can initially be empty.
+     * Checks whether the complete train fits with its head at [target] along the selected rail path.
+     * Returns false if placement is impossible. Overlap with other trains is the caller's policy.
+     * Requires an active [World.withPhysicsStalled] scope for this train's world on its owner thread.
+     * Returns false if this train is no longer registered or already has a pending placement.
+     * This query changes no state and never waits for a physics step.
+     *
+     * @throws IllegalStateException outside the required scope or in a failed transaction.
      */
-    val publishedFrame: TrainFrameSnapshot? get() = null
+    fun canTeleport(target: RailPositionSnapshot): Boolean
 
-    /** Move along the selected rail path by [deltaS] metres. Called by the owning physics worker. */
+    /**
+     * Returns the immutable rail intervals the complete train would occupy with its head at [target],
+     * following the currently selected path. This is a read-only calculation in the same scope
+     * as [canTeleport]. A failed query leaves the maintenance transaction usable.
+     *
+     * @throws IllegalArgumentException if the train cannot be placed at [target].
+     * @throws IllegalStateException outside the required scope or in a failed transaction.
+     */
+    fun occupiedIntervalsAt(target: RailPositionSnapshot): List<RailInterval>
+
+    /**
+     * Places the complete train with its head at [target], following the currently selected path.
+     * The placement uses forward consist order, keeps each car's installed orientation, clears
+     * physical motion and derailment, and retains controller commands. No movement traversal is created.
+     * Requires the caller's [World.withPhysicsStalled] scope, whose outermost successful exit
+     * publishes the change. A failure invalidates unpublished teleports in the same transaction.
+     * Each train can be placed once per transaction.
+     *
+     * @throws IllegalArgumentException if the train cannot be placed at [target].
+     * @throws IllegalStateException outside the required scope or in a failed transaction.
+     */
+    fun teleport(target: RailPositionSnapshot)
+
+    /** Move along the selected rail path by [deltaS] metres during the owning controller's tick. */
     fun moveTrainForward(deltaS: Double)
 
     /**

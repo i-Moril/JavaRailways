@@ -15,23 +15,16 @@ physics Tick boundary
 → drain strict-monotonic revisions并激活
 worker
 → SimpleATO plan/constraints → Basic actuator/move/invariant
-Core complete train frames
-→ onPhysicsStatePublished写volatile value state/notifications
+Core staged train frames
+→ worker按本轮候选准备ATO结果和超速检查
+→ 世界提交后可查询同一轮物理与ATO结果
 main owner await exact PhysicsTicket success
 → publish RailwayObservation
 → 显式驱动world-local route-grant tail release（stable owner order，首个Stall即停止）
 → apply safety requests、drain frames、Dispatcher.tick(world)
 ```
 
-`RevisionedCommandQueue<C>`真实contract：`offer(revision,command): ACCEPTED|STALE`；`enqueue(command)`原子分配next revision；`drain()`返回immutable revision-ordered list。revision必须`>=0`且strictly greater；overflow fail。
-
-```kotlin
-if (revision <= latestAcceptedRevision) return CommandOfferResult.STALE
-pending.addLast(RevisionedCommand(revision, command))
-latestAcceptedRevision = revision
-```
-
-来源：`Basic/src/main/java/work/art1st/javarailways/basic/api/ato/command/RevisionedCommandQueue.kt`。Queue只安全传envelope，不使mutable payload线程安全。
+命令队列是 [SimpleATO 控制器的内部实现](../simpleato/controller-runtime.md#控制命令队列)。Basic 承接控制需求和动力学执行，不管理这三条队列。
 
 ## 控制器设备状态
 
@@ -92,24 +85,11 @@ fail-closed controller触发SimpleATO `AtoWorldCoordinator` Stall；该coordinat
 
 ## 项目内正确示例
 
-SimpleATO `AbstractATO`只在publication callback构造对外state：
-
-```kotlin
-final override fun onPhysicsStatePublished() {
-    publishedState = PublishedAtoState(
-        trainFrame = requireNotNull(train.publishedFrame),
-        lifetimeTravelDistanceMeters = activeLifetimeTravelDistanceMeters,
-        controllerState = capturePublishedControllerState()
-    )
-    afterPhysicsStatePublished()
-}
-```
-
-来源：`SimpleATO/src/main/kotlin/work/art1st/javarailways/simpleato/api/ato/AbstractATO.kt`。Core先发布完整train frame，再通知该hook；这里只持有该帧，不复制物理字段或用controller speed覆盖frame速度。它避免Dispatcher在worker计算中看到mission与geometry的混合版本。人工接管后的实时位置由Core当前帧提供，不能继续读已经脱离列车的旧ATO publication。
+Core 以本轮单车候选驱动 Basic 超速检查。候选可能先于公开快照一个物理步，检查器使用传入的完整物理值。等待成功票据后，宿主才向运行图和平台交付本轮状态及安全请求。ATO 的结果准备与读取详见[控制器规范](../simpleato/controller-runtime.md)。
 
 ## 必需测试与验证
 
-- `PhaseAFoundationTest.kt`：100 producers得到`0..99` revisions、stale rejection、defensive copy。
+- SimpleATO `RevisionedCommandQueueTest.kt`：并发提交分配连续版本，过期命令不改变队列。
 - SimpleATO `SimpleATOTest.kt`：tick后commit前published state不变，commit后mission revision/state同时更新。
 - SimpleATO `AtoPolicyTest.kt`：world Stall独立、first failure/reset和Basic interlock桥接。
 - Bukkit tick-order test：await exact ticket后才safety/frame/Dispatcher；failure无后续side effect。
@@ -117,6 +97,6 @@ final override fun onPhysicsStatePublished() {
 
 ```bash
 ./gradlew :Basic:test --tests '*PhaseAFoundationTest' --tests '*WorldSafetyInterlockTest'
-./gradlew :SimpleATO:test --tests '*AtoPolicyTest' --tests '*SimpleATOTest'
+./gradlew :SimpleATO:test --tests '*RevisionedCommandQueueTest' --tests '*AtoPolicyTest' --tests '*SimpleATOTest'
 ./gradlew :BukkitPlugin:test --tests '*WorldManager*' --tests '*BukkitThreadGuardBridgeTest'
 ```

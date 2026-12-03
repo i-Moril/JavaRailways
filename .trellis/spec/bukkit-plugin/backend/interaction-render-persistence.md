@@ -8,6 +8,27 @@
 - 嵌套配置的唯一有效条目与值快照归[Wand配置UI合同](./wand-config.md)。Dialog显示、触发按钮与回复捕获只消费`BuiltGroup.effectiveItems`，不能拼回原始子组items；初始值来自该构建的snapshot，不临时重读session。CR-041实现状态以该合同及审查记录为准。
 - 玩家文本使用 Adventure `Component` 和资源/locale owner；固定 enum/JSON token 不翻译。
 
+### 联挂入口与配置
+
+`/jr train couple <targetTrainId>` 只捕获驾驶座列车、controller 和 manual session 身份，
+在 `submitBetweenFrames` 中重新核对这些身份后调用 `World.couplingModes.enter`。
+seat vacate 和 player quit 撤销 pending token；physics owner 内不读取 Bukkit 玩家状态。
+成功消息表示模式已接受，真实联挂及进度归 SimpleATO coupling service；拒绝原样报告其领域原因。
+
+`config.yml` 的 `coupling.maximum-entry-gap-meters` 默认 `5.0`（有限非负米），
+`coupling.maximum-approach-speed-meters-per-second` 默认 `0.5`（有限正米/秒）。
+这是有明确默认值的配置新增字段，当前 reader 可直接读取缺省配置，不升 schema、不添加迁移或旧形状检测。
+production 把同一组设置注入普通 coupling runtime 和 dispatcher；隔离仿真从 live dispatcher 捕获这两个值。
+准入仍复用同一个 authenticated bound service 和 coherent observation supplier。
+
+普通联挂完成时，实际 output 仍在 Core movement hold 内，runtime 向 composition 回调两份原 source 实例。
+Bukkit 只退休这些实例对应的 pending acquisition 和 driver session/map；随后 runtime 解绑旧 controller 并完成 Basic 手动收尾。
+时刻表联挂复用同一回调，只退休被消费且没有继续持有实际输出控制器的来源 session，保留存活输出的手动驾驶员。
+不通过列车 ID 扫描其他世界。
+
+验证包括配置默认/合法值/非法类型与数值、Cloud route/末尾空 token 补全、console/player 参数边界、
+准确来源 session 退休及其他世界不变。真实 Folia 驾驶座交互与客户端联挂仍需单独验收。
+
 ### 列车稳定 ID 与显示名称（CURRENT）
 
 `/jr train create <type> <name>` 以创建时给定的名称作为既有 `train.id`，初始 `train.name` 相同；
@@ -140,7 +161,7 @@ worker的record比较、JSON编码、旧文件复制均为`O(render record count
 
 ## 渲染 pipeline
 
-- Core 发布 immutable `TrainFrameSnapshot`；`WorldManager` 在成功帧边界 drain 待刷新通知，按 train ID 解析当前实例并一次读取最新完整 `publishedFrame`。每个列车 stream 保留一个执行中的整列帧和一个最新待处理整列帧。执行帧按车厢目标 chunk 分组交给 region owner，所有组结束后才调度同列车的下一帧。region render code 不反向读取正在变化的 Core physics state。
+- Core 发布 immutable `TrainFrameSnapshot`；`WorldManager` 在成功帧边界 drain 待刷新通知，按 train ID 解析当前实例并一次读取最新完整 `physicsSnapshot`。每个列车 stream 保留一个执行中的整列帧和一个最新待处理整列帧。执行帧按车厢目标 chunk 分组交给 region owner，所有组结束后才调度同列车的下一帧。region render code 不反向读取正在变化的 Core physics state。
 - `RenderableFrameSnapshot.velocity`是world-space m/s；`CarExtension`只做`/20`转换为Bukkit blocks/tick。body和bogie都从各自同一frame velocity转换，禁止用train标量speed×模型direction重建车体速度，也禁止把bogie的m/s原样传给entity。
 - `DisplayRenderBackendFactory` 根据 config 选择 `NATIVE`/`ENTITYLIB`，backend-specific entity/packet 细节隐藏在 `render.backend`。
 - composite visual 显示顺序是 children before root passenger packet；隐藏顺序是 root before children。`CompositeModelVisibilityTest` 固定该 contract。
@@ -156,7 +177,7 @@ worker的record比较、JSON编码、旧文件复制均为`O(render record count
 ### Car frame runtime stream 与换属主（CURRENT）
 
 1. **范围与 owner**：Core拥有每个`CoreTrain`实例的process-local publication stream UUID及每节`CoreCar`的当前owner token；Bukkit只消费token并拥有per-car revision gate。该UUID不是train ID、physics epoch、schema version或持久化字段。
-2. **工作模型**：simulation owner原子drain本批mailbox通知，按通知的train ID解析当前实例，一次捕获其最新完整`publishedFrame`，把该实例UUID和同一帧的car值排入目标region。新offer留给下一批，不在处理后清空队列。region执行时只做car的原子owner-token比较，不读取live world train map或mutable cars list。
+2. **工作模型**：simulation owner原子drain本批mailbox通知，按通知的train ID解析当前实例，一次捕获其最新完整`physicsSnapshot`，把该实例UUID和同一帧的car值排入目标region。新offer留给下一批，不在处理后清空队列。region执行时只做car的原子owner-token比较，不读取live world train map或mutable cars list。
 3. **内部机制**：car唯一owner为`AtomicReference<CoreTrain?>`，stream proof从owner的UUID派生，公开`Car.train`读取同一归属；构造成功绑定，结构转移更新引用，`CoreWorld.removeTrain`按exact旧train实例CAS退休，不清除已转移cars。per-car gate只在owner匹配后才切换stream和记录revision，因此旧task不能在新stream已接受后把gate切回。返回train身份不授权region读取其mutable集合。
 4. **接口与数据**：`CoreTrain.publicationStreamId`和`CoreCar.isOwnedByPublicationStream`是Core implementation seam，不进入`core.api`或Bukkit add-on API。`PendingTrainFrame`持所属 Bukkit world、stream UUID、选定的完整`TrainFrameSnapshot`和同一帧的 car value/target 对，不持有旧`CoreTrain`或冗余train speed；revision从完整帧派生，平台速度由car frame本身提供。该完整帧沿`CarExtension.applyPublishedFrame`传至乘客呈现，不能在region或player回调重读更新的physics帧；乘客与车厢的具体提交顺序见[platform乘客移动](./passenger-movement.md)。
 5. **不变量与线程**：同一runtime train的UUID稳定且不同实例（含同ID重建/world reload）使用新UUID；同stream拒绝`revision <= latest`，换到当前owner的新stream可立即接受低revision。Core结构owner写token，任意region只原子读取；不得跨region遍历`CoreWorld.getTrain`或`CoreTrain.cars`证明ownership。

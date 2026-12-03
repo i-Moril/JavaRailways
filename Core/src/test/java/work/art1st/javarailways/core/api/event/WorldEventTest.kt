@@ -1,5 +1,6 @@
 package work.art1st.javarailways.core.api.event
 
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertSame
@@ -51,7 +52,7 @@ class WorldEventTest {
                                 PassSignalEvent(first, signal),
                                 DerailEvent(first, "fixture"),
                                 TrainSwitchDirectionEvent(first),
-                                TrainLinkEvent(first, second, TrainEndSide.A, TrainEndSide.B, 0.5, 0.0, first.publishedFrame.head, second.publishedFrame.head, second),
+                                TrainLinkEvent(first, second, TrainEndSide.A, TrainEndSide.B, 0.5, 0.0, first.physicsSnapshotForTest.head, second.physicsSnapshotForTest.head, second),
                                 TrainLinkSuccessEvent(first, second, first, second, TrainEndSide.A, TrainEndSide.B,
                                     first.cars.map { it.id }, second.cars.map { it.id }, false, false),
                                 TrainSplitEvent(first, first.cars.last().id, "separated"),

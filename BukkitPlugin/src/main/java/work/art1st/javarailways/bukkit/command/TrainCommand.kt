@@ -4,8 +4,12 @@ import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import org.joml.Vector3d
 import org.joml.Vector3dc
+import work.art1st.javarailways.simpleato.api.atp.acknowledgeAtp
+import work.art1st.javarailways.simpleato.api.atp.isAtpAcknowledgementRequired
 import work.art1st.javarailways.simpleato.controller.SimpleATO
 import work.art1st.javarailways.simpleato.simpleAtoWorldDataOrNull
+import work.art1st.javarailways.simpleato.api.coupling.CouplingModeEntryResult
+import work.art1st.javarailways.simpleato.api.coupling.couplingModes
 import work.art1st.javarailways.basic.control.RealisticManualController
 import work.art1st.javarailways.basic.basicWorldDataOrNull
 import work.art1st.javarailways.basic.safety.TrainSpeedProfile
@@ -25,8 +29,10 @@ import work.art1st.javarailways.bukkit.extension.train.renderer
 import work.art1st.javarailways.bukkit.extension.train.rendererOrNull
 import work.art1st.javarailways.bukkit.render.model.SeatModel
 import work.art1st.javarailways.bukkit.util.BukkitAsyncTasks
+import work.art1st.javarailways.bukkit.util.BukkitThreadGuardBridge
 import work.art1st.javarailways.bukkit.util.HeavyRailQueries
 import work.art1st.javarailways.bukkit.util.PlayerOperationGate
+import work.art1st.javarailways.bukkit.util.locationIn
 import work.art1st.javarailways.core.api.control.TrainController
 import work.art1st.javarailways.core.api.physics.World
 import work.art1st.javarailways.core.api.physics.train.Train
@@ -44,10 +50,12 @@ object TrainCommand {
     private val heavyOperationGate = PlayerOperationGate()
     // Seat events revoke requests before their owner-side operation runs; no Bukkit entity reads on physics.
     private val pendingAtpAcknowledgements = ConcurrentHashMap<UUID, Any>()
+    private val pendingCouplingEntries = ConcurrentHashMap<UUID, Any>()
 
     init {
         SeatModel.SeatInteractionListener.addDriverSeatVacatedHandler { player, train ->
             pendingAtpAcknowledgements.remove(player.uniqueId)
+            pendingCouplingEntries.remove(player.uniqueId)
             val controller = playerControllers[player.uniqueId] ?: return@addDriverSeatVacatedHandler
             if (controller.controlledTrain === train) {
                 controller.coast()
@@ -57,7 +65,7 @@ object TrainCommand {
 
     fun onCommand(sender: CommandSender, args: List<String>): Boolean {
         if (args.isEmpty()) {
-            sender.sendMessage("用法: /jr train <create|rename|key|anim|action|behavior|info|list|delete|sit|stand>")
+            sender.sendMessage("用法: /jr train <create|rename|key|anim|action|behavior|info|list|delete|sit|stand|couple>")
             return true
         }
 
@@ -69,6 +77,7 @@ object TrainCommand {
             "action" -> return handleAction(sender, args.drop(1))
             "behavior" -> return handleBehavior(sender, args.drop(1))
             "atp" -> return handleAtp(sender, args.drop(1))
+            "couple" -> return handleCouple(sender, args.drop(1))
             "info" -> return handleInfo(sender)
             "list" -> return handleList(sender)
             "delete" -> return handleDelete(sender, args.drop(1))
@@ -79,8 +88,50 @@ object TrainCommand {
         return true
     }
 
-    internal fun revokePendingAtpAcknowledgement(playerId: UUID) {
+    internal fun revokePendingControlRequests(playerId: UUID) {
         pendingAtpAcknowledgements.remove(playerId)
+        pendingCouplingEntries.remove(playerId)
+    }
+
+    /** Called by the standalone coupling owner before it releases the stopped output. */
+    internal fun retireCouplingControl(train: Train) {
+        playerControllers.entries.removeIf { (playerId, controller) ->
+            if (controller.controlledTrain !== train) false else {
+                revokePendingControlRequests(playerId)
+                true
+            }
+        }
+    }
+
+    private fun handleCouple(sender: CommandSender, args: List<String>): Boolean {
+        if (sender !is Player) { sender.sendMessage("此命令需要玩家执行"); return true }
+        if (args.size != 1) { sender.sendMessage("用法: /jr train couple <目标列车ID>"); return true }
+        val world = getPlayerWorld(sender) as? CoreWorld ?: return true
+        val train = findDrivenTrain(sender, world) ?: run {
+            sender.sendMessage("请先坐在驾驶座上"); return true
+        }
+        val expectedController = train.controller
+        val manager = BukkitPlugin.INSTANCE.trainControlManager
+        val expectedSession = manager.sessionFor(train)
+        val playerId = sender.uniqueId
+        val request = Any()
+        pendingCouplingEntries[playerId] = request
+        val targetId = args.single()
+        reportControllerOperation(sender, world.physicsCoordinator.submitBetweenFrames {
+            try {
+                check(pendingCouplingEntries[playerId] === request && world.getTrain(train.id) === train &&
+                    train.controller === expectedController && manager.sessionFor(train) === expectedSession) {
+                    "驾驶员或控制器已变化，请重新请求"
+                }
+                when (val result = world.couplingModes.enter(train.id, targetId)) {
+                    is CouplingModeEntryResult.Accepted -> listOf("已进入联挂模式：${train.id} → $targetId")
+                    is CouplingModeEntryResult.Rejected -> listOf("无法进入联挂模式：${result.detail}")
+                }
+            } finally {
+                pendingCouplingEntries.remove(playerId, request)
+            }
+        })
+        return true
     }
 
     private fun handleAtp(sender: CommandSender, args: List<String>): Boolean {
@@ -89,9 +140,9 @@ object TrainCommand {
         val train = findDrivenTrain(sender, world as? CoreWorld ?: return true) ?: run {
             sender.sendMessage("请先坐在驾驶座上"); return true
         }
-        val runtime = world.simpleAtoWorldDataOrNull?.controlRuntime ?: return true
+        world.simpleAtoWorldDataOrNull ?: return true
         when (args.firstOrNull()?.lowercase() ?: "status") {
-            "status" -> sender.sendMessage(if (runtime.isAcknowledgementRequired(train)) "ATP 制动保持中" else "ATP 正常")
+            "status" -> sender.sendMessage(if (train.isAtpAcknowledgementRequired()) "ATP 制动保持中" else "ATP 正常")
             "release" -> {
                 val manager = BukkitPlugin.INSTANCE.trainControlManager
                 val session = manager.sessionFor(sender)
@@ -109,7 +160,7 @@ object TrainCommand {
                             world.getTrain(train.id) === train && train.controller === controller &&
                             (if (session != null) manager.sessionFor(train) === session && session.playerId == playerId
                              else playerControllers[playerId] === controller)) { "驾驶员或控制器已变化，请重新请求" }
-                        if (runtime.acknowledge(train)) listOf("已请求解除 ATP；下一次安全检查通过且停车后解除")
+                        if (train.acknowledgeAtp()) listOf("已请求解除 ATP；下一次安全检查通过且停车后解除")
                         else listOf("没有可解除的 ATP 干预")
                     } finally { pendingAtpAcknowledgements.remove(playerId, request) }
                 })
@@ -341,17 +392,20 @@ object TrainCommand {
 
                 onFailure { coreWorld.basicWorldDataOrNull?.trainSpeedProfiles?.remove(train.id) }
                 publish()
+                val frame = checkNotNull(train.physicsSnapshot)
+                val head = checkNotNull(frame.head.locationIn(coreWorld))
+                val tail = checkNotNull(frame.tail.locationIn(coreWorld))
                 val messages = buildList {
                     add("创建列车成功: ${trainIdentityLabel(train)} (类型: $trainTypeName)")
                     add("手持通用列车钥匙坐在驾驶座上驾驶，可用 /jr train key 获取。")
-                    add("车厢数量: ${cars.size}")
-                    add("列车头部位置: ${formatVector(train.head.location.position)}")
-                    add("列车尾部位置: ${formatVector(train.tail.location.position)}")
-                    cars.forEachIndexed { index, car ->
+                    add("车厢数量: ${frame.cars.size}")
+                    add("列车头部位置: ${formatVector(head.position)}")
+                    add("列车尾部位置: ${formatVector(tail.position)}")
+                    frame.cars.forEachIndexed { index, car ->
                         add(
                             "车厢 ${index + 1}: model=${resourceVersion.composition[index]}, " +
-                                "center=${formatVector(car.position)}, " +
-                                "bogieA=${formatVector(car.bogieA.position)}, bogieB=${formatVector(car.bogieB.position)}"
+                                "center=${formatVector(car.state.positionVector())}, " +
+                                "bogieA=${formatVector(car.bogies[0].positionVector())}, bogieB=${formatVector(car.bogies[1].positionVector())}"
                         )
                     }
                 }
@@ -425,9 +479,11 @@ object TrainCommand {
             check(coreWorld.getTrain(train.id) === train && train.controller === expectedController &&
                 playerControllers[playerId] == null) { "列车或驾驶员控制状态已变化，请重试" }
             val (controlConfig, carControls) = resolveControlProfile(train)
+            val initialSpeedMetersPerSecond = if (train.movementHeld) 0.0 else expectedController?.speed ?: 0.0
             val controller = RealisticManualController(
                 train, controlConfig, carControls,
                 BukkitPlugin.INSTANCE.physicsConfig.track.gravityMetersPerSecondSquared,
+                initialSpeedMetersPerSecond = initialSpeedMetersPerSecond,
                 profileResolver = { car -> car.carRendererOrNull?.resolveCarControl() },
                 initialDeviceSource = train.controller as? work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
             )
@@ -497,7 +553,9 @@ object TrainCommand {
         if (handle == null) {
             sender.sendMessage("用法: /jr train handle <P1..P5|N|B1..B7|EB>")
             sender.sendMessage("当前手柄: ${controller.handle}")
-            sender.sendMessage("当前速度: ${"%.2f".format(controller.speed)} m/s")
+            val speed = controller.controlledTrain.physicsSnapshot?.speedMetersPerSecond
+            val speedLabel = speed?.let { "%.2f m/s".format(it) } ?: "暂无数据"
+            sender.sendMessage("当前速度: $speedLabel")
             sender.sendMessage("当前加速度: ${"%.3f".format(controller.acceleration)} m/s²")
             return true
         }
@@ -779,10 +837,23 @@ object TrainCommand {
         val controller = playerControllers[sender.uniqueId]
         val train = controller?.controlledTrain ?: nearestTrain
         if (train != null) {
+            val (frame, headMessages) = BukkitThreadGuardBridge.runInSimulationContext(train.world) {
+                val frame = train.physicsSnapshot
+                val headMessages = frame?.head?.let { position ->
+                    val head = position.locationIn(train.world) ?: return@let null
+                    val arc = head.arcLengthIn(position.facing)
+                    listOf(
+                        "车头: rail=${position.railId} s=${"%.2f".format(arc)} pos=${formatVector(head.position)}",
+                        "当前 rail 前向连接数: ${head.rail.getView(position.facing).nextRails.size}"
+                    )
+                }
+                frame to headMessages
+            }
             sender.sendMessage("=== 列车状态 ===")
             sender.sendMessage("列车: ${trainIdentityLabel(train)}")
             if (controller != null) {
-                sender.sendMessage("速度: ${"%.2f".format(controller.speed)} m/s")
+                val speedLabel = frame?.speedMetersPerSecond?.let { "%.2f m/s".format(it) } ?: "暂无数据"
+                sender.sendMessage("速度: $speedLabel")
                 sender.sendMessage("加速度: ${"%.3f".format(controller.acceleration)} m/s²")
                 sender.sendMessage("手柄: ${controller.handle}")
                 sender.sendMessage("制动建立: ${"%.2f".format(controller.brakeScale)}")
@@ -795,11 +866,9 @@ object TrainCommand {
             } else {
                 sender.sendMessage("控制器: 未连接")
             }
-            sender.sendMessage("脱轨: ${if (train.isDerailed) "是" else "否"}")
-            (train as? CoreTrain)?.let { coreTrain ->
-                sender.sendMessage("车头: rail=${coreTrain.head.location.rail.id} s=${"%.2f".format(coreTrain.head.location.arcLength)} pos=${formatVector(coreTrain.head.location.position)}")
-                sender.sendMessage("当前 rail 前向连接数: ${coreTrain.head.location.railView.nextRails.size}")
-            }
+            val derailedLabel = frame?.let { if (it.derailed) "是" else "否" } ?: "暂无数据"
+            sender.sendMessage("脱轨: $derailedLabel")
+            headMessages?.forEach(sender::sendMessage)
         }
     }
 

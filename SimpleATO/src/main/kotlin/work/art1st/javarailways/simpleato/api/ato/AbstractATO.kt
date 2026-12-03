@@ -4,7 +4,9 @@ import work.art1st.javarailways.basic.api.ato.CarDynamicsProfile
 import work.art1st.javarailways.basic.api.ato.TrainDynamicsProfile
 import work.art1st.javarailways.basic.api.ato.ControlDemand
 import work.art1st.javarailways.basic.api.ato.TrainActuator
-import work.art1st.javarailways.simpleato.control.*
+import work.art1st.javarailways.basic.api.ato.TrainConfigurationController
+import work.art1st.javarailways.basic.api.ato.VehicleControlCommand
+import work.art1st.javarailways.simpleato.control.RailwayControlRuntime
 import work.art1st.javarailways.simpleato.api.atp.AtpTarget
 import work.art1st.javarailways.simpleato.simpleAtoWorldDataOrNull
 import work.art1st.javarailways.basic.api.ato.snapshot.PerceptionSnapshot
@@ -19,21 +21,21 @@ import work.art1st.javarailways.basic.api.ato.DynamicsProfileSource
 import work.art1st.javarailways.core.api.physics.World
 import work.art1st.javarailways.core.api.physics.train.Train
 import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
-import work.art1st.javarailways.core.physics.rail.RailLocationWithFacing
 import work.art1st.javarailways.simpleato.api.constraint.AtoConstraint
 import work.art1st.javarailways.simpleato.api.constraint.ConstraintOwner
 
-/** Fixed ATO Tick boundary: plan, actuate, move, or freeze the world-local ATO subsystem. */
+/** Fixed ATO Tick boundary: plan and move, brake for a world Stall, or freeze a local failure. */
 abstract class AbstractATO(
     train: Train,
     world: World,
     protected val actuator: TrainActuator,
     safetyProfile: AtoSafetyProfile,
     protected val atoCoordinator: AtoWorldCoordinator
-) : TrainController(train) {
+) : TrainController(train), TrainConfigurationController {
     private val consistSafety = ControllerConsistState(safetyProfile)
     private val unboundControlRuntime by lazy { RailwayControlRuntime(atoCoordinator.worldId) }
-    protected val railwayControlRuntime: RailwayControlRuntime
+    @get:JvmSynthetic
+    internal val railwayControlRuntime: RailwayControlRuntime
         get() = world.simpleAtoWorldDataOrNull?.controlRuntime ?: unboundControlRuntime
     protected val safetyProfile: AtoSafetyProfile get() = consistSafety.value
 
@@ -64,7 +66,7 @@ abstract class AbstractATO(
      * @throws IllegalStateException if the actuator does not support configuration replacement.
      * @throws IllegalArgumentException if configuration preparation or safety validation rejects.
      */
-    fun prepareConfigurationChange(
+    final override fun prepareConfigurationChange(
         trainProfile: TrainDynamicsProfile,
         carProfiles: List<CarDynamicsProfile>
     ): List<PreparedControllerStateUpdate> {
@@ -84,6 +86,14 @@ abstract class AbstractATO(
         val controllerState: Any?
     )
 
+    private data class AtoPublication(
+        val lastCommitted: PublishedAtoState,
+        val prepared: PublishedAtoState? = null
+    ) {
+        fun visibleAt(committedEpoch: Long?): PublishedAtoState =
+            prepared?.takeIf { committedEpoch != null && it.trainFrame.physicsEpoch <= committedEpoch } ?: lastCommitted
+    }
+
     val world: World = world
 
     protected var lastTravelDistanceMeters: Double = 0.0
@@ -94,62 +104,93 @@ abstract class AbstractATO(
 
     private var activeLifetimeTravelDistanceMeters: Double = 0.0
     private var atoTick: Long = 0L
+    private var localFailureStall: AtoStallReport? = null
+
+    /** Physical frame at this controller's creation; released with its owning controller. */
+    val initialTrainFrame: TrainFrameSnapshot =
+        requireNotNull(train.physicsSnapshot) { "ATO requires a published frame for ${train.id}" }
 
     @Volatile
-    private var publishedState = PublishedAtoState(
-        trainFrame = requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" },
-        lifetimeTravelDistanceMeters = 0.0,
-        controllerState = null
+    private var publication = AtoPublication(
+        lastCommitted = PublishedAtoState(initialTrainFrame, 0.0, null)
     )
 
     val currentTrainFrame: TrainFrameSnapshot
-        get() = publishedState.trainFrame
-
-    /** Physical frame at this controller's creation; released with its owning controller. */
-    val initialTrainFrame: TrainFrameSnapshot = publishedState.trainFrame
+        get() = publishedAtoState().trainFrame
 
     val lifetimeTravelDistanceMeters: Double
-        get() = publishedState.lifetimeTravelDistanceMeters
+        get() = publishedAtoState().lifetimeTravelDistanceMeters
 
     protected val activeLifetimeTravelDistance: Double
         get() = activeLifetimeTravelDistanceMeters
 
     init {
-        railwayControlRuntime.prepare(train, actuator.controlCapabilities(train.speed))
+        railwayControlRuntime.prepare(train, actuator.controlCapabilities(train.controller?.speed ?: 0.0))
     }
 
     final override fun tick(deltaT: Double) {
         atoTick++
-        if (atoCoordinator.isStalled) {
-            freeze()
-            return
-        }
-
-        try {
-            val deltaTimeSeconds = deltaT * 0.001
-            processPendingCommands()
-            val demand = plan(deltaTimeSeconds)
-            validateBeforeMovement()
-            if (atoCoordinator.isStalled) {
+        val deltaTimeSeconds = deltaT * 0.001
+        if (!atoCoordinator.isStalled) {
+            localFailureStall = null
+            try {
+                if (tickWhileRunning(deltaTimeSeconds)) return
+            } catch (failure: Exception) {
+                stallLocally(failure)
                 freeze()
                 return
             }
-            if (deltaTimeSeconds <= 0.0) return
-            val command = railwayControlRuntime.automatic(train, actuator.controlState(activeSpeed),
-                actuator.controlCapabilities(activeSpeed), motionControlFrame(demand), deltaTimeSeconds, controlMissionRevision())
-            val step = actuator.step(activeSpeed, command, deltaTimeSeconds)
-            val distance = constrainMovementDistance(step.distanceMeters)
-            check(distance.isFinite() && distance >= 0.0 && distance <= step.distanceMeters) {
-                "controller movement boundary may only shorten the actuator step"
-            }
-            speed = step.speedMetersPerSecond
-            moveControlledTrain(distance, step.speedMetersPerSecond)
-            lastTravelDistanceMeters = distance
-            activeLifetimeTravelDistanceMeters += distance
-        } catch (failure: Exception) {
-            atoCoordinator.stall(createStallReport(failure))
-            freeze()
         }
+
+        // Emergency dynamics must reach Core's worker-failure path if they fail. Converting an
+        // unsafe braking result into a successful frozen epoch would conceal that failure.
+        if (localFailureStall != null && localFailureStall === atoCoordinator.lastStall) {
+            freeze()
+        } else {
+            localFailureStall = null
+            if (deltaTimeSeconds <= 0.0) return
+            if (railwayControlRuntime.isMovementHeld(train)) freeze()
+            else actuateAndMove(VehicleControlCommand.EMERGENCY_BRAKE, deltaTimeSeconds)
+        }
+    }
+
+    /** Returns false when a world Stall interrupts ordinary control before actuation. */
+    private fun tickWhileRunning(deltaTimeSeconds: Double): Boolean {
+        processPendingCommands()
+        if (atoCoordinator.isStalled) return false
+        val demand = plan(deltaTimeSeconds)
+        if (atoCoordinator.isStalled) return false
+        validateBeforeMovement()
+        if (atoCoordinator.isStalled) return false
+        if (deltaTimeSeconds <= 0.0) return true
+        if (railwayControlRuntime.isMovementHeld(train)) {
+            freeze()
+            return true
+        }
+        val command = railwayControlRuntime.automatic(train, actuator.controlState(activeSpeed),
+            actuator.controlCapabilities(activeSpeed), motionControlFrame(demand), deltaTimeSeconds, controlMissionRevision())
+        if (atoCoordinator.isStalled) return false
+        actuateAndMove(command, deltaTimeSeconds)
+        return true
+    }
+
+    private fun actuateAndMove(command: VehicleControlCommand, deltaTimeSeconds: Double) {
+        val step = actuator.step(activeSpeed, command, deltaTimeSeconds)
+        val distance = constrainMovementDistance(step.distanceMeters)
+        check(distance.isFinite() && distance >= 0.0 && distance <= step.distanceMeters) {
+            "controller movement boundary may only shorten the actuator step"
+        }
+        speed = step.speedMetersPerSecond
+        moveControlledTrain(distance, step.speedMetersPerSecond)
+        lastTravelDistanceMeters = distance
+        activeLifetimeTravelDistanceMeters += distance
+    }
+
+    private fun stallLocally(failure: Exception) {
+        atoCoordinator.stall(createStallReport(failure))
+        // The winning report identifies this incident even if another controller failed first.
+        // A reset followed by a new Stall must not keep this controller frozen for an old fault.
+        localFailureStall = atoCoordinator.lastStall
     }
 
     /** Publish mission/inspection readiness without advancing actuator history or physical motion. */
@@ -159,12 +200,15 @@ abstract class AbstractATO(
         // The last movement belongs to the pre-publication formation, never the new mission.
         lastTravelDistanceMeters = 0.0
         if (atoCoordinator.isStalled) return
+        localFailureStall = null
         try {
             processPendingCommands()
+            if (atoCoordinator.isStalled) return
             plan(deltaT * 0.001)
+            if (atoCoordinator.isStalled) return
             validateBeforeMovement()
         } catch (failure: Exception) {
-            atoCoordinator.stall(createStallReport(failure))
+            stallLocally(failure)
         } finally {
             speed = 0.0
             lastTravelDistanceMeters = 0.0
@@ -175,7 +219,11 @@ abstract class AbstractATO(
 
     protected abstract fun plan(deltaTimeSeconds: Double): ControlDemand
 
-    /** Adapters with route semantics override this; the generic controller owns only its demand. */
+    /**
+     * Supply the complete control input for this step. The default maps [demand] to a speed
+     * reference and uses a separate vehicle maximum speed target for ATP. An override can replace
+     * both target lists, the gradient and the unavailable reason by returning its own frame.
+     */
     protected open fun motionControlFrame(demand: ControlDemand): TrainControlFrame = TrainControlFrame(
         listOf(MotionReferenceConstraint("planner/demand", 0.0, demand.targetSpeedMetersPerSecond)),
         listOf(AtpTarget("vehicle/maximum", 0.0, actuator.maximumSpeedMetersPerSecond)),
@@ -184,8 +232,11 @@ abstract class AbstractATO(
     protected open fun controlMissionRevision(): Long? = null
 
     /** Refresh a routed manual transfer using current geometry, without integrating motion. */
-    protected fun refreshTransferredProtection(deltaSeconds: Double): TrainControlFrame {
-        speed = train.speed
+    @JvmSynthetic
+    internal fun refreshTransferredProtection(deltaSeconds: Double): TrainControlFrame {
+        // Use the installed manual controller's speed at this control boundary, including its
+        // initial buffer state before the first manually controlled physics step commits.
+        speed = train.controller?.speed ?: 0.0
         lastTravelDistanceMeters = 0.0
         processPendingCommands()
         val demand = plan(deltaSeconds)
@@ -207,20 +258,29 @@ abstract class AbstractATO(
         lastTravelDistanceMeters = 0.0
     }
 
-    final override fun onPhysicsStatePublished() {
-        publishedState = PublishedAtoState(
-            trainFrame = requireNotNull(train.publishedFrame) { "ATO requires a published frame for ${train.id}" },
-            lifetimeTravelDistanceMeters = activeLifetimeTravelDistanceMeters,
-            controllerState = capturePublishedControllerState()
+    final override fun preparePhysicsStepPublication(frame: TrainFrameSnapshot) {
+        publication = AtoPublication(
+            lastCommitted = publishedAtoState(),
+            prepared = PublishedAtoState(
+                trainFrame = frame,
+                lifetimeTravelDistanceMeters = activeLifetimeTravelDistanceMeters,
+                controllerState = captureControllerStateForPublication(frame)
+            )
         )
-        afterPhysicsStatePublished()
     }
 
-    protected open fun capturePublishedControllerState(): Any? = null
+    /**
+     * Capture an immutable controller result on the physics worker. [frame] is this step's
+     * candidate physical frame. The result becomes visible when the world publishes the step.
+     */
+    protected open fun captureControllerStateForPublication(frame: TrainFrameSnapshot): Any? = null
 
-    protected open fun afterPhysicsStatePublished() = Unit
-
-    protected fun publishedAtoState(): PublishedAtoState = publishedState
+    protected fun publishedAtoState(): PublishedAtoState {
+        // The worker writes the pair before Core can commit its world epoch. Take the pair first,
+        // so a reader can select a matching immutable result even while the next step starts.
+        val captured = publication
+        return captured.visibleAt(world.latestWorldFrame()?.physicsEpoch)
+    }
 
     private fun createStallReport(failure: Exception): AtoStallReport = AtoStallReport(
         worldId = atoCoordinator.worldId,
@@ -230,7 +290,7 @@ abstract class AbstractATO(
         message = failure.message,
         stackTrace = failure.stackTraceToString(),
         initialTrain = initialTrainFrame,
-        currentTrain = train.publishedFrame,
+        currentTrain = train.physicsSnapshot,
         route = latestRouteSnapshot,
         perception = latestPerceptionSnapshot,
         constraints = constraintSnapshot()

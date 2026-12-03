@@ -58,11 +58,7 @@ SimpleATO自动/手动路径消费同一入口，把结果接入普通参考与A
 effective CURVE/SUBGRADE最小值，单位m/s；null表示没有有限限制。它只做一次metadata读取，不重新计算几何、
 捕获frame、遍历路径、缓存或改变持久化格式；返回标量不随后续metadata改变。复杂度为O(1)查找加既有限速项最小值计算。
 
-同包`nativeHeadSpeedLimitContext(train)`在调用时只读一次live `train.headLocation`，返回原Core API rail及物理facing，
-不查询metadata或published frame。SimpleATO在前视及restriction更新之后调用，继续仅在首次、rail ID变化或facing变化时
-读取单轨限制；不得为了去除internal type而改用本轮更早捕获的frame或增加每tick metadata读取。
-不提供物理facing时保留原`SimpleATO requires a facing-aware train head location`异常，底层getter失败原样传播。
-context中的rail仍是live引用，只允许原owner阶段使用，不作为跨线程位置快照。两项查询不注册owner、不调度或授予资源。
+SimpleATO 在前视及限制更新之后从控制器读取一次实际 `headRailView`。视图提供轨道引用和朝向，首次调用、轨道 ID 变化或朝向变化时才查询单轨限速。该引用在原控制阶段使用。面向同步观察的车头位置由 `Train.physicsSnapshot.head` 提供。
 
 `basic.api.rail.OperationalSpeedLimitTransition : RailObject`由既有`OperationalSpeedLimitSignal`直接实现，
 不包装或更换对象身份。`speedLimitMetersPerSecond`仍在getter调用时读取转换结果，null表示解除此前转换上限；
@@ -88,7 +84,7 @@ data class DerailRequest(
 )
 ```
 
-`SpeedSafetyMonitor.Config(derailEnabled:Boolean,toleranceMetersPerSecond>=0,graceTicks>0)`。process distinct trains可并行；same/older epoch不重复计grace；threshold取frame所有swept spans最小值并加train curve offset后受subgrade约束。
+`SpeedSafetyMonitor.Config(derailEnabled:Boolean,toleranceMetersPerSecond>=0,graceTicks>0)`。`process(frame: TrainFrameSnapshot)` 由 worker 接收正在准备的物理步的单车候选，并行处理不同列车。同一轮或更早的输入不重复计数。阈值取候选中列车扫过区间的最小值，应用车组曲线偏移并受路基条件限制。
 
 | 条件 | worker result | main apply |
 | --- | --- | --- |
@@ -105,7 +101,7 @@ Monitor从完整swept spans取最严格threshold：
 
 ```kotlin
 val derailSpeed = frame.sweptSpans.asSequence()
-    .mapNotNull { span -> effectiveCurveDerailSpeed(train.id, span.railId) }
+    .mapNotNull { span -> effectiveCurveDerailSpeed(frame.trainId, span.railId) }
     .minOrNull()
     ?: return TrainState(epoch, 0)
 ```

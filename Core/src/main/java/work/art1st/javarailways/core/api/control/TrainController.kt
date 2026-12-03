@@ -3,7 +3,9 @@ package work.art1st.javarailways.core.api.control
 import work.art1st.javarailways.core.api.util.tick.Synchronizable
 import work.art1st.javarailways.core.api.util.tick.TickProfiled
 import work.art1st.javarailways.core.api.util.tick.TickingObject
+import work.art1st.javarailways.core.api.physics.rail.RailView
 import work.art1st.javarailways.core.api.physics.train.Train
+import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 import work.art1st.javarailways.core.api.physics.train.Car
 import org.jetbrains.annotations.ApiStatus
 import work.art1st.javarailways.core.physics.train.CoreTrain
@@ -31,7 +33,7 @@ abstract class TrainController(
     private val speedBuffer = CommitBuffer(0.0)
     private var speedDirty: Boolean = false
 
-    /** Published speed in metres per second. The setter is available to controller subclasses. */
+    /** Controller speed buffer in metres per second. Read [Train.physicsSnapshot] for world-committed speed. */
     var speed: Double
         get() = speedBuffer.get()
         protected set(value) {
@@ -40,7 +42,24 @@ abstract class TrainController(
         }
 
     protected val activeSpeed: Double
+        get() = speedForPhysics
+
+    internal val speedForPhysics: Double
         get() = if (speedDirty) speedBuffer.getActive() else speedBuffer.get()
+
+    /**
+     * The live rail view from this Core train's operating head location buffer. Sample this
+     * during the worker's control calculation when using live rail metadata or continuations.
+     *
+     * @throws IllegalStateException if the controlled train is not a Core train.
+     */
+    protected val headRailView: RailView
+        get() {
+            val controlledTrain = train as? CoreTrain
+                ?: error("Reading the live head rail view requires a Core train")
+            return controlledTrain.head.location.railView
+        }
+
     private val reverseRequestLock = Any()
     private var pendingReverseRequests = 0
     private var pendingReverse: CompletableFuture<Unit>? = null
@@ -148,27 +167,30 @@ abstract class TrainController(
     }
 
     /** Core-only buffer flip, serialized with coordinator close; does not invoke extension hooks. */
-    internal fun publishPhysicsBuffers() {
+    internal fun publishPhysicsSpeed() {
         if (speedDirty) {
             speedBuffer.commit()
             speedDirty = false
         }
-        (train as? CoreTrain)?.publishPhysicsState()
     }
 
-    /** Runs outside coordinator publication locks, after the complete train frame is published. */
-    internal fun notifyPhysicsStatePublished() = onPhysicsStatePublished()
+    internal fun preparePhysicsStepResult(frame: TrainFrameSnapshot) = preparePhysicsStepPublication(frame)
 
-    /** Publishes controller-owned value state only after the complete physical frame is available. */
-    protected open fun onPhysicsStatePublished() = Unit
+    /**
+     * Prepare controller-owned values after this train's work for the step, including frozen
+     * steps. Runs on a physics worker and can run concurrently with other trains. [frame] is
+     * this train's complete candidate. Make prepared values observable through the successful
+     * world publication only. The hook must not mutate physical state.
+     */
+    protected open fun preparePhysicsStepPublication(frame: TrainFrameSnapshot) = Unit
 
-    /** Explicit publication uses the same frame-before-notification order as a physics epoch. */
+    /** Commit physical state in an explicit between-frames owner operation. */
     override fun commit() {
+        (train as? CoreTrain)?.world?.physicsCoordinator?.ensureBetweenFrames("TrainController.commit")
         if (speedDirty) {
             speedBuffer.commit()
             speedDirty = false
         }
         train.commit()
-        notifyPhysicsStatePublished()
     }
 }

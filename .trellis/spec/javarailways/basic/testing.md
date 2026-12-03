@@ -49,7 +49,7 @@ val revisions = queue.drain().map { it.revision }
 assertEquals((0L until 100L).toList(), revisions)
 ```
 
-来源：`Basic/src/test/java/work/art1st/javarailways/basic/api/ato/PhaseAFoundationTest.kt`。它验证多producer的contract，而不是依赖thread scheduling顺序。
+来源：`SimpleATO/src/test/kotlin/work/art1st/javarailways/simpleato/controller/RevisionedCommandQueueTest.kt`。断言的是多生产者提交后的完整队列顺序，和各线程何时被调度无关。
 
 ## 禁止实现
 

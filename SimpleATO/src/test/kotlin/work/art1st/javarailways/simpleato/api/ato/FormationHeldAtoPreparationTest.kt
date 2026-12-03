@@ -1,5 +1,6 @@
 package work.art1st.javarailways.simpleato.api.ato
 
+import work.art1st.javarailways.core.physics.train.physicsSnapshotForTest
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -41,7 +42,7 @@ class FormationHeldAtoPreparationTest {
                     }
                     val ato = SimpleATO(train, world, actuator, profile) { 0.0 }
                     train.setControllerForTest(ato)
-                    val anchor = train.publishedFrame.head
+                    val anchor = train.physicsSnapshotForTest.head
                     val origin = AtoMissionOrigin.FormationOutput("split", "FIRST", anchor)
                     val mission = AtoMission("onward", 1, origin,
                         listOf(AtoMissionLeg(0, AtoMissionPoint.Stop(WayPointRef("target")),
@@ -59,13 +60,13 @@ class FormationHeldAtoPreparationTest {
                         assertInstanceOf(work.art1st.javarailways.core.api.physics.train.FormationMovementHoldRestoration.Accepted::class.java,
                             world.restoreFormationMovementHold(train.id, train.cars.map { it.id })).hold
                     }
-                    val stopped = train.publishedFrame
+                    val stopped = train.physicsSnapshotForTest
                     physics.start()
                     repeat(2) { physics.stepSimulation(50.0).await() }
                     assertEquals(0, steps)
                     assertEquals(0, freezes, "held preparation must not mutate actuator braking history even on failure")
-                    assertEquals(stopped.head, train.publishedFrame.head)
-                    assertEquals(stopped.tail, train.publishedFrame.tail)
+                    assertEquals(stopped.head, train.physicsSnapshotForTest.head)
+                    assertEquals(stopped.tail, train.physicsSnapshotForTest.tail)
                     assertEquals(0.0, ato.speed)
                     assertEquals(0.0, ato.lifetimeTravelDistanceMeters)
                     assertEquals(stale, coordinator.isStalled, coordinator.lastStall.toString())
@@ -78,7 +79,7 @@ class FormationHeldAtoPreparationTest {
                         world.onOwnerForTest { assertTrue(world.releaseFormationMovementHold(hold)) }
                         physics.stepSimulation(50.0).await()
                         assertEquals(1, steps)
-                        assertTrue(train.publishedFrame.head != stopped.head)
+                        assertTrue(train.physicsSnapshotForTest.head != stopped.head)
                     }
                 } finally { TestSimpleATOWorldDataRegistry.unregister(world) }
             }

@@ -1,11 +1,11 @@
 package work.art1st.javarailways.core.physics.tick
 
-import work.art1st.javarailways.core.physics.train.CoreTrain
+import work.art1st.javarailways.core.api.physics.train.TrainFrameSnapshot
 
-/** Physics-owned extension point evaluated after immutable train frames are published for an epoch. */
+/** First-party physics processor for immutable candidate train frames before world publication. */
 interface PublishedTrainFrameProcessor {
     /** Called concurrently for distinct trains; one train is processed at most once per epoch. */
-    fun process(train: CoreTrain, physicsEpoch: Long)
+    fun process(frame: TrainFrameSnapshot)
 
     /** Called once on the physics coordinator after every train has been processed. */
     fun completeEpoch(liveTrainIds: Set<String>, physicsEpoch: Long)

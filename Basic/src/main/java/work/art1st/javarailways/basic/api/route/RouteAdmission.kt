@@ -203,8 +203,10 @@ sealed interface RouteGrantReversalResult {
 /**
  * World-local owner-thread entry point for generic route-resource admission.
  *
- * Every call is immediate and non-blocking. A call may start provider preparation and return
- * [RouteAdmissionResult.Pending], but it must not wait on device animation or another thread.
+ * Calls run synchronously on the world owner. On a live railway world, entering the boundary
+ * between physics frames may wait for the current frame to finish. Once there, a request can
+ * start device preparation and return [RouteAdmissionResult.Pending]. Inspect that handle with
+ * [progress] to observe completion without waiting for the device animation.
  * Pending handles and grants belong to this service instance and remain process-local. The host
  * owns live claims and their release lifecycle even if the requesting plugin is disabled; these
  * API values themselves provide no persistence or restart recovery.
@@ -212,8 +214,8 @@ sealed interface RouteGrantReversalResult {
 interface RouteResourceAdmissionService {
     /**
      * Atomically retains the exact stopped source grants for one fixed formation event. Does not
-     * move trains, create contact permission or publish output movement authority. Immediate
-     * owner-thread call; unsupported service implementations explicitly reject.
+     * move trains, create contact permission or publish output movement authority.
+     * Unsupported service implementations explicitly reject.
      */
     @MainThread
     fun prepareFormationChange(intent: FixedFormationChangeIntent): FormationChangeResult =
@@ -281,7 +283,7 @@ interface RouteResourceAdmissionService {
      * unrouted manual control. The exact actual body must already be bound at zero forward
      * authority. No departure preparation, movement or output delta may have started.
      *
-     * Immediate owner-thread call: the host keeps the structural movement fence until every
+     * The host keeps the structural movement fence until every
      * event-owned reservation and admission state has ended, then releases that exact fence.
      * Core's published physical occupancy remains live throughout. This grants no new route.
      */

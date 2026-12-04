@@ -27,6 +27,7 @@ BukkitPlugin.onEnable
 `SimpleATOPlugin`只是Core扩展槽身份，不是Bukkit插件。`PluginRegistry`在同一JVM生命周期重启时
 按实现类复用slot并替换旧实例，因此adapter每次安装创建当前实例，然后把完全相同的实例同时
 发布给`SimpleATOPlugin.INSTANCE`和registry。任何Core world创建都必须发生在此步骤之后。
+宿主保存 `install()` 返回的注册句柄，待所属世界停止后关闭它。旧句柄只能注销该次安装的实例。
 
 当前模块还拥有SimpleATO的ATO stall诊断文件适配，消费SimpleATO拥有的
 `AtoStallReport`，把报告写入主插件提供的数据目录。独立库存Depot reset及其诊断已撤除，摆位遵循时刻表initialPositions。world composition、通用车辆

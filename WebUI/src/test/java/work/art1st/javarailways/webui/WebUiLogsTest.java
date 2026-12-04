@@ -71,6 +71,28 @@ class WebUiLogsTest {
             assertEquals(200, get(client, base + "/api/v1/logs?source=webui-errors", cookie).statusCode());
         } finally { app.stop(); bridge.stop(0); }
     }
+    @Test void localLogIoFailuresIdentifyTheLogOnBothRoutes() throws Exception {
+        var mapper = new ObjectMapper();
+        var sessions = new WebUiSessions(Duration.ofMinutes(30));
+        var session = sessions.create(mapper.createObjectNode().put("playerId", "p").put("worldId", "world"));
+        Files.createDirectories(root.resolve("logs/errors.log.1"));
+        var config = new WebUiConfig(URI.create("http://127.0.0.1:1/"), "secret", root.resolve("drafts"),
+                "127.0.0.1", false, 0, 4096, Duration.ofSeconds(1));
+        Javalin app = new WebUiApplication(config, mapper, sessions).createApp().start(0);
+        try {
+            var client = HttpClient.newHttpClient();
+            String logs = "http://127.0.0.1:" + app.port() + "/api/v1/logs";
+            for (String suffix : java.util.List.of("/sources", "?source=webui-errors")) {
+                var response = get(client, logs + suffix, WebUiSessions.COOKIE_NAME + "=" + session.id());
+                assertEquals(502, response.statusCode());
+                var body = mapper.readTree(response.body());
+                assertEquals("LOG_UNAVAILABLE", body.path("code").asText());
+                assertEquals("WebUI error log is unavailable", body.path("error").asText());
+                java.util.UUID.fromString(body.path("requestId").asText());
+            }
+        } finally { app.stop(); }
+    }
+
     private HttpResponse<String> get(HttpClient client, String url, String cookie) throws Exception {
         return client.send(HttpRequest.newBuilder(URI.create(url)).header("Cookie", cookie).GET().build(), HttpResponse.BodyHandlers.ofString());
     }

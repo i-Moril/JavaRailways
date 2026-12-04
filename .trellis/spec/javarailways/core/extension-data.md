@@ -8,7 +8,7 @@
 
 ## Owner、真实签名与三种identity
 
-`PluginRegistry`是process-wide startup registry：同implementation class重注册复用slot并替换instance，新class追加；无unregister/discovery。`Plugin.identifier: Int`仅runtime list index。
+`PluginRegistry` 按实现类名分配进程内的扩展槽。同类重注册复用槽位并替换活动实例，新类追加槽位。宿主停止后，`unregister(owner)` 仅撤销该实例的登记并保留槽位。`Plugin.identifier: Int` 是运行时槽位索引。
 
 ```kotlin
 interface Extension<T> {

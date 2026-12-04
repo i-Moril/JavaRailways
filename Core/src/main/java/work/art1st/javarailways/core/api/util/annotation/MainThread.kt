@@ -1,7 +1,8 @@
 package work.art1st.javarailways.core.api.util.annotation
 
 /**
- * Declares that a platform main thread must own the annotated operation.
+ * The operation requires the railway host's main or simulation owner context.
+ * On Folia, callers accessing an entity or region must also own that entity or region.
  *
  * This annotation is documentation only; callers must arrange scheduling themselves. Selected
  * implementations additionally enforce the contract with

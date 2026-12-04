@@ -11,9 +11,11 @@ import work.art1st.javarailways.simpleato.SimpleATOPlugin
  * the same startup phase as before the module split.
  */
 object SimpleATOBukkitModule {
-    fun install() {
+    /** Close the returned registration after this host's worlds have stopped. */
+    fun install(): AutoCloseable {
         val plugin = SimpleATOPlugin(0)
         SimpleATOPlugin.INSTANCE = plugin
         PluginRegistry.register(plugin)
+        return AutoCloseable { PluginRegistry.unregister(plugin) }
     }
 }

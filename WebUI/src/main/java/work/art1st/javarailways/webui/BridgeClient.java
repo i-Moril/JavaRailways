@@ -32,7 +32,7 @@ final class BridgeClient {
     Response get(String path) throws IOException, InterruptedException { return send("GET", path, null); }
     Response post(String path, JsonNode payload) throws IOException, InterruptedException { return send("POST", path, payload); }
     Response simulate(String path, JsonNode payload) throws IOException, InterruptedException {
-        return send("POST", path, payload, Duration.ofMillis(simulationExecutionTimeoutMillis(payload)).plus(config.requestTimeout()));
+        return send("POST", path, payload, Duration.ofMillis(simulationExecutionTimeoutMillis(payload)).plus(config.requestTimeout()), null);
     }
     static long simulationExecutionTimeoutMillis(JsonNode payload) {
         JsonNode value = payload == null ? null : payload.get("executionTimeoutMillis");
@@ -43,17 +43,21 @@ final class BridgeClient {
         return value.longValue();
     }
     Response put(String path, JsonNode payload) throws IOException, InterruptedException { return send("PUT", path, payload); }
+    Response put(String path, JsonNode payload, String ifMatch) throws IOException, InterruptedException {
+        return send("PUT", path, payload, config.requestTimeout(), ifMatch);
+    }
     Response delete(String path, JsonNode payload) throws IOException, InterruptedException { return send("DELETE", path, payload); }
 
     private Response send(String method, String path, JsonNode payload) throws IOException, InterruptedException {
-        return send(method, path, payload, config.requestTimeout());
+        return send(method, path, payload, config.requestTimeout(), null);
     }
 
-    private Response send(String method, String path, JsonNode payload, Duration timeout) throws IOException, InterruptedException {
+    private Response send(String method, String path, JsonNode payload, Duration timeout, String ifMatch) throws IOException, InterruptedException {
         if (config.bridgeToken().isBlank()) throw new IllegalStateException("Bukkit bridge token is not configured");
         URI target = config.bridgeUrl().resolve(path.startsWith("/") ? path.substring(1) : path);
         HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(timeout)
                 .header("Authorization", "Bearer " + config.bridgeToken()).header("Accept", "application/json");
+        if (ifMatch != null) request.header("If-Match", ifMatch);
         if (payload == null) request.method(method, HttpRequest.BodyPublishers.noBody());
         else request.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload)));
         HttpResponse<byte[]> response;

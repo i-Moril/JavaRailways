@@ -104,13 +104,16 @@ public interface InfrastructureResourceService {
      * after claim checks, physical occupancy checks, selection and coherent world publication.
      * A successful operation mutates the live turnout selection, but never creates a route grant,
      * movement authority, persisted plan, or long-lived resource claim. The returned result is a
-     * detached value; a retired plugin/world binding returns {@code WORLD_UNAVAILABLE}. Coordinator
-     * shutdown or failed physics completes the future exceptionally. Do not wait for the future on
+     * detached value. An unavailable world or a binding retired after submission yields
+     * {@code WORLD_UNAVAILABLE}. Coordinator shutdown or failed physics completes the future
+     * exceptionally. Do not wait for the future on
      * the simulation owner that drains the queue; completion does not confer Bukkit entity ownership.</p>
      *
      * <p>The returned future observes the operation without controlling its execution. Completing,
      * cancelling or timing out this future only changes the caller's result; it does not complete,
      * cancel or skip the queued operation.</p>
+     *
+     * @throws IllegalStateException synchronously if the requesting plugin is already disabled
      */
     CompletableFuture<ManualTurnoutSelectionResult> selectTurnout(
         Plugin pluginOwner,

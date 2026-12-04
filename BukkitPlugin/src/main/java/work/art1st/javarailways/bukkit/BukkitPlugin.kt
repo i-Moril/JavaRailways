@@ -159,6 +159,7 @@ class BukkitPlugin : Plugin, JavaPlugin() {
     private var shutdownCompleted = false
     private val shutdownFailures = mutableListOf<String>()
     private var basicPluginForRuntime: BasicPlugin? = null
+    private var simpleAtoRegistration: AutoCloseable? = null
     @Volatile
     internal var isRuntimeActive = false
         private set
@@ -303,7 +304,7 @@ class BukkitPlugin : Plugin, JavaPlugin() {
         displayRenderBackend = DisplayRenderBackendFactory.create(this)
         BasicPlugin.INSTANCE = BasicPlugin(0).also { basicPluginForRuntime = it }
         PluginRegistry.register(BasicPlugin.INSTANCE)
-        SimpleATOBukkitModule.install()
+        simpleAtoRegistration = SimpleATOBukkitModule.install()
         PluginRegistry.register(this)
         INSTANCE = this
         threadGuardRegistration = ThreadGuardHost.registerPlatformBridge(BukkitThreadGuardBridge)
@@ -666,6 +667,8 @@ class BukkitPlugin : Plugin, JavaPlugin() {
         packetEntityMotion = null
         packetEntityRuntime = null
         runShutdownStep("extension plugin registry") {
+            simpleAtoRegistration?.close()
+            simpleAtoRegistration = null
             basicPluginForRuntime?.let(PluginRegistry::unregister)
             basicPluginForRuntime = null
             PluginRegistry.unregister(this)

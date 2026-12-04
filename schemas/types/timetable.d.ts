@@ -1,6 +1,10 @@
 /** Read-only WebUI authoring types for the sandboxed ScriptWorker DSL. */
 interface JavaRailwaysTimetableBuilder {
   setPeriodDays(days: number): this;
+  /** Sets the maximum speed in metres per second for one infrastructure line. */
+  lineSpeedLimit(lineId: string, maximumSpeedMetersPerSecond: number): this;
+  formationEvent(eventId: string, definition: JavaRailwaysFormationEvent): this;
+  operationalTrip(tripId: string, definition: JavaRailwaysOperationalTrip): this;
   /** Declares visual-only station lanes for a running graph. */
   diagramLine(lineId: string, options: JavaRailwaysDiagramLineOptions): this;
   service(id: string, build: JavaRailwaysServiceCallback): this;
@@ -30,6 +34,41 @@ interface JavaRailwaysAcquisitionSelector { readonly __javaRailwaysAcquisitionSe
 type JavaRailwaysObjectSelector = string | JavaRailwaysCombinedSelector;
 interface JavaRailwaysCombinedSelector { readonly __javaRailwaysCombinedSelector: unique symbol }
 interface JavaRailwaysCondition { readonly __javaRailwaysCondition: unique symbol }
+interface JavaRailwaysFormationOutput {
+  readonly id: string;
+  readonly disposition: { readonly type: 'HOLD'; readonly dutyId?: null } | { readonly type: 'DUTY'; readonly dutyId: string };
+}
+type JavaRailwaysSplitOutput<Group extends 'FIRST' | 'REST'> = JavaRailwaysFormationOutput & { readonly group: Group };
+type JavaRailwaysFormationEvent =
+  | {
+      readonly kind: 'COUPLE';
+      readonly coordinatorDutyId: string;
+      readonly approachingDutyId: string;
+      readonly stationaryDutyId: string;
+      readonly stationaryEnd: 'HEAD' | 'TAIL';
+      readonly rendezvous: { readonly approachDestinationId: string; readonly stationaryDestinationId: string };
+      readonly maximumApproachSpeedMetersPerSecond: number;
+      readonly output: JavaRailwaysFormationOutput;
+    }
+  | {
+      readonly kind: 'SPLIT';
+      readonly coordinatorDutyId: string;
+      readonly partition: { readonly from: 'HEAD'; readonly firstUnitCount: number };
+      readonly outputs:
+        | readonly [JavaRailwaysSplitOutput<'FIRST'>, JavaRailwaysSplitOutput<'REST'>]
+        | readonly [JavaRailwaysSplitOutput<'REST'>, JavaRailwaysSplitOutput<'FIRST'>];
+    };
+type JavaRailwaysDisplayValue = string | number | boolean | null | readonly JavaRailwaysDisplayValue[] | { readonly [key: string]: JavaRailwaysDisplayValue };
+interface JavaRailwaysOperationalTrip {
+  readonly defaults?: Readonly<Record<string, JavaRailwaysDisplayValue>>;
+  readonly segments: readonly {
+    readonly serviceId: string;
+    readonly runId: string;
+    /** Selects 1 to 128 distinct positive unit slots. */
+    readonly unitSlots: readonly number[];
+    readonly unassignedUnits?: false;
+  }[];
+}
 interface JavaRailwaysServiceOptions {
   /** Visual-only running-graph grouping; unrelated to infrastructure LineId. */
   readonly diagramLineId?: string;

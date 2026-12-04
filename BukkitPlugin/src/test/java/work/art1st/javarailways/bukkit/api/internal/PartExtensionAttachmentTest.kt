@@ -9,8 +9,10 @@ import work.art1st.javarailways.bukkit.api.model.extension.*
 import java.lang.reflect.Proxy
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 class PartExtensionAttachmentTest {
     @Test fun `runtime preparation executes once on host worker with exact detached source context`() {
@@ -61,6 +63,31 @@ class PartExtensionAttachmentTest {
             retired.toCompletableFuture().get(2, TimeUnit.SECONDS)
             assertNull(attachment.poll())
         } finally { release.countDown(); service.close() }
+    }
+
+    @Test fun `caller timeout cancellation and completion leave retirement and host shutdown awaiting visuals`() {
+        val service = DefaultPartExtensionService()
+        val registration = service.register(owner(), renderer { PartExtensionFrame.EMPTY })
+        val visualCleanup = CompletableFuture<Void>()
+        assertNotNull(service.createAttachment(TYPE, context()) { visualCleanup })
+        try {
+            val retirement = registration.closeAsync()
+            val observer = retirement.toCompletableFuture()
+            val timedOut = retirement.toCompletableFuture().orTimeout(0, TimeUnit.MILLISECONDS)
+            val failure = assertThrows(ExecutionException::class.java) { timedOut.get(2, TimeUnit.SECONDS) }
+            assertInstanceOf(TimeoutException::class.java, failure.cause)
+            assertTrue(registration.closeAsync().toCompletableFuture().cancel(false))
+            assertTrue(registration.closeAsync().toCompletableFuture().complete(null))
+            val shutdown = service.closeAsync().toCompletableFuture()
+            assertFalse(observer.isDone)
+            assertFalse(shutdown.isDone)
+            visualCleanup.complete(null)
+            observer.get(2, TimeUnit.SECONDS)
+            shutdown.get(2, TimeUnit.SECONDS)
+        } finally {
+            visualCleanup.complete(null)
+            service.close()
+        }
     }
 
     @Test fun `retiring queued attachment removes it rather than keeping canceled history`() {

@@ -23,7 +23,10 @@ interface PartExtensionRegistration : AutoCloseable {
     /** Ask existing attachments to observe their session revision; only changed output is cleared. */
     fun refreshRendering() = Unit
     val existingPackageFailures: Map<String, String>
-    /** Retires callbacks immediately and completes after all generated visuals have been removed. */
+    /**
+     * Retires callbacks immediately and completes after all generated visuals have been removed.
+     * Each observer may cancel, complete or time out its own future independently of cleanup.
+     */
     fun closeAsync(): java.util.concurrent.CompletionStage<Void>
     override fun close() { closeAsync() }
 }

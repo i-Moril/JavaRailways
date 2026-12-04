@@ -13,13 +13,50 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WebUiApplicationTest {
     @TempDir Path drafts;
+
+    @Test void publishPreservesAnExplicitVersionCondition() throws Exception {
+        var mapper = new ObjectMapper();
+        var sessions = new WebUiSessions(Duration.ofMinutes(30));
+        var session = sessions.create(mapper.createObjectNode().put("playerId", "player").put("worldId", "world"));
+        var observed = new AtomicReference<String>();
+        HttpServer bridge = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        bridge.createContext("/worlds/world/timetables/weekday/publish", exchange -> {
+            String condition = exchange.getRequestHeaders().getFirst("If-Match");
+            observed.set(condition);
+            boolean stale = condition != null && !condition.equals("\"current\"");
+            byte[] response = (stale ? "{\"error\":\"stale timetable\"}" : "{}")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(stale ? 400 : 200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        bridge.start();
+        var config = new WebUiConfig(URI.create("http://127.0.0.1:" + bridge.getAddress().getPort() + "/"),
+                "bridge-token", drafts.resolve("drafts"), "127.0.0.1", false, 0, 4096, Duration.ofSeconds(2));
+        Javalin app = new WebUiApplication(config, mapper, sessions).createApp().start(0);
+        try {
+            var client = HttpClient.newHttpClient();
+            var publish = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + "/api/v1/worlds/world/publish"))
+                    .header("Cookie", WebUiSessions.COOKIE_NAME + "=" + session.id())
+                    .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString("{\"id\":\"weekday\"}"));
+            assertEquals(200, client.send(publish.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+            assertNull(observed.get());
+            publish.header("If-Match", "\"old\"");
+            var rejected = client.send(publish.build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(400, rejected.statusCode());
+            assertEquals("stale timetable", mapper.readTree(rejected.body()).path("error").asText());
+            assertEquals("\"old\"", observed.get());
+        } finally { app.stop(); bridge.stop(0); }
+    }
 
     @Test void bridgeTimeoutReturnsTypedErrorAndCorrelatedLogInsteadOfStorageFailure() throws Exception {
         var mapper = new ObjectMapper();

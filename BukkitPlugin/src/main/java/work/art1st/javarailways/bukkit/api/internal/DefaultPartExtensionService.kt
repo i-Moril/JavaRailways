@@ -147,10 +147,12 @@ class DefaultPartExtensionService(
     }
 
     private fun retire(entry: Entry): CompletionStage<Void> {
+        val completion: CompletableFuture<Void>
         val attachments = synchronized(lock) {
             entry.cleanup?.let { return it }
-            entry.cleanup = CompletableFuture()
-            retiring.add(entry.cleanup!!)
+            completion = CompletableFuture()
+            entry.cleanup = completion.minimalCompletionStage()
+            retiring.add(completion)
             if (entries[entry.typeId] === entry) { entries.remove(entry.typeId); generation++ }
             entry.provider = null
             entry.owner = null
@@ -159,8 +161,8 @@ class DefaultPartExtensionService(
         val steps = DestructionSteps()
         attachments.forEach { attachment -> steps.await { attachment.closeAsync() } }
         steps.finish().whenComplete { _, failure ->
-            if (failure == null) entry.cleanup!!.complete(null) else entry.cleanup!!.completeExceptionally(failure)
-            synchronized(lock) { retiring.remove(entry.cleanup!!) }
+            if (failure == null) completion.complete(null) else completion.completeExceptionally(failure)
+            synchronized(lock) { retiring.remove(completion) }
         }
         return entry.cleanup!!
     }
@@ -193,7 +195,7 @@ class DefaultPartExtensionService(
 
     private class Entry(val typeId: String, @Volatile var owner: Plugin?, @Volatile var provider: PartExtensionProvider?) {
         val attachments = mutableSetOf<PartExtensionAttachment>()
-        var cleanup: CompletableFuture<Void>? = null
+        var cleanup: CompletionStage<Void>? = null
     }
 
     private fun contexts(pkg: LoadedTrainPackage): Map<String, PartExtensionPackage> {

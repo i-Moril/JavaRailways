@@ -11,6 +11,8 @@
     "types": []
   },
   "files": [
+    "timetable.d.ts",
+    "timetable.test.ts",
     "train-behavior.d.ts",
     "../../examples/models/s100/behavior.js"
   ]

@@ -138,7 +138,12 @@ public final class WebUiApplication {
 
         app.get("/api/v1/logs/sources", context -> {
             var sources = mapper.createArrayNode();
-            logReader.sources().forEach(source -> sources.add(mapper.valueToTree(source)));
+            try {
+                logReader.sources().forEach(source -> sources.add(mapper.valueToTree(source)));
+            } catch (IOException failure) {
+                logReadFailure(context, failure);
+                return;
+            }
             String warning = null;
             try {
                 BridgeClient.Response response = bridge.get("logs/sources");
@@ -160,8 +165,13 @@ public final class WebUiApplication {
             if (source == null || !source.matches("[a-z-]{1,64}")) throw new IllegalArgumentException("Invalid log source");
             String query = context.queryParam("query"), cursor = context.queryParam("cursor");
             if (query != null && query.length() > 200 || cursor != null && cursor.length() > 512) throw new IllegalArgumentException("Invalid log query");
-            if (source.equals("webui-errors")) context.json(logReader.read(source, query, cursor));
-            else proxyGet(context, "logs?source=" + source + "&query=" + encodeQuery(query) + "&cursor=" + encodeQuery(cursor));
+            if (source.equals("webui-errors")) {
+                try {
+                    context.json(logReader.read(source, query, cursor));
+                } catch (IOException failure) {
+                    logReadFailure(context, failure);
+                }
+            } else proxyGet(context, "logs?source=" + source + "&query=" + encodeQuery(query) + "&cursor=" + encodeQuery(cursor));
         });
         app.get("/api/v1/worlds", context -> proxyGet(context, "worlds"));
         app.get("/api/v1/worlds/{world}/metadata", this::metadata);
@@ -833,7 +843,7 @@ public final class WebUiApplication {
     private void publish(Context context) throws IOException, InterruptedException {
         JsonNode body = requestJson(context);
         String id = requiredTimetableId(body);
-        respond(context, bridge.put(timetablePath(context, id) + "/publish", body));
+        respond(context, bridge.put(timetablePath(context, id) + "/publish", body, context.header("If-Match")));
     }
 
     private String timetablePath(Context context, String id) {
@@ -908,6 +918,11 @@ public final class WebUiApplication {
     private static void error(Context context, int status, String code, String message) {
         context.status(status).json(Map.of("error", message == null ? "Request failed" : message,
             "code", code, "requestId", (String) context.attribute("requestId")));
+    }
+
+    private void logReadFailure(Context context, IOException failure) {
+        logRequestFailure(context, failure);
+        error(context, 502, "LOG_UNAVAILABLE", "WebUI error log is unavailable");
     }
 
     private void logRequestFailure(Context context, Exception exception) {

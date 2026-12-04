@@ -3,6 +3,7 @@
 type JavaRailwaysOperatingEnd = "head" | "tail";
 type JavaRailwaysBehaviorArgument = string | number | boolean | null;
 type JavaRailwaysBehaviorResult = void | boolean | string | number | null;
+/** Returning false rejects the operation. Other return values carry no rejection reason. */
 type JavaRailwaysBehaviorHandler = () => JavaRailwaysBehaviorResult;
 
 interface JavaRailwaysBehaviorActionOptions {

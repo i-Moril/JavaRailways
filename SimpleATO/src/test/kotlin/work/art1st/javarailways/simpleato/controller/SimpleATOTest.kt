@@ -1408,7 +1408,7 @@ class SimpleATOTest {
         val world = createTestWorld(physicsCoordinator)
         val rail = createStraightRailFromSegments(
             world,
-            PrimeCurveGenerator.buildStraight(railLengthMeters, segmentCount = 1)
+            PrimeCurveGenerator.buildStraight(railLengthMeters, segmentCount = 1, step = 1.0)
         )
         configureTrack(world, rail)
         val train = createTrainWithConfig(id, rail, world, listOf(10.0))

@@ -162,7 +162,7 @@ class EntryClearanceRuntimeTest {
             work.art1st.javarailways.core.physics.tick.PhysicsCoordinator(1, automaticFallback = false))
         try {
             val track = work.art1st.javarailways.core.physics.train.createStraightRailFromSegments(world,
-                work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator.buildStraight(500.0, 1))
+                work.art1st.javarailways.core.physics.rail.curve.PrimeCurveGenerator.buildStraight(500.0, segmentCount = 1, step = 1.0))
             val train = work.art1st.javarailways.core.physics.train.createTrainWithConfig("moving-clearance", track, world,
                 listOf(10.0, 10.0), connectorLength = 1.0)
             val selected = RouteSnapshot("test:moving-route", 1, world.topologyState.revision,

@@ -27,8 +27,12 @@ class StructuralOutputCorridorTest {
         curved: Boolean, sourceReversed: Boolean, outputReversed: Boolean
     ) = TestWorldFixture.create().use { fixture ->
         val world = fixture.world
-        val rail = createStraightRailFromSegments(world, if (curved)
-            PrimeCurveGenerator.buildCircle(100.0, 4).take(1) else PrimeCurveGenerator.buildStraight(160.0, 1))
+        val segments = if (curved) {
+            PrimeCurveGenerator.buildCircle(100.0, 4, step = 0.1).take(1)
+        } else {
+            PrimeCurveGenerator.buildStraight(160.0, segmentCount = 1, step = 1.0)
+        }
+        val rail = createStraightRailFromSegments(world, segments)
         val train = createTrainWithConfig("source", rail, world, List(4) { 10.0 }, connectorLength = 0.25)
         world.onOwnerForTest {
             train.setLocation(rail.viewAB.getRailLocationAt(100.0))
@@ -170,7 +174,7 @@ class StructuralOutputCorridorTest {
     fun `certified child envelope preserves ancestry full rear and reorientation without invented frames`(): Unit =
         TestWorldFixture.create().use { fixture ->
             val world = fixture.world
-            val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(160.0, 1))
+            val rail = createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(160.0, segmentCount = 1, step = 1.0))
             val train = createTrainWithConfig("ancestor", rail, world, listOf(10.0, 10.0))
             val initial = train.physicsSnapshotForTest
             val topology = world.topologyState
@@ -239,7 +243,7 @@ class StructuralOutputCorridorTest {
     private fun withStraight(test: (work.art1st.javarailways.core.api.physics.rail.topology.TopologyState, java.util.UUID,
         TrainFrameSnapshot) -> Unit) =
         TestWorldFixture.create().use { fixture ->
-            val rail = createStraightRailFromSegments(fixture.world, PrimeCurveGenerator.buildStraight(160.0, 1))
+            val rail = createStraightRailFromSegments(fixture.world, PrimeCurveGenerator.buildStraight(160.0, segmentCount = 1, step = 1.0))
             val source = createTrainWithConfig("source", rail, fixture.world, listOf(10.0, 10.0))
             test(fixture.world.topologyState, rail.id, source.physicsSnapshotForTest)
         }

@@ -244,7 +244,7 @@ class AbstractATOStallBrakingTest {
         init { TestSimpleATOWorldDataRegistry.register(world,
             BasicWorldData(safetyInterlock = coordinator.safetyInterlock), coordinator) }
         fun train(id: String, lengths: List<Double> = listOf(10.0)) = createTrainWithConfig(id,
-            createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(1000.0)), world, lengths)
+            createStraightRailFromSegments(world, PrimeCurveGenerator.buildStraight(1000.0, step = 1.0)), world, lengths)
         fun controller(train: CoreTrain, actuator: TrainActuator = KinematicTrainActuator(10.0, safety)) =
             TestATO(train, world, actuator, safety, coordinator).also { train.setControllerForTest(it) }
         fun report(trainId: String) = AtoStallReport(coordinator.worldId, trainId, 1, "test", "test Stall", "test",

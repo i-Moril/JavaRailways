@@ -458,7 +458,7 @@ class TimetableFormationDispatcherTest {
     @Test
     fun `missing actual onward route leaves joined body stopped and protected`() {
         Fixture(false, coupling = true, coupledContinuation = true).use { f ->
-            val disconnected = createStraightRailFromSegments(f.world, PrimeCurveGenerator.buildStraight(50.0, 1))
+            val disconnected = createStraightRailFromSegments(f.world, PrimeCurveGenerator.buildStraight(50.0, segmentCount = 1, step = 1.0))
             f.world.basicWorldData.wayPoints.add(WayPoint("end", disconnected.id, 40.0))
             f.begin()
             f.physics.start()
@@ -736,7 +736,10 @@ class TimetableFormationDispatcherTest {
     @Test
     fun `an unrelated run uses its default Core unit without explicit trip metadata`() {
         Fixture(false,separateDutyCaps=true).use { f ->
-            val otherRail=createStraightRailFromSegments(f.world,PrimeCurveGenerator.buildStraight(100.0,1))
+            val otherRail = createStraightRailFromSegments(
+                f.world,
+                PrimeCurveGenerator.buildStraight(100.0, segmentCount = 1, step = 1.0)
+            )
             val other = f.world.onOwnerForTest {
                 val head = RailLocationWithFacing(otherRail.viewAB, 20.0)
                 val car = CoreCar.create("other-car", CoreBogie.create(head), CoreBogie.create(head), length = 10.0,
@@ -779,7 +782,11 @@ class TimetableFormationDispatcherTest {
         private val coordinator = AtoWorldCoordinator(WORLD, reportSink = {})
         init { TestSimpleATOWorldDataRegistry.register(world, BasicWorldData(safetyInterlock = coordinator.safetyInterlock), coordinator) }
         val rail = createStraightRailFromSegments(world,
-            PrimeCurveGenerator.buildStraight(if (marginCrossesRail) 500.0 else 250.0, if (marginCrossesRail) 2 else 1))
+            PrimeCurveGenerator.buildStraight(
+                if (marginCrossesRail) 500.0 else 250.0,
+                segmentCount = if (marginCrossesRail) 2 else 1,
+                step = 1.0
+            ))
         val stoppingMarginRail = if (marginCrossesRail) getViewsInOrder(rail, false)[1].rail else null
         val train = createTrainWithConfig("source-train", rail, world, listOf(10.0, 10.0), composition = work.art1st.javarailways.simpleato.testing.testPerCarComposition(2))
         init { world.onOwnerForTest {

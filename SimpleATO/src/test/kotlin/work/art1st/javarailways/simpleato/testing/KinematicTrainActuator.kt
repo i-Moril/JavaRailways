@@ -2,7 +2,6 @@ package work.art1st.javarailways.simpleato.testing
 
 import work.art1st.javarailways.basic.api.ato.ActuationStep
 import work.art1st.javarailways.basic.api.ato.BrakingGradeSegment
-import work.art1st.javarailways.basic.api.ato.ControlDemand
 import work.art1st.javarailways.basic.api.ato.GradeAwareBrakingEnvelope
 import work.art1st.javarailways.basic.api.ato.TrainActuator
 import work.art1st.javarailways.basic.api.ato.*
@@ -17,32 +16,6 @@ class KinematicTrainActuator(
 ) : TrainActuator {
     init {
         require(maximumSpeedMetersPerSecond > 0.0 && maximumSpeedMetersPerSecond.isFinite())
-    }
-
-    fun step(
-        currentSpeedMetersPerSecond: Double,
-        demand: ControlDemand,
-        deltaTimeSeconds: Double
-    ): ActuationStep {
-        require(currentSpeedMetersPerSecond >= 0.0 && currentSpeedMetersPerSecond.isFinite())
-        require(deltaTimeSeconds >= 0.0 && deltaTimeSeconds.isFinite())
-
-        val target = demand.targetSpeedMetersPerSecond.coerceAtMost(maximumSpeedMetersPerSecond)
-        val nextSpeed = when {
-            currentSpeedMetersPerSecond < target -> minOf(
-                target,
-                currentSpeedMetersPerSecond + profile.accelerationMetersPerSecondSquared * deltaTimeSeconds
-            )
-            currentSpeedMetersPerSecond > target -> maxOf(
-                target,
-                currentSpeedMetersPerSecond - profile.serviceDecelerationMetersPerSecondSquared * deltaTimeSeconds
-            )
-            else -> target
-        }
-        return ActuationStep(
-            speedMetersPerSecond = nextSpeed,
-            distanceMeters = (currentSpeedMetersPerSecond + nextSpeed) * 0.5 * deltaTimeSeconds
-        )
     }
 
     // Ideal, immediate equipment is deliberate here: this fixture tests world/planner plumbing.
